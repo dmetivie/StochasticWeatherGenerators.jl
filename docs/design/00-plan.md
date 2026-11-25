@@ -56,6 +56,18 @@ Full documents: `SWG/docs/design/` on branch `evolution`.
 10. **`validate` is deferred to 2.1.** The tutorials keep their current plotting code.
 11. **Dependence is abstract.** Gaussian dependence is the only launch implementation; other copulas and space-time structures use the same slot later.
 12. **Defaults never change silently.** Improved models arrive as new blocks, keywords or values, opt-in through `preset = :improved` in 2.x. A default switches only in a future major release.
+13. **Generic `penalty` keyword**, the analogue of NeuralPDE's `additional_loss`, part of the engine contract (SPSM 4.2, additive).
+    - **Scale:** penalized NLL = −ℓ(θ) + penalty, with λ on the log-likelihood scale.
+    - **Calls:** made per M-step subproblem as `penalty(β; part, index)`, for example `(:B, (k, s, h))` for a Bernoulli cell. One-argument functions also work.
+    - **Helpers:** `RidgePenalty(λ)` and `DifferencePenalty(λ; order = 2, cyclic = true)` (cyclic P-splines with `CyclicBSplineBasis`).
+    - **Fits:** closed-form fits switch to the optimizer when a penalty is given. EM tracks the penalized log-likelihood.
+    - **Model selection:** `aic`/`bic` refuse penalized fits until effective degrees of freedom exist.
+    - **In SWG:** every block and `Regimes` get a `penalty` slot.
+    - **What it gives:**
+      - penalized Bernoulli fits (finite coefficients in sparse cells);
+      - GAM-like seasonal smoothing;
+      - MAP estimates with priors.
+    - **Later:** covariate GLM/GAM needs the deferred `Conditional` covariates; cross-cell shrinkage needs a joint fit.
 
 ---
 
