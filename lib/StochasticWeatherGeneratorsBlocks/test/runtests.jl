@@ -1,0 +1,26 @@
+using StochasticWeatherGeneratorsBlocks
+using Test, Dates, Random, Statistics, LinearAlgebra
+using Distributions
+using StochasticWeatherGeneratorsCore: WeatherData, dates, stations, variables
+import Aqua, CSV, JSON
+import SmoothPeriodicStatsModels as SPSM
+import StochasticWeatherGeneratorsCore as SWGC
+
+const B = StochasticWeatherGeneratorsBlocks
+
+include("helpers.jl")
+
+@testset "StochasticWeatherGeneratorsBlocks" begin
+    include("protocol.jl")
+    include("show.jl")
+    include("regimes.jl")
+    include("rain.jl")
+    include("variable.jl")
+    include("difference.jl")
+    include("product.jl")
+    include("persistence.jl")
+    include("edge_cases.jl")
+    include("openness.jl")
+    include("monthly.jl")
+    include("aqua.jl")
+end

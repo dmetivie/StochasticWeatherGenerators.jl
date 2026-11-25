@@ -1,0 +1,66 @@
+"""
+    StochasticWeatherGeneratorsBlocks
+
+Blocks and the product engine of the StochasticWeatherGenerators packages: regime sources, rain, AR(1) and
+difference blocks, Gaussian multisite dependence, fit, simulation, read-outs and persistence.
+"""
+module StochasticWeatherGeneratorsBlocks
+
+using Dates
+using Distributions
+using LinearAlgebra
+using Random
+using Statistics
+using LogExpFunctions: logistic
+using NearestCorrelationMatrix: nearest_cor, nearest_cor!
+using StatsBase: corspearman
+import StatsAPI
+import SmoothPeriodicStatsModels as SPSM
+import StochasticWeatherGeneratorsCore as SWGC
+using StochasticWeatherGeneratorsCore: WeatherData, dates, variables
+
+export Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1, Difference
+export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage
+export ProductGenerator, expand, curve
+
+# block protocol, engine, dependence, reserved slots and test hooks
+public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memory, scope, fit_block, simulate_block!,
+    innovations, nparams, logdensities!, FitContext, BlockSimContext, BlockOutput, hard_regimes, weights, observations,
+    past_observations, parent_output, noise_for, has_additional_loss, derived_quantities,
+    AbstractProductClass, product, with_regimes, FittedBlock, ProductParams, FittedRegimes, FrozenRegimes,
+    AbstractDependence, AbstractStructure, Unstructured, AbstractDependenceEstimator, cov!, draw!, fit_dependence,
+    GaussianDependenceParams, factor, FactorCache,
+    Seasons, BIC, ICL, BaumWelch, Viterbi, Posterior, LatentAR1, latent_past, marginal, pit, register_family,
+    not_available, encode_field, decode_field,
+    simulate_noise, simulate_block_noise
+
+include("spsm.jl")
+include("season.jl")
+include("reserved.jl")
+include("protocol.jl")
+include("dependence/types.jl")
+include("dependence/pairwise_rank.jl")
+include("dependence/pearson.jl")
+include("dependence/moment_matching.jl")
+include("regimes/types.jl")
+include("regimes/fit.jl")
+include("regimes/simulate.jl")
+include("parts/occurrence.jl")
+include("parts/occurrence_monthly.jl")
+include("parts/mixture.jl")
+include("blocks/rain.jl")
+include("blocks/variable.jl")
+include("blocks/difference.jl")
+include("product/types.jl")
+include("product/resolve.jl")
+include("product/fit.jl")
+include("product/simulate.jl")
+include("product/readouts.jl")
+include("show.jl")
+include("persistence.jl")
+
+function __init__()
+    _register_types()
+end
+
+end
