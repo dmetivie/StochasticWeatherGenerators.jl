@@ -1,5 +1,5 @@
-/Manifest.toml
+Manifest*.toml
+!test/reference/Manifest.toml
 .vscode/settings.json
-docs/Manifest.toml
 docs/assets/tuto_1/*
 todo.md
