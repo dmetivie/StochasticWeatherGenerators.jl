@@ -52,7 +52,7 @@ end
 _obj(ps::Pair...) = JSON.Object{String,Any}(ps...)
 _tagged(tag, value) = _obj("_type" => tag, "value" => value)
 
-const PLAIN_INTS = (Int8, Int16, Int32, Int128, UInt8, UInt16, UInt32, UInt64, UInt128)
+const PLAIN_INTS = (Int8, Int16, Int32, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, BigInt)
 const COMPACT_ELTYPES = (Float64, Float32, Int64, PLAIN_INTS..., Bool, String, Symbol, Date, DateTime)
 const ELTYPE_BY_TAG = Dict{String,Type}(string(T) => T for T in
     (COMPACT_ELTYPES..., (Union{Missing,T} for T in COMPACT_ELTYPES)...))
@@ -105,7 +105,7 @@ _compact(::Missing) = nothing
 
 function to_plain(A::AbstractArray)
     tag = _eltag(eltype(A))
-    data = tag in ("Any", "*") ? Any[to_plain(x) for x in A] : Any[_compact(x) for x in A]
+    data = tag in ("Any", "*") ? Any[to_plain(x) for x in vec(A)] : Any[_compact(x) for x in vec(A)]
     return _obj("_type" => "Array", "eltype" => tag, "size" => collect(size(A)), "data" => data)
 end
 

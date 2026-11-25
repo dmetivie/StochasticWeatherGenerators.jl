@@ -1,0 +1,18 @@
+# Changelog
+
+## [1.0.0] - Unreleased
+
+### Added
+- `WeatherData` from wide or long Tables.jl tables, 3-D arrays (gridded data) or NamedTuples of matrices:
+  variable aliases and kinds, site metadata, `coords`, `distances` (haversine, R = 6371 km), `data[a:b]`, `merge`.
+- Calendars `Leap366`, `NoLeap365`, `Day360`; `check_complete` and the default common window.
+- `fit(data, alg; window, seed, solver, verbose)` returning a `FittedGenerator` (`spec`, `params`, `fitinfo`,
+  `loglikelihood`, `dof`, `nobs`, `aic`, `aicc`, `bic(g; by)`, `likelihood_kind`, `g[:var]`).
+- `simulate([rng,] g, dates | years; nsim, seed, members, past, burnin, given, sink, chunk, threads, eltype)` and
+  `rand`, returning a `WeatherSimulation` (lazy Tables.jl table, `partitions`, `members`, `member`, `provenance`).
+- Read-outs `transitions`, `correlation`, `regime_model`, `decode` for classes that provide them.
+- `save_generator` / `load_generator` (JSON with type tags, `to_plain`, `from_plain`, `register_type`; no `eval`).
+- Climate indices `longest_spell`, `pmf_spell`, `VCX3`, `monthly_agg`.
+- Class-author protocol (`public`, experimental): `AbstractGenerator`, `fit_generator`, `simulate_member!`,
+  `resolve`, `requested_variables`, `declared_kinds`, `capabilities`, `timestep`, `regime_source`, `nregimes`,
+  `component`, `simulated_variables`, `bic_by`, `FitInfo`, `SimContext`, `SimBuffer`, `stream`, `default_solver`.

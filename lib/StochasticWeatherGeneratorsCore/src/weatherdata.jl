@@ -57,9 +57,12 @@ struct WeatherData{D,S,T,C<:AbstractCalendar}
     end
 end
 
-WeatherData(dates::Vector{D}, stations::Vector{S}, vars, names, kinds, values::Vector{Matrix{Union{Missing,T}}},
-    sitemeta, crs, calendar::C, datecol, stationcol) where {D,S,T,C} =
-    WeatherData{D,S,T,C}(dates, stations, vars, names, kinds, values, sitemeta, crs, calendar, datecol, stationcol)
+function WeatherData(dates::Vector{D}, stations::Vector{S}, vars, names, kinds, values::Vector{<:AbstractMatrix},
+        sitemeta, crs, calendar::C, datecol, stationcol) where {D,S,C}
+    T = nonmissingtype(eltype(eltype(values)))
+    vals = Matrix{Union{Missing,T}}[convert(Matrix{Union{Missing,T}}, M) for M in values]
+    return WeatherData{D,S,T,C}(dates, stations, vars, names, kinds, vals, sitemeta, crs, calendar, datecol, stationcol)
+end
 
 _checkcrs(crs) = crs in (:lonlat, :projected) ||
                  throw(ArgumentError("`crs` must be :lonlat or :projected, got $(repr(crs))"))

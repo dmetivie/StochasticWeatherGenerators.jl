@@ -8,6 +8,7 @@ module StochasticWeatherGeneratorsCore
 
 using Dates
 using Random
+using PrecompileTools: @setup_workload, @compile_workload
 using Statistics: mean, median
 import StatsAPI
 import StatsAPI: fit, params, loglikelihood, dof, nobs, aic, aicc, bic
@@ -18,6 +19,7 @@ export WeatherData, WeatherSimulation, FittedGenerator, Leap366, NoLeap365, Day3
 export fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, likelihood_kind
 export members, dates, stations, variables, coords, distances, check_complete
 export transitions, correlation, regime_model, save_generator, load_generator
+export longest_spell, pmf_spell, monthly_agg, VCX3
 
 # class-author (T2) protocol and helpers
 public AbstractGenerator, AbstractCalendar, AbstractRegimeSource, resolve, fit_generator, simulate_member!,
@@ -42,6 +44,8 @@ include("tables.jl")
 include("simulate.jl")
 include("persistence.jl")
 include("solver.jl")
+include("indices.jl")
+include("precompile.jl")
 
 function __init__()
     _register_core_types()
