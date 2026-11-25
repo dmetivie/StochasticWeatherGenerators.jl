@@ -56,11 +56,14 @@ Full documents: `SWG/docs/design/` on branch `evolution`.
 10. **`validate` is deferred to 2.1.** The tutorials keep their current plotting code.
 11. **Dependence is abstract.** Gaussian dependence is the only launch implementation; other copulas and space-time structures use the same slot later.
 12. **Defaults never change silently.** Improved models arrive as new blocks, keywords or values, opt-in through `preset = :improved` in 2.x. A default switches only in a future major release.
-13. **Generic `penalty` keyword**, the analogue of NeuralPDE's `additional_loss`, part of the engine contract (SPSM 4.2, additive).
-    - **Scale:** penalized NLL = −ℓ(θ) + penalty, with λ on the log-likelihood scale.
-    - **Calls:** made per M-step subproblem as `penalty(β; part, index)`, for example `(:B, (k, s, h))` for a Bernoulli cell. One-argument functions also work.
-    - **Helpers:** `RidgePenalty(λ)` and `DifferencePenalty(λ; order = 2, cyclic = true)` (cyclic P-splines with `CyclicBSplineBasis`).
-    - **Fits:** closed-form fits switch to the optimizer when a penalty is given. EM tracks the penalized log-likelihood.
+13. **Generic `additional_loss` keyword**, the same name and calling convention as NeuralPDE.jl, part of the engine contract (SPSM 4.2, additive; it replaces 4.2's unreleased `penalty`).
+    - **Calls:** made per M-step subproblem as `additional_loss(phi, θ, p)`:
+      - `phi(t, θ)` evaluates the subproblem's seasonal parameters at period(s) t;
+      - `θ` holds its coefficients;
+      - `p = (; part, index, T)`, for example `(:B, (k, s, h), 366)` for a Bernoulli cell.
+    - **Scale:** the result is added unweighted to the summed NLL, so λ is on the log-likelihood scale.
+    - **Helpers:** `RidgePenalty(λ)`, `DifferencePenalty(λ; order = 2, cyclic = true)` (cyclic P-splines with `CyclicBSplineBasis`) and `CurvePenalty(λ; order = 2)` (differences of the evaluated curve; works with any basis).
+    - **Fits:** closed-form fits switch to the optimizer when a loss is given. EM tracks the penalized log-likelihood.
     - **Model selection:** `aic`/`bic` refuse penalized fits until effective degrees of freedom exist.
     - **In SWG:** every block and `Regimes` get a `penalty` slot.
     - **What it gives:**
