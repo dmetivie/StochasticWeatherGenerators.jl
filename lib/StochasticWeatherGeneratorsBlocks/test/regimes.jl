@@ -91,3 +91,124 @@
         @test_throws ArgumentError Regimes(none)
     end
 end
+
+@testset "regime sources on data" begin
+    fd = fixture_data()
+    wd, z = fd.wd, fd.z
+    dts = collect(dates(wd))
+    N = length(dts)
+    ref = readfix("hmm_occurrence.json")
+    θA, θB = nestedarray(ref["theta_A"]), nestedarray(ref["theta_B"])
+    fixture_hmm = SPSM.SmoothARPeriodicHMM(Float64.(ref["a"]), θA, θB, 366)
+
+    @testset "NoRegimes" begin
+        R, idx = B.fit_regimes(NoRegimes(), wd, (;), nothing; seed = 1)
+        @test idx == 1:N && R.K == 1 && R.path == ones(Int, N) && R.pathdates == dts
+        @test size(R.A) == (1, 1, 366) && R.A[1, 1, 5] == 1.0 && R.loglikelihood === nothing && R.dof == 0
+    end
+
+    @testset "frozen regimes: window, overlap and calendar" begin
+        src = Regimes(fixture_hmm, (DATE = dts, z = z))
+        R, idx = B.fit_regimes(src, wd, (;), nothing; seed = 1)
+        @test idx == 1:N && R.K == 2 && R.path == z && R.fullpath == z && R.pathdates == dts
+        @test R.A ≈ SPSM.curve(fixture_hmm, :A) && R.hmm === fixture_hmm && !R.owns_occurrence
+        @test size(R.clim) == (2, 366) && all(sum(R.clim; dims = 1) .≈ 1) && sum(R.freq) ≈ 1
+        @test R.freq ≈ [count(==(1), z), count(==(2), z)] ./ N
+        # the climatology is the frequency by period index
+        t1 = SWGC.period_index(SWGC.Leap366(), Date(2001, 7, 14))
+        days = findall(d -> SWGC.period_index(SWGC.Leap366(), d) == t1, dts)
+        @test R.clim[1, t1] ≈ count(==(1), z[days]) / length(days)
+
+        part = Regimes(fixture_hmm, (DATE = dts[366:1000], z = z[366:1000]))
+        @test_logs (:info, r"fitting on the overlap 2002-01-01") begin
+            R2, idx2 = B.fit_regimes(part, wd, (;), nothing; seed = 1, verbose = true)
+            @test idx2 == 366:1000 && R2.path == z[366:1000] && R2.pathdates == dts[366:1000]
+            @test R2.fullpath == z[366:1000]
+        end
+        # a path longer than the data on both sides
+        wide = Regimes(fixture_hmm, (DATE = Date(2000):Day(1):Date(2008, 12, 31),
+            z = ones(Int, length(Date(2000):Day(1):Date(2008, 12, 31)))))
+        R3, idx3 = B.fit_regimes(wide, wd, (;), nothing; seed = 1)
+        @test idx3 == 1:N && R3.path == ones(Int, N) && length(R3.fullpath) == length(Date(2000):Day(1):Date(2008, 12, 31))
+
+        none = Regimes(fixture_hmm, (DATE = Date(1990):Day(1):Date(1990, 1, 10), z = ones(Int, 10)))
+        err = try B.fit_regimes(none, wd, (;), nothing; seed = 1); nothing catch e; e end
+        @test err isa ArgumentError && occursin("frozen regimes cover 1990-01-01", err.msg) && occursin("no overlap", err.msg)
+
+        nl = SWGC.WeatherData((TX = ones(1, 3),), Date(2001, 1, 1):Day(1):Date(2001, 1, 3); calendar = SWGC.NoLeap365())
+        @test_throws ArgumentError B.fit_regimes(src, nl, (;), nothing; seed = 1)
+    end
+
+    @testset "relabelling" begin
+        swapped = B._relabel(fixture_hmm, [2, 1])
+        @test SPSM.curve(swapped, :A) ≈ SPSM.curve(fixture_hmm, :A)[[2, 1], [2, 1], :]
+        @test B._hmm_p(swapped) ≈ B._hmm_p(fixture_hmm)[[2, 1], :, :, :]
+        @test B._hmm_a(swapped) ≈ B._hmm_a(fixture_hmm)[[2, 1]]
+        back = B._relabel(swapped, [2, 1])
+        @test B._hmm_coefs(back).A ≈ θA && B._hmm_coefs(back).B ≈ θB
+        # three regimes: the coefficients of the last column are re-referenced
+        h3 = SPSM.SmoothARPeriodicHMM(3, 2, 366; memory = 1, season = (A = 1, B = 1))
+        c = B._hmm_coefs(h3)
+        rng = Random.Xoshiro(5)
+        h3 = B._hmm_build([0.2, 0.3, 0.5], 0.3 .* randn(rng, size(c.A)), randn(rng, size(c.B)), 366)
+        r3 = B._relabel(h3, [3, 1, 2])
+        @test SPSM.curve(r3, :A) ≈ SPSM.curve(h3, :A)[[3, 1, 2], [3, 1, 2], :]
+    end
+
+    @testset "learned regimes reproduce the legacy HMM fit (L1)" begin
+        init = SPSM.SmoothARPeriodicHMM(Float64.(ref["init"]["a"]), nestedarray(ref["init"]["theta_A"]),
+            nestedarray(ref["init"]["theta_B"]), 366)
+        src = Regimes(K = 2, init = init, em = (maxiter = 1000, tol = 1e-8, robust = true))
+        R, idx = B.fit_regimes(src, wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        @test idx == 2:N && R.K == 2 && R.pathdates == dts[2:end]
+        c = B._hmm_coefs(R.hmm)
+        @test isapprox(c.A, θA; rtol = 1e-6, atol = 1e-8)
+        @test isapprox(c.B, θB; rtol = 1e-6, atol = 1e-8)
+        @test isapprox(B._hmm_a(R.hmm), Float64.(ref["a"]); atol = 1e-6)
+        zhat = CSV.File(joinpath(FIX, "hmm_viterbi.csv")).z_hat
+        @test R.path == zhat && R.fullpath == zhat
+        @test R.owns_occurrence && R.history.converged && R.history.iterations > 10
+        @test isapprox(R.loglikelihood, last(Float64.(ref["logtots"])); rtol = 1e-6)
+        @test R.dof > 0 && R.selection === nothing && R.A ≈ SPSM.curve(R.hmm, :A)
+        # the learned regimes are the wetter first
+        p = B._hmm_p(R.hmm)
+        @test mean(p[1, :, 1, :]) > mean(p[2, :, 1, :])
+        # from=:data keeps the occurrence apart from the regimes
+        R2, _ = B.fit_regimes(Regimes(K = 2, init = init, em = (maxiter = 3, tol = 1e-8, robust = true)), wd, (;),
+            :RR => Rain(occurrence = Occurrence(from = :data)); seed = 1, solver = LBFGS())
+        @test !R2.owns_occurrence
+    end
+
+    @testset "learned regimes are ordered by wetness" begin
+        dry_first = B._relabel(fixture_hmm, [2, 1])
+        src = Regimes(K = 2, init = dry_first, em = (maxiter = 20, tol = 1e-8, robust = true))
+        R, _ = B.fit_regimes(src, wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        p = B._hmm_p(R.hmm)
+        @test mean(p[1, :, 1, :]) > mean(p[2, :, 1, :])
+        R0, _ = B.fit_regimes(Regimes(K = 2, init = dry_first, order_by = :none, em = (maxiter = 20, tol = 1e-8, robust = true)),
+            wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        p0 = B._hmm_p(R0.hmm)
+        @test mean(p0[1, :, 1, :]) < mean(p0[2, :, 1, :])
+        # the Viterbi path of the relabelled model is the path of the other labelling, relabelled
+        @test R.path == 3 .- R0.path
+    end
+
+    @testset "errors of learned regimes" begin
+        @test_throws ArgumentError B.fit_regimes(Regimes(K = 2), wd, (;), nothing; seed = 1)
+        @test_throws ArgumentError B.fit_regimes(Regimes(K = 2, init = SPSM.SmoothARPeriodicHMM(3, 3, 366; memory = 1,
+            season = (A = 1, B = 1))), wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        @test_throws ArgumentError B.fit_regimes(Regimes(K = 2, init = SPSM.SmoothARPeriodicHMM(2, 3, 366; memory = 2,
+            season = (A = 1, B = 1))), wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        @test_throws ArgumentError B.fit_regimes(Regimes(K = 2), wd, (;),
+            :RR => Rain(occurrence = Occurrence(season = Monthly())); seed = 1, solver = LBFGS())
+    end
+
+    @testset "K selection by BIC" begin
+        src = Regimes(K = 2:3, init = SPSM.SliceEM([0], 1, 0.8), em = (maxiter = 15, tol = 1e-3, robust = true))
+        R, idx = B.fit_regimes(src, wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        @test R.selection isa Vector && [s.K for s in R.selection] == [2, 3]
+        @test R.K == R.selection[argmin([s.bic for s in R.selection])].K
+        @test all(s -> s.bic ≈ -2 * s.loglikelihood + s.dof * log(N - 1), R.selection)
+        @test R.K in (2, 3) && size(R.A) == (R.K, R.K, 366) && length(R.path) == N - 1
+    end
+end

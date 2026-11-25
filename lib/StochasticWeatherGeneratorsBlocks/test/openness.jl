@@ -1,6 +1,3 @@
-include(joinpath(@__DIR__, "openness", "ToyBlocks.jl"))
-using .ToyBlocks
-
 @testset "openness" begin
     fd = fixture_data()
     wd, z = fd.wd, fd.z

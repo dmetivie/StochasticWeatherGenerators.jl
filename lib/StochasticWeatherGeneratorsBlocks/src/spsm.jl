@@ -97,3 +97,68 @@ function _mix_ini(T::Integer, season::Integer)
     SPSM.coef(mix0).α[:, 1] .= 0
     return mix0
 end
+
+# ---------------------------------------------------------------- emission HMMs
+
+_new_hmm(K::Integer, D::Integer, T::Integer; memory::Integer, season) =
+    SPSM.SmoothARPeriodicHMM(K, D, T; memory, season)
+_hmm_build(a, θA, θB, T; basis_A = nothing, basis_B = nothing) = basis_A === nothing ?
+    SPSM.SmoothARPeriodicHMM(a, θA, θB, T) : SPSM.SmoothARPeriodicHMM(a, θA, θB, T; basis_A, basis_B)
+_is_trig_hmm(m) = m isa SPSM.SmoothARPeriodicHMM
+_hmm_size(m) = size(m)                                  # (K, D, T, 2^memory)
+_hmm_memory(m) = Int(round(log2(size(m)[4])))
+_hmm_a(m) = copy(m.stored.a)
+_hmm_coefs(m) = (A = Array{Float64}(_coef(m).A), B = Array{Float64}(_coef(m).B))
+_hmm_degrees(m) = (A = (SPSM.nbasis(m.basis_A) - 1) ÷ 2, B = (SPSM.nbasis(m.basis_B) - 1) ÷ 2)
+_hmm_p(m) = SPSM.curve(m, :p)                           # K×D×H×T
+_hmm_A(m) = SPSM.curve(m, :A)                           # K×K×T
+
+_initialize(rng, m0, Y; n2t, past, method, robust, ref_station) =
+    SPSM.initialize(rng, m0, Y; n2t, past, method, robust, ref_station)
+_fit_hmm(start, Y; n2t, past, solver, maxiter, tol, robust, additional_loss = nothing) =
+    SPSM.fit(SPSM.SeasonalFit, start, Y; n2t, past, solver, maxiter, tol, robust, _aloss(additional_loss)...)
+_fit_hmm_given(m0, Y, z, K; n2t, past, solver, additional_loss = nothing) =
+    SPSM.fit_mle(m0, Y, _onehot(z, K); n2t, past, fixed = (:A,), solver, _aloss(additional_loss)...)
+_viterbi(m, Y, Y_past; n2t) = SPSM.viterbi(m, Y, Y_past; n2t)
+_rand_emissions(rng, m, z, n2t, Y_past) = SPSM.rand(rng, m, z, n2t; Y_past)
+
+# ---------------------------------------------------------------- AR(1), distributions, mixtures
+
+_first(x) = x isa Tuple ? first(x) : x
+_ar1_spec(season::Integer, T::Integer) = SPSM.ar1_spec(season, T)
+function _ar1_spec(season::NamedTuple, T::Integer)
+    b = _bases(season, (:μ, :ρ, :σ), T)
+    return SPSM.ParamSpec(μ = b.μ => SPSM.IdentityLink(), ρ = b.ρ => SPSM.IntervalLink(-1, 1), σ = b.σ => SPSM.LogLink())
+end
+_ar1_model(spec, T::Integer, K::Integer, init) = K == 1 ? SPSM.SmoothAR1(spec, T; init) : SPSM.SmoothAR1(spec, T; K, init)
+_fit_ar1(m, y, z, K; n2t, past, solver, additional_loss = nothing) = K == 1 ?
+    SPSM.fit_mle(m, y; n2t, past, solver, _aloss(additional_loss)...) :
+    SPSM.fit_mle(m, y, _onehot(z, K); n2t, past, solver, _aloss(additional_loss)...)
+# K×T matrix of the curve of a parameter, also for a model of one state
+_curve_kt(m, name::Symbol, K::Integer) = (c = SPSM.curve(m, name); c isa AbstractVector ? reshape(Array{Float64}(c), 1, :) : Array{Float64}(c))
+
+_distribution_model(F, T::Integer, K::Integer, season) = SPSM.SmoothDistribution(F, T; K, season)
+_fit_distribution(m, y, z, K; n2t, solver, additional_loss = nothing) =
+    _first(SPSM.fit_mle(m, y, _onehot(z, K); n2t, solver, _aloss(additional_loss)...))
+
+_fit_mixture(mix0, y; n2t, maxiter, tol, robust, solver, additional_loss = nothing) =
+    SPSM.fit_mle(mix0, y; n2t, maxiter, tol, robust, display = :none, solver, _aloss(additional_loss)...)
+_mixtures(mk) = SPSM.mixtures(mk)
+_loglik_history(h) = SPSM.loglikelihood(h)
+_converged(h) = h.converged
+_iterations(h) = h.iterations
+
+# heterogeneous mixture: one family per component with its own degree, and a scalar-like start
+function _mixture_hetero(families, season::Integer, T::Integer)
+    starts = Any[_family_start(D, c) for (c, D) in enumerate(families)]
+    return SPSM.SmoothSeasonalMixture([D => season for D in families], T; dα = season, init = starts)
+end
+function _family_start(D::Type, c::Integer)
+    s = exp(2 * (c - 1))
+    D <: Exponential && return s
+    D <: Union{Gamma,Weibull} && return (α = 1.0, θ = s)
+    D <: LogNormal && return (μ = 2.0 * (c - 1), σ = 1.0)
+    not_available("a Mixture start for $(nameof(D))")
+end
+
+_solve_unconstrained(ℓ, u0, data; solver) = SPSM.solve_unconstrained(ℓ, u0, data; solver)

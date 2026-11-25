@@ -58,3 +58,22 @@ function spec_examples()
         ProductGenerator(Regimes(K = 3); RR = Rain(), TX = Temperature(season = 2), TN = Difference(:TX)),
     ]
 end
+
+# an array from nested JSON vectors, `x[i][j][k]` becoming `A[i, j, k]`
+function nestedarray(x)
+    dims = Int[]
+    v = x
+    while v isa AbstractVector
+        push!(dims, length(v))
+        v = v[1]
+    end
+    A = Array{Float64}(undef, dims...)
+    for I in CartesianIndices(A)
+        e = x
+        for i in Tuple(I)
+            e = e[i]
+        end
+        A[I] = e
+    end
+    return A
+end

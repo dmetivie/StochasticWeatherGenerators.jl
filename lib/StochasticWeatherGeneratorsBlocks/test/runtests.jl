@@ -3,12 +3,15 @@ using Test, Dates, Random, Statistics, LinearAlgebra
 using Distributions
 using StochasticWeatherGeneratorsCore: WeatherData, dates, stations, variables
 import Aqua, CSV, JSON
+using Optim, Optimization, OptimizationOptimJL, SimpleNonlinearSolve
 import SmoothPeriodicStatsModels as SPSM
 import StochasticWeatherGeneratorsCore as SWGC
 
 const B = StochasticWeatherGeneratorsBlocks
 
 include("helpers.jl")
+include(joinpath(@__DIR__, "openness", "ToyBlocks.jl"))
+using .ToyBlocks
 
 @testset "StochasticWeatherGeneratorsBlocks" begin
     include("protocol.jl")
@@ -18,6 +21,7 @@ include("helpers.jl")
     include("variable.jl")
     include("difference.jl")
     include("product.jl")
+    include("engine.jl")
     include("persistence.jl")
     include("edge_cases.jl")
     include("openness.jl")

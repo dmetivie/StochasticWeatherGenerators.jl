@@ -273,3 +273,6 @@ BlockOutput(values::NamedTuple; innovations = nothing, derived = Dict{Symbol,Any
 Return the noise given to the block in `ctx`, or `f()` when there is none.
 """
 noise_for(ctx::BlockSimContext, f) = ctx.noise === nothing ? f() : ctx.noise
+
+# the solver of a fit, resolved when a block needs one
+_solver(ctx::FitContext) = ctx.solver === nothing ? SWGC.default_solver() : ctx.solver

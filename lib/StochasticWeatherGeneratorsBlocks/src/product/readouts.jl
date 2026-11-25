@@ -1,7 +1,5 @@
 # Read-outs of a fitted product generator: components, regimes, curves, correlations and information criteria.
 
-const _ProductFit = SWGC.FittedGenerator{<:AbstractProductClass}
-
 function SWGC.nregimes(g::_ProductFit)
     R = SWGC.params(g).regimes
     return R.source isa NoRegimes ? nothing : R.K
@@ -50,8 +48,15 @@ end
 Return the regime path of the fit data, or of `data`, as `(date column => dates, :regime => path)`.
 """
 function SWGC.decode(g::_ProductFit, args...; method::Symbol = :viterbi, rng = nothing)
-    _not_implemented("decode", "B6")
+    method === :viterbi || (method === :posterior ? not_available("decode(â€¦; method = :posterior)") :
+        throw(ArgumentError("method must be :viterbi, got $(repr(method))")))
+    R = SWGC.params(g).regimes
+    R.source isa NoRegimes && return invoke(SWGC.decode, Tuple{SWGC.FittedGenerator}, g)
+    isempty(args) || return _decode_data(g, only(args); rng)
+    return NamedTuple{(SWGC.fitinfo(g).datecol, :regime)}((copy(R.pathdates), copy(R.path)))
 end
+
+_decode_data(g, data; rng = nothing) = _not_implemented("decode(g, data)", "B6")
 
 """
     curve(g, var, par; station, regime = :, history = false)
@@ -73,9 +78,7 @@ end
 Return the univariate law of the block at station index `s`, regime `k` and period index `t`: the amount mixture of a
 Rain block or the Gamma of a Difference block.
 """
-marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int) = _not_implemented("marginal(::FittedBlock{<:Rain}, …)", "B3")
-marginal(fb::FittedBlock{<:Difference}, s::Int, k::Int, t::Int) =
-    _not_implemented("marginal(::FittedBlock{<:Difference}, …)", "B5")
+marginal(fb::FittedBlock{<:Difference}, s::Int, k::Int, t::Int) = Gamma(fb.θ.shape[k, t, s], fb.θ.scale[k, t, s])
 marginal(fb::FittedBlock{<:Variable}, s::Int, k::Int, t::Int) =
     not_available("the marginal of a Variable (its law is conditional on the previous day)")
 
@@ -116,4 +119,12 @@ function SWGC.bic_by(g::_ProductFit, by::Symbol; criterion::Symbol = :bic)
     _check_additional_loss(g)
     by === :block || throw(ArgumentError("`$criterion(g; by = :$by)` is not available; use `by = :total` or `by = :block`"))
     _not_implemented("bic(g; by = :block)", "B6")
+end
+function marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
+    θ = fb.θ
+    if θ.expmix !== nothing
+        return MixtureModel(Exponential.(θ.expmix[2][:, t, k, s]), Categorical(θ.expmix[1][:, t, k, s]))
+    end
+    θ.mixtures === nothing && not_available("the marginal of a Rain block without amounts")
+    return θ.mixtures[k, t, s]
 end
