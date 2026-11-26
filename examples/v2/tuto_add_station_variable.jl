@@ -116,13 +116,13 @@ The generator needs complete data over the days it is fitted on, so the missing 
 The list is wider than in the first version of this tutorial, which imputed only `RR` and `TX` and simply dropped the days with another missing variable: here every variable is imputed (`ETPP` has the most missing values, at Mons-en-Chaussée).
 """
 
-obs_all = read_stations(INRAE(), station_files; impute=[:RR, :TX, :TN, :QQ, :ETPP])
+obs = read_stations(INRAE(), station_files; impute=[:RR, :TX, :TN, :QQ, :ETPP])
 
 md"""
 We compute the mean temperature during the growth month of maize (May to September) at each location.
 """
 
-mean_summer_TX = round.([@combine(@subset(df, month.(:DATE) .∈ tuple([5, 6, 7, 8, 9])), :meanTX=mean(:TX))[1, 1] for df in groupby(obs_all, :STAID)], digits=1)
+mean_summer_TX = round.([@combine(@subset(df, month.(:DATE) .∈ tuple([5, 6, 7, 8, 9])), :meanTX=mean(:TX))[1, 1] for df in groupby(obs, :STAID)], digits=1)
 
 md"""
 Plots are made with [Makie.jl](https://docs.makie.org/) and its `CairoMakie` backend.
@@ -149,11 +149,9 @@ We now fit the observed weather variables to seasonal models with respect to the
 md"""
 ### One line to fit everything
 
-The pretrained regimes cover 1956 to 2019, and Saint-Martin-de-Hinx only starts on 1993-01-17.
-The generator is fitted on a window common to all stations, and the regimes must be defined on every day of it, so we keep the period 1993-01-17 to 2019-12-31.
+The pretrained regimes cover 1956 to 2019, the stations stop in 2022, and Saint-Martin-de-Hinx only starts on 1993-01-17.
+The generator is fitted on the days common to all stations and to the regimes, 1993-01-17 to 2019-12-31 (the info line of the fit and the printout below give the window), so the data need no trimming by hand: the days outside the window are not used.
 """
-
-obs = obs_all[Date(1993, 1, 17).<=obs_all.DATE.<=Date(2019, 12, 31), :]
 
 md"""
 `RegimeHMM` is the class of models of this package whose hidden states (the weather regimes) come from a rain-occurrence Hidden Markov Model.
@@ -295,7 +293,7 @@ date_range = dates(sims)
 years = unique(year.(date_range))
 N = length(date_range)
 
-data_stations = [DataFrame(df) for df in groupby(obs, :STAID)]
+data_stations = [DataFrame(df) for df in groupby(obs, :STAID)] # all the observed days, also those outside the window of the fit
 
 md"""
 ## Plots
