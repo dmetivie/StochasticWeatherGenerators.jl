@@ -13,5 +13,8 @@ include("helpers.jl")
 
 @testset "StochasticWeatherGeneratorsWGEN" begin
     include("construction.jl")
+    include("omega.jl")
+    include("simulate.jl")
+    include("fit.jl")
     include("aqua.jl")
 end
