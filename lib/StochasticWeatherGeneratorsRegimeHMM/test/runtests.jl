@@ -17,5 +17,8 @@ include("helpers.jl")
     include("preset.jl")
     include("equivalence_L1.jl")
     include("equivalence_L2.jl")
+    include("equivalence_L3.jl")
+    include("selection.jl")
+    include("tiers.jl")
     include("aqua.jl")
 end
