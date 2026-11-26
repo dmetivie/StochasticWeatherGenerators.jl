@@ -39,9 +39,6 @@ struct BareBlock <: B.AbstractBlock end
         @test B.memory(Temperature()) == 1 && B.memory(Difference(:TX)) == 0
         @test B.inputs(Difference(:TX)) == (:TX => :innovations,)
         @test B.derived_quantities(Rain()) == (:occurrence, :pdry)
-        @test_throws ErrorException B.fit_block(Rain(), B.FitContext(wd; name = :RR))
-        @test_throws ErrorException B.fit_block(Temperature(), B.FitContext(wd; name = :TX))
-        @test_throws ErrorException B.fit_block(Difference(:TX), B.FitContext(wd; name = :TN))
         @test_throws ArgumentError B.logdensities!(nothing, Rain(), nothing, nothing)
     end
 

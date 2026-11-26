@@ -51,7 +51,96 @@ struct RainParams{A}
     amount_dof::Int
 end
 
-fit_block(::Rain, ctx::FitContext) = _not_implemented("fit_block(::Rain, …)", "B3")
-simulate_block!(rng, out::BlockOutput, ::Rain, θ, ctx::BlockSimContext) =
-    _not_implemented("simulate_block!(…, ::Rain, …)", "B3")
-nparams(::Rain, θ) = _not_implemented("nparams(::Rain, …)", "B3")
+# groups of days of a dependence structure: the days of each regime, of each month, or all of them
+function _dependence_groups(by::Symbol, z, n2t, K::Integer)
+    by === :regime && return [findall(==(k), z) for k in 1:K]
+    by === :month && return [findall(==(m), month_of_index.(n2t)) for m in 1:12]
+    return [collect(1:length(z))]
+end
+
+function _gaussian_params(cop::MultisiteGaussian, mats, K)
+    ind = cop.independent === :last ? _last_group(K) : cop.independent
+    return GaussianDependenceParams(cop.by, mats, ind)
+end
+
+function fit_block(b::Rain, ctx::FitContext)
+    occ, F = _fit_occurrence(b.occurrence, ctx)
+    if b.amount === nothing
+        return RainParams(occ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
+    end
+    RR = observations(ctx, ctx.name)
+    amounts, ll, nobs, dof = _fit_amounts(b.amount, ctx, RR, F)
+    expmix, mixtures = _mixture_caches(amounts, b.amount.families, ctx.T)
+    cop = nothing
+    if b.copula !== nothing
+        est = _estimator(b.copula, PairwiseRank())
+        groups = _dependence_groups(b.copula.by, ctx.z, ctx.n2t, ctx.K)
+        cop = _gaussian_params(b.copula, fit_dependence(b.copula, est, RR, RR .> 0, groups; rng = ctx.rng), ctx.K)
+    end
+    return RainParams(occ, amounts, expmix, mixtures, cop, ll, nobs, dof)
+end
+
+SWGC.loglikelihood(::Rain, θ::RainParams) = θ.occurrence.loglik + θ.amount_loglik
+SWGC.nobs(::Rain, θ::RainParams) = θ.occurrence.nobs
+nparams(::Rain, θ::RainParams) = θ.occurrence.dof + θ.amount_dof
+
+# the data variable of the occurrences of the block, among the past variables
+_rain_pastkey(past::NamedTuple, out::Symbol) = haskey(past, out) ? out : (haskey(past, :RR) ? :RR : nothing)
+
+function simulate_block!(rng, out::BlockOutput, b::Rain, θ::RainParams, ctx::BlockSimContext)
+    outkey = first(keys(out.values))
+    Y = out.values[outkey]
+    D, L = size(Y)
+    occ = b.occurrence
+    M = occ.memory
+    oc = θ.occurrence
+    pk = _rain_pastkey(ctx.past, outkey)
+    pm = pk === nothing ? nothing : ctx.past[pk]
+    O = Matrix{Bool}(undef, D, M + L)
+    _initial_lags!(rng, O, M, pm, oc.pwet)
+    if oc.delegate
+        Ypast = O[:, 1:M]
+        O[:, M+1:end] = _rand_emissions(rng, oc.model, ctx.z, ctx.n2t, Ypast)
+    else
+        _simulate_occurrence!(rng, O, occ, oc, ctx)
+    end
+    if b.amount === nothing
+        for n in 1:L, s in 1:D
+            Y[s, n] = O[s, M+n]
+        end
+    else
+        _simulate_amounts!(rng, Y, O, M, θ, ctx)
+    end
+    out.derived[:occurrence] = BitMatrix(O[:, M+1:end])
+    return out
+end
+
+function _simulate_amounts!(rng::AbstractRNG, RR::AbstractMatrix{Float64}, O::Matrix{Bool}, M::Int, θ::RainParams,
+        ctx::BlockSimContext)
+    D, L = size(RR)
+    cop = θ.copula
+    noise = ctx.noise === nothing ? nothing : ctx.noise.amount
+    x = zeros(D)
+    for n in 1:L
+        k, tn = ctx.z[n], ctx.n2t[n]
+        any(view(O, :, M + n)) || (RR[:, n] .= 0.0; continue)
+        if noise !== nothing
+            copyto!(x, view(noise, :, n))
+        elseif cop !== nothing
+            draw!(rng, x, cop, group_index(cop, k, tn))
+        else
+            randn!(rng, x)
+        end
+        for s in 1:D
+            if O[s, M+n]
+                u = cdf(Normal(), x[s])
+                RR[s, n] = θ.expmix !== nothing ?
+                    _expmix_quantile(view(θ.expmix[1], :, tn, k, s), view(θ.expmix[2], :, tn, k, s), u) :
+                    _quantile(θ.mixtures[k, tn, s], u)
+            else
+                RR[s, n] = 0.0
+            end
+        end
+    end
+    return RR
+end

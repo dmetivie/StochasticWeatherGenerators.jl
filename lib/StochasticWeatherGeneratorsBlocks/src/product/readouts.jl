@@ -39,8 +39,28 @@ Return the station correlation matrix used for variable `v`, of regime `regime` 
 grouped by them.
 """
 function SWGC.correlation(g::_ProductFit, v; regime = nothing, month = nothing)
-    _not_implemented("correlation", "B6")
+    fb = g[v]
+    cop = _dependence_of(fb.θ)
+    cop === nothing && throw(ArgumentError("the block of $v has no dependence between stations"))
+    idx = if cop.by === :regime
+        regime === nothing && throw(ArgumentError(
+            "the correlation of $v is grouped by regime: pass `regime = k` in 1:$(length(cop.used))"))
+        regime
+    elseif cop.by === :month
+        month === nothing && throw(ArgumentError("the correlation of $v is grouped by month: pass `month = m` in 1:12"))
+        month
+    else
+        1
+    end
+    (idx isa Integer && 1 <= idx <= length(cop.used)) || throw(ArgumentError(
+        "the correlation of $v has groups 1:$(length(cop.used)), got $(repr(idx))"))
+    return copy(cop.used[idx])
 end
+
+# the dependence model of a fitted block: the amounts of a Rain, else its occurrence copula
+_dependence_of(θ::RainParams) = θ.amounts === nothing ? θ.occurrence.copula : θ.copula
+_dependence_of(θ::AR1Params) = θ.copula
+_dependence_of(θ) = nothing
 
 """
     decode(g[, data]; method = :viterbi, rng = nothing)
@@ -48,7 +68,7 @@ end
 Return the regime path of the fit data, or of `data`, as `(date column => dates, :regime => path)`.
 """
 function SWGC.decode(g::_ProductFit, args...; method::Symbol = :viterbi, rng = nothing)
-    method === :viterbi || (method === :posterior ? not_available("decode(â€¦; method = :posterior)") :
+    method === :viterbi || (method === :posterior ? not_available("decode(…; method = :posterior)") :
         throw(ArgumentError("method must be :viterbi, got $(repr(method))")))
     R = SWGC.params(g).regimes
     R.source isa NoRegimes && return invoke(SWGC.decode, Tuple{SWGC.FittedGenerator}, g)
@@ -56,7 +76,45 @@ function SWGC.decode(g::_ProductFit, args...; method::Symbol = :viterbi, rng = n
     return NamedTuple{(SWGC.fitinfo(g).datecol, :regime)}((copy(R.pathdates), copy(R.path)))
 end
 
-_decode_data(g, data; rng = nothing) = _not_implemented("decode(g, data)", "B6")
+# the Viterbi path of the regimes of `data`: the HMM of the regimes with the occurrence emissions of the rain block when
+# both are trigonometric, else the external HMM on its own stations
+function _decode_data(g, data; rng = nothing)
+    prm = SWGC.params(g)
+    R, src = prm.regimes, prm.regimes.source
+    info = SWGC.fitinfo(g)
+    wd = _noise_past(g, data)
+    wd isa WeatherData || throw(ArgumentError("decode needs data: a WeatherData or a table, got a $(typeof(data))"))
+    rains = [(n, fb) for (n, fb) in pairs(prm.blocks) if fb.spec isa Rain]
+    isempty(rains) && throw(ArgumentError("decoding needs a Rain block: the regimes follow its occurrence"))
+    name, fb = first(rains)
+    gids = String[string(s) for s in SWGC.stations(g)]
+    occ = fb.θ.occurrence
+    if _is_trig_hmm(R.hmm) && occ.model !== nothing && _is_trig_hmm(occ.model)
+        Hc, Oc = _hmm_coefs(R.hmm), _hmm_coefs(occ.model)
+        B = Oc.B
+        if occ.reused && src isa FrozenRegimes && src.stations !== nothing && src.stations != gids
+            B = B[:, Int[findfirst(==(s), src.stations) for s in gids], :, :]
+        end
+        model = _hmm_build(_hmm_a(R.hmm), Hc.A, B, 366; basis_A = R.hmm.basis_A, basis_B = occ.model.basis_B)
+        ids = gids
+    else
+        (src isa FrozenRegimes && src.stations !== nothing) || throw(ArgumentError(
+            "decoding with these regimes needs the stations of their HMM: pass `stations` to `Regimes(hmm, path; stations)`"))
+        model, ids = R.hmm, src.stations
+    end
+    dids = String[string(s) for s in SWGC.stations(wd)]
+    rows = Int[(i = findfirst(==(s), dids); i === nothing ? throw(ArgumentError("the data has no station $s")) : i) for s in ids]
+    X = wd[name][rows, :]
+    any(ismissing, X) && throw(ArgumentError("the data has missing values of $name: decoding needs complete days"))
+    Y = Matrix{Bool}(Matrix{Float64}(X) .> 0)
+    M = _hmm_memory(model)
+    size(Y, 2) > M || throw(ArgumentError("the data has $(size(Y, 2)) days; decoding needs more than the memory $M"))
+    dts = SWGC.dates(wd)
+    cal = info.calendar
+    n2t = Int[SWGC.period_index(cal, d) for d in dts[M+1:end]]
+    path = _viterbi(model, Y[:, M+1:end], Y[:, 1:M]; n2t, rng)
+    return NamedTuple{(info.datecol, :regime)}((collect(dts[M+1:end]), path))
+end
 
 """
     curve(g, var, par; station, regime = :, history = false)
@@ -67,9 +125,49 @@ else a K×T matrix.
 Rain has `:p` (keyword `h`), `:α` and `:θ` (keyword `component`); a Variable has `:μ`, `:ρ`, `:σ`; a Difference has `:α`,
 `:θ` and `:ρ`.
 """
-function curve(g::_ProductFit, var::Symbol, par::Symbol; station, regime = :, history::Bool = false, kw...)
+function curve(g::_ProductFit, var::Symbol, par::Symbol; station, regime = :, history::Bool = false, h::Integer = 1,
+        component::Integer = 1)
     history && not_available("curve(…; history = true)")
-    _not_implemented("curve", "B6")
+    fb = g[var]
+    ids = String[string(s) for s in SWGC.stations(g)]
+    s = findfirst(==(string(station)), ids)
+    s === nothing && throw(ArgumentError("no station $(repr(station)); the stations are $(join(ids, ", "))"))
+    c = _curve_of(fb.spec, fb.θ, par, s, h, component)
+    regime === (:) && return c
+    (regime isa Integer && 1 <= regime <= size(c, 1)) || throw(ArgumentError(
+        "regime must be an integer in 1:$(size(c, 1)) or `:`, got $(repr(regime))"))
+    return c[regime, :]
+end
+
+_bad_parameter(b, par, valid) = throw(ArgumentError(
+    "no parameter $(repr(par)) in a $(nameof(typeof(b))) block; the parameters are $(join(repr.(valid), ", "))"))
+
+function _curve_of(b::Variable, θ::AR1Params, par::Symbol, s, h, component)
+    par in (:μ, :ρ, :σ) || _bad_parameter(b, par, (:μ, :ρ, :σ))
+    return Matrix{Float64}(getproperty(θ, par)[:, :, s])
+end
+
+function _curve_of(b::Difference, θ::DifferenceParams, par::Symbol, s, h, component)
+    par in (:α, :θ, :ρ) || _bad_parameter(b, par, (:α, :θ, :ρ))
+    return Matrix{Float64}((par === :α ? θ.shape : par === :θ ? θ.scale : θ.ρ)[:, :, s])
+end
+
+function _curve_of(b::Rain, θ::RainParams, par::Symbol, s, h, component)
+    par in (:p, :α, :θ) || _bad_parameter(b, par, (:p, :α, :θ))
+    if par === :p
+        P = θ.occurrence.P
+        1 <= h <= size(P, 3) || throw(ArgumentError("h must be in 1:$(size(P, 3)), got $h"))
+        return Matrix{Float64}(P[:, s, h, :])
+    end
+    θ.amounts === nothing && throw(ArgumentError("this Rain block has no amounts"))
+    C = length(b.amount.families)
+    1 <= component <= C || throw(ArgumentError("component must be in 1:$C, got $component"))
+    if θ.expmix !== nothing
+        return Matrix{Float64}(permutedims((par === :α ? θ.expmix[1] : θ.expmix[2])[component, :, :, s]))
+    end
+    par === :α || not_available("curve(…, :θ) of a heterogeneous mixture")
+    K, T = size(θ.mixtures, 1), size(θ.mixtures, 2)
+    return Float64[probs(θ.mixtures[k, t, s])[component] for k in 1:K, t in 1:T]
 end
 
 """
@@ -118,7 +216,23 @@ end
 function SWGC.bic_by(g::_ProductFit, by::Symbol; criterion::Symbol = :bic)
     _check_additional_loss(g)
     by === :block || throw(ArgumentError("`$criterion(g; by = :$by)` is not available; use `by = :total` or `by = :block`"))
-    _not_implemented("bic(g; by = :block)", "B6")
+    criterion in (:bic, :aic, :aicc) || throw(ArgumentError("criterion must be :bic, :aic or :aicc, got $(repr(criterion))"))
+    function crit(ll, k, n)
+        criterion === :bic && return -2ll + k * log(n)
+        criterion === :aic && return -2ll + 2k
+        n - k - 1 > 0 || throw(ArgumentError("AICc needs nobs > dof + 1 (nobs = $n, dof = $k)"))
+        return -2ll + 2k + 2k * (k + 1) / (n - k - 1)
+    end
+    prm = SWGC.params(g)
+    names, vals = Symbol[], Float64[]
+    prm.regimes.loglikelihood === nothing ||
+        (push!(names, :regimes); push!(vals, crit(prm.regimes.loglikelihood, prm.regimes.dof, length(prm.regimes.path))))
+    for (name, fb) in pairs(prm.blocks)
+        fb.loglik === nothing && continue
+        push!(names, name)
+        push!(vals, crit(fb.loglik, fb.dof, fb.nobs))
+    end
+    return NamedTuple{Tuple(names)}(Tuple(vals))
 end
 function marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
     θ = fb.θ

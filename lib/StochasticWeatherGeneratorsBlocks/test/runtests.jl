@@ -18,6 +18,8 @@ using .ToyBlocks
     include("show.jl")
     include("regimes.jl")
     include("rain.jl")
+    include("rain_fit.jl")
+    include("rain_sim.jl")
     include("variable.jl")
     include("difference.jl")
     include("product.jl")

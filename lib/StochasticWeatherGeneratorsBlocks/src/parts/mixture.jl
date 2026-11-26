@@ -37,3 +37,96 @@ has_additional_loss(m::Mixture) = m.additional_loss !== nothing
 
 # quantile of an amount law at probability `u`, with `u` kept inside (0, 1)
 _quantile(d::UnivariateDistribution, u::Real) = quantile(d, clamp(u, nextfloat(0.0), prevfloat(1.0)))
+
+# quantile of a mixture of exponentials with weights `w` and scales `θ`: safeguarded Newton-bisection (D34)
+function _expmix_quantile(w::AbstractVector{<:Real}, θ::AbstractVector{<:Real}, u::Real)
+    u = clamp(float(u), nextfloat(0.0), prevfloat(1.0))
+    upper = u > 0.5
+    q = upper ? 1 - u : u
+    θmin, θmax = extrema(θ)
+    lo, hi = upper ? (-θmin * log(q), -θmax * log(q)) : (-θmin * log1p(-q), -θmax * log1p(-q))
+    lo > hi && ((lo, hi) = (hi, lo))
+    x = (lo + hi) / 2
+    for _ in 1:200
+        g = dg = 0.0
+        for c in eachindex(w)
+            e = exp(-x / θ[c])
+            dg += w[c] / θ[c] * e
+            g += upper ? -w[c] * e : w[c] * -expm1(-x / θ[c])
+        end
+        g += upper ? q : -q
+        g > 0 ? (hi = x) : (lo = x)
+        xn = x - g / dg
+        (lo < xn < hi) || (xn = (lo + hi) / 2)
+        done = abs(xn - x) <= 1e-13 * xn || hi - lo <= 1e-13 * hi
+        x = xn
+        done && break
+    end
+    return x
+end
+
+_quantile(d::MixtureModel{Univariate,Continuous,<:Exponential}, u::Real) =
+    _expmix_quantile(probs(d), scale.(components(d)), u)
+
+# starting mixture of the amount fits: the legacy two exponentials, else one start per family
+function _mixture_start(m::Mixture, T::Integer)
+    fam = m.families
+    length(fam) >= 2 || throw(ArgumentError("a Mixture needs at least two components, got $(length(fam))"))
+    return fam == (Exponential, Exponential) ? _mix_ini(T, m.season) : _mixture_hetero(fam, m.season, T)
+end
+
+# fit of the amount part: the mixture of each station and regime on the wet days of `F`, and the cached laws
+function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange)
+    D, K, T = size(RR, 1), ctx.K, ctx.T
+    solver = _solver(ctx)
+    mix0 = _mixture_start(m, T)
+    C = length(m.families)
+    fit1(s, idx) = _fit_mixture(mix0, RR[s, idx]; n2t = ctx.n2t[idx], maxiter = m.em.maxiter, tol = m.em.tol,
+        robust = m.em.robust, solver, additional_loss = m.additional_loss)
+    fits = Matrix{Any}(undef, D, K)
+    ll, nobs, dof = 0.0, 0, 0
+    for s in 1:D
+        pooled = nothing
+        wetdays = [n for n in F if RR[s, n] > 0]
+        for k in 1:K
+            idx = [n for n in wetdays if ctx.z[n] == k]
+            if length(idx) < 2
+                @warn "Rain $(ctx.name): regime $k has $(length(idx)) wet day(s) at station $(SWGC.stations(ctx.data)[s]); " *
+                      "the amounts of all regimes are used for it"
+                if pooled === nothing
+                    length(wetdays) >= 2 || throw(ArgumentError(
+                        "station $(SWGC.stations(ctx.data)[s]) has $(length(wetdays)) wet day(s): too few to fit amounts"))
+                    pooled = fit1(s, wetdays)
+                    ll += _loglik_history(pooled[2])
+                    nobs += length(wetdays)
+                end
+                mk = pooled[1]
+            else
+                mk, h = fit1(s, idx)
+                ll += _loglik_history(h)
+                nobs += length(idx)
+            end
+            fits[s, k] = mk
+            dof += length(_coef(mk))
+        end
+    end
+    return identity.(fits), ll, nobs, dof
+end
+
+# the laws of the fitted mixtures by period index: exponential mixtures as arrays of weights and scales, else as laws
+function _mixture_caches(amounts::AbstractMatrix, families::Tuple, T::Integer)
+    D, K = size(amounts)
+    C = length(families)
+    mixes = Array{MixtureModel}(undef, K, T, D)
+    for s in 1:D, k in 1:K
+        mixes[k, :, s] = _mixtures(amounts[s, k])
+    end
+    all(==(Exponential), families) || return nothing, mixes
+    weights = Array{Float64}(undef, C, T, K, D)
+    scales = Array{Float64}(undef, C, T, K, D)
+    for s in 1:D, k in 1:K, t in 1:T
+        weights[:, t, k, s] = probs(mixes[k, t, s])
+        scales[:, t, k, s] = scale.(components(mixes[k, t, s]))
+    end
+    return (weights, scales), nothing
+end
