@@ -2,7 +2,7 @@
 # It reads the saved lists of names in docs/migration, and needs no network.
 @testset "migration guide" begin
     migration = joinpath(pkgdir(SWG), "docs", "migration")
-    page = read(joinpath(pkgdir(SWG), "docs", "src", "migration.md"), String)
+    page = replace(read(joinpath(pkgdir(SWG), "docs", "src", "migration.md"), String), "\r\n" => "\n")
 
     readnames(file) = [strip(l) for l in readlines(joinpath(migration, file)) if !isempty(strip(l))]
 
