@@ -4,6 +4,67 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - Unreleased
+
+**Breaking.** The package is now an umbrella over four packages in `lib/`, and the fitting and sampling code of
+version 1 is removed.
+
+### Changed
+
+- Monorepo architecture: `StochasticWeatherGenerators` re-exports
+  [`StochasticWeatherGeneratorsCore`](lib/StochasticWeatherGeneratorsCore) (data, `fit`, `simulate`, read-outs,
+  persistence, climate indices), [`StochasticWeatherGeneratorsBlocks`](lib/StochasticWeatherGeneratorsBlocks)
+  (blocks and the product engine), [`StochasticWeatherGeneratorsRegimeHMM`](lib/StochasticWeatherGeneratorsRegimeHMM)
+  and [`StochasticWeatherGeneratorsWGEN`](lib/StochasticWeatherGeneratorsWGEN). Each library has its own tests and
+  changelog.
+- Class interface: `fit(data, RegimeHMM(...))` and `fit(data, WGEN(...))` return a `FittedGenerator`;
+  `simulate(g, dates | years; nsim, seed, ...)` returns a `WeatherSimulation` (a Tables.jl table). Read-outs:
+  `curve`, `transitions`, `correlation`, `regime_model`, `decode`, `spec`, `expand`, `bic(g; by = :block)`;
+  `save_generator` and `load_generator` replace `JLD.save`. The defaults of `RegimeHMM()` reproduce the model of
+  the paper tutorial.
+- Requires SmoothPeriodicStatsModels 4.2 and Julia 1.12. `Copulas`, `NearestCorrelationMatrix`, `NonlinearSolve`,
+  `OrderedCollections`, `Random` and `RollingFunctions` are no longer dependencies, and `StatsBase` is a weak
+  dependency of the Makie extension. The solver stack (`ForwardDiff`, `Optimization`, `OptimizationOptimJL`,
+  `SimpleNonlinearSolve`) is a dependency, so the fits work after `using StochasticWeatherGenerators`.
+
+### Added
+
+- `read_stations(INRAE() | ECA(), ...)`, `pretrained(:france10_K4_d1_m1)` and `example_data(:france10_rr)`.
+  `read_stations(MeteoFrance(), ...)` raises an error: that reader is not available.
+- Tutorials on the 2.0 API in `examples/v2/`.
+
+### Removed
+
+The functions of version 1 are not kept, and the fitting and sampling code is gone (`src/rain`, `src/AR1`,
+`src/temperature`, `src/climate_indices.jl`, `ext/SmoothPeriodicStatsModelsExt`).
+
+| Removed | Replacement |
+|---|---|
+| `fit_mle_RO`, `fit_mle_RR`, `mix_ini`, `cov_RR`, `cor_RR`, `rand_RR` | `Rain()` block (`Occurrence`, `Mixture`, `MultisiteGaussian`) in `RegimeHMM` |
+| `Σ_Spearman2Pearson`, `joint_rain` | `MultisiteGaussian(estimator = PairwiseRank())` |
+| `Σ_Kendall2Pearson`, `corTail` | none |
+| `fit_AR1`, `cov_ar1` | `Temperature()` or `Variable(Normal; dynamics = AR1())`, with `PearsonResiduals()` |
+| `fit_TN`, `cor_groupby`, `cor_groupbyTXTN`, `rand_cond` | `Difference(:TX, Gamma)` |
+| `wgen`, `fit_wgen`, `fit_markov_chain`, `fit_Ω`, `simulate_markov_gaussian` | `WGEN()` (`MomentMatching()` for Ω) |
+| `rand(hmm, ...)`, `rand(ar1s, ...)`, `viterbi(...)` | `simulate(g, ...)`, `decode(g)` |
+| `longuest_spell` | `longest_spell` |
+
+### Fixed
+
+- `cov_ar1` bridged gaps and included an artificial first residual.
+- The regime labels of the `TN` fit depended on the order of `groupby(:z)`.
+- The default start `y₁` of the AR(1) sampler read `σ[1,1]` whatever the first regime.
+- `rand(::AR1{<:AbstractMatrix}, N)` threw a `MethodError`.
+- WGEN counted transitions across year boundaries.
+- The root-finding of the WGEN `Ω` advanced the random number generator, so its objective was noisy. It now uses
+  common random numbers.
+- `distance_x_to_y` used the longitude of the second station for the first.
+
+### Documentation
+
+The documentation build is being rewritten (P6). Until then `docs/` and the tutorials in `examples/` still describe
+version 1.
+
 ## [1.4.0] - Unreleased
 
 This version follows [SmoothPeriodicStatsModels.jl](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl)
