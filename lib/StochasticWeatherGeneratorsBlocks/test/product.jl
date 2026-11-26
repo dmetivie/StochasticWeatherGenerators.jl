@@ -133,7 +133,7 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test SWGC.bic(g1) == -2 * -100.0 + 10 * log(1000)
         @test SWGC.aic(g1) == -2 * -100.0 + 2 * 10
         @test SWGC.aicc(g1) ≈ SWGC.aic(g1) + 2 * 10 * 11 / (1000 - 10 - 1)
-        @test_throws ErrorException SWGC.bic(g1; by = :block)
+        @test SWGC.bic(g1; by = :block) isa NamedTuple && keys(SWGC.bic(g1; by = :block)) == (:RR, :TX)
         @test_throws ArgumentError SWGC.bic(g1; by = :other)
     end
 

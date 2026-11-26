@@ -8,10 +8,10 @@
         @test Occurrence(memory = Int8(2)).memory === 2
         @test B.memory(Occurrence(memory = 3)) == 3
 
-        @test_throws ArgumentError Occurrence(memory = 0)
+        @test_throws ArgumentError Occurrence(memory = -1)
         @test_throws ArgumentError Occurrence(memory = 1.5)
         @test_throws ArgumentError Occurrence(memory = true)
-        @test_throws ArgumentError Occurrence(season = 0)
+        @test_throws ArgumentError Occurrence(season = -1)
         @test_throws ArgumentError Occurrence(from = :hmm)
         @test_throws ArgumentError Occurrence(counting = :both)
         @test_throws ArgumentError Occurrence(copula = :gaussian)
@@ -42,7 +42,7 @@
         @test_throws ArgumentError Mixture(Exponential, 0)
         @test_throws ArgumentError Mixture()
         @test_throws ArgumentError Mixture(Normal, 2)
-        @test_throws ArgumentError Mixture(Exponential, 2; season = 0)
+        @test_throws ArgumentError Mixture(Exponential, 2; season = -1)
         @test_throws ArgumentError Mixture(Exponential, 2; season = Monthly())
         @test_throws ArgumentError Mixture(Exponential, 2; season = (a = 1,))
         @test_throws ArgumentError Mixture(Exponential, 2; em = (foo = 1,))

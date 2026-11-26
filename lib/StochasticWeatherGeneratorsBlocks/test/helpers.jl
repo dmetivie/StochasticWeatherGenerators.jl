@@ -44,6 +44,8 @@ function spec_examples()
         Rain(), Rain(amount = nothing, copula = nothing), Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 2)),
         Rain(copula = MultisiteGaussian(by = :month, estimator = PairwiseRank(), independent = (1, 3))),
         Temperature(), Temperature(season = 2), Temperature(season = (μ = 2, ρ = 1, σ = 1)),
+        Temperature(season = (μ = 2, ρ = 0, σ = 1)), Temperature(season = 0), Occurrence(memory = 0, season = 0),
+        Regimes(season = 0), Difference(:TX; season = 0, coupling_season = 0), Mixture(Exponential, 2; season = 0),
         Temperature(copula = nothing), Variable(Normal; clip = 0.0), Variable(Normal; clip = 0.0, season = 3),
         Difference(:TX), Difference(:TN, Gamma; season = 2, coupling_season = 2),
         Difference(:TX; season = (α = 1, θ = 2)),

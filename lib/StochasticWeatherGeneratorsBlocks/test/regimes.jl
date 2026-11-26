@@ -21,7 +21,7 @@
         @test_throws ArgumentError Regimes(K = 2.5)
         @test_throws ArgumentError Regimes(K = true)
         @test_throws ArgumentError Regimes(K = [2, 3])
-        @test_throws ArgumentError Regimes(season = 0)
+        @test_throws ArgumentError Regimes(season = -1)
         @test_throws ArgumentError Regimes(season = 1.5)
         @test_throws ArgumentError Regimes(init = :foo)
         @test_throws ArgumentError Regimes(init = nothing)

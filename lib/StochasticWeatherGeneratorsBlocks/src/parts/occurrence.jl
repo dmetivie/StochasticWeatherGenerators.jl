@@ -20,8 +20,8 @@ end
 
 function Occurrence(; memory = 1, season = 1, from = :regimes, copula = nothing, counting = :calendar,
         additional_loss = nothing)
-    (memory isa Integer && !(memory isa Bool) && memory >= 1) ||
-        throw(ArgumentError("memory must be an integer of at least 1, got $(repr(memory))"))
+    (memory isa Integer && !(memory isa Bool) && memory >= 0) ||
+        throw(ArgumentError("memory must be an integer of at least 0, got $(repr(memory))"))
     season = _check_season(season, "Occurrence"; monthly = true)
     from in (:regimes, :data) || throw(ArgumentError("from must be :regimes or :data, got $(repr(from))"))
     counting in (:calendar, :legacy) ||
@@ -218,19 +218,6 @@ function _initial_lags!(rng::AbstractRNG, O::Matrix{Bool}, M::Int, pm, pwet::Abs
     return O
 end
 
-# log-likelihood of monthly tables: Σ over cells of wet·log p + (tot - wet)·log(1 - p), with 0·log 0 = 0
-function _table_loglik(P::AbstractArray, total::AbstractArray)
-    ll = 0.0
-    for i in eachindex(P)
-        n = total[i]
-        n == 0 && continue
-        p = P[i]
-        w = p * n
-        ll += (w > 0 ? w * log(p) : 0.0) + (n - w > 0 ? (n - w) * log1p(-p) : 0.0)
-    end
-    return ll
-end
-
 # monthly tables (WP-W) and, with a copula, the latent Gaussian correlations by month
 function _fit_occurrence_monthly(occ::Occurrence, ctx::FitContext, Yf, Ypast, zf, tf, pwet)
     K = ctx.K
@@ -242,6 +229,6 @@ function _fit_occurrence_monthly(occ::Occurrence, ctx::FitContext, Yf, Ypast, zf
         cop = GaussianDependenceParams(:month, Ω, ())
         thresholds = quantile.(Normal(), P)
     end
-    return OccurrenceParams(nothing, Array{Float64}(P), thresholds, cop, pwet, false, false, true,
-        _table_loglik(P, total), length(Yf), count(>(0), total))
+    ll, dof = _monthly_loglik(P, total)
+    return OccurrenceParams(nothing, Array{Float64}(P), thresholds, cop, pwet, false, false, true, ll, length(Yf), dof)
 end

@@ -75,7 +75,7 @@ function SWGC.fit_generator(data, alg::AbstractProductClass; past = nothing, see
     blocks = NamedTuple{Tuple(declared)}(Tuple(fitted[n] for n in declared))
     lls = Float64[fb.loglik for fb in values(blocks) if fb.loglik !== nothing]
     R.loglikelihood === nothing || pushfirst!(lls, R.loglikelihood)
-    total = isempty(lls) ? nothing : sum(lls)
+    total = isempty(lls) || SWGC.likelihood_kind(alg) === :none ? nothing : sum(lls)
     dof = R.dof + sum(fb.dof for fb in values(blocks); init = 0)
     rh = R.history === nothing ? (converged = true, iterations = 0, loglikelihood = R.loglikelihood) : R.history
     bh = NamedTuple{Tuple(declared)}(Tuple((loglikelihood = fb.loglik, dof = fb.dof, nobs = fb.nobs) for fb in values(blocks)))

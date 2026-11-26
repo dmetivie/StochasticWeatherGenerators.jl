@@ -27,8 +27,8 @@ month_of_index(t::Integer) = searchsortedlast(MONTH_STARTS, t - 1)
 
 # `season` as an Int degree, or a NamedTuple of Int degrees (one per name), or `Monthly()` where allowed
 function _check_degree(d, what)
-    d isa Integer && !(d isa Bool) && d >= 1 && return Int(d)
-    d isa Integer && !(d isa Bool) && throw(ArgumentError("$what must be at least 1, got $d"))
+    d isa Integer && !(d isa Bool) && d >= 0 && return Int(d)
+    d isa Integer && !(d isa Bool) && throw(ArgumentError("$what must be at least 0, got $d"))
     throw(ArgumentError("$what must be an integer, got $(repr(d))"))
 end
 

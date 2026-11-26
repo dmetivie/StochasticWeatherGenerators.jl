@@ -11,7 +11,7 @@
         @test B.memory(v) == 1
         @test B.has_additional_loss(Temperature(additional_loss = identity)) && !B.has_additional_loss(v)
 
-        @test_throws ArgumentError Temperature(season = 0)
+        @test_throws ArgumentError Temperature(season = -1)
         @test_throws ArgumentError Temperature(season = (μ = 1, ρ = 1))
         @test_throws ArgumentError Temperature(season = (μ = 1, ρ = 1, σ = 1, x = 1))
         @test_throws ArgumentError Temperature(season = Monthly())

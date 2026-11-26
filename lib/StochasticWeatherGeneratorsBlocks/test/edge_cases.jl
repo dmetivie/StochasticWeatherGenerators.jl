@@ -28,8 +28,6 @@ struct OtherStructure <: B.AbstractStructure end
             "Seasons in Regimes" => () -> Regimes(season = B.Seasons([1:100])),
             "Monthly for a Variable" => () -> Temperature(season = Monthly()),
             "logdensities!" => () -> B.logdensities!(nothing, Rain(), nothing, nothing),
-            "MomentMatching fit (WP-W stub)" => () -> B.fit_dependence(mm, MomentMatching(), 1, 2, 3),
-            "monthly table (WP-W stub)" => () -> B._fit_monthly_table(1, 2),
             "marginal of a Variable" => () -> B.marginal(B.FittedBlock(Temperature(), (;), nothing, 0, 0), 1, 1, 1),
             "curve(history = true)" => () -> curve(manual_fit(ProductGenerator(; TX = Temperature()),
                 (TX = Temperature(),)), :TX, :μ; station = "1", history = true),

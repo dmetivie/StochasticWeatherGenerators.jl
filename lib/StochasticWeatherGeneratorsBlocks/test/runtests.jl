@@ -30,6 +30,7 @@ using .ToyBlocks
     include("persistence_fit.jl")
     include("additional_loss.jl")
     include("edge_cases.jl")
+    include("edge_cases_fit.jl")
     include("openness.jl")
     include("monthly.jl")
     include("aqua.jl")

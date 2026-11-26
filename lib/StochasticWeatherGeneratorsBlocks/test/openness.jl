@@ -32,6 +32,21 @@
         @test B._block_order(B.product(alg)) == [:TX]
     end
 
+    @testset "a third-party class fits, simulates and survives JSON through the engine" begin
+        g = SWGC.fit(wd, ToyBlocks.ToyClass(); seed = 3)
+        sims = SWGC.simulate(g, 2007; nsim = 3, seed = 4)
+        @test size(sims[:TX]) == (3, 365, 3) && !any(isnan, sims[:TX])
+        io = IOBuffer()
+        SWGC.save_generator(io, g)
+        saved = String(take!(io))
+        g2 = SWGC.load_generator(IOBuffer(saved))
+        @test SWGC.spec(g2) == SWGC.spec(g) && SWGC.params(g2).blocks.TX.θ.days == SWGC.params(g).blocks.TX.θ.days
+        @test SWGC.simulate(g2, 2007; nsim = 3, seed = 4)[:TX] == sims[:TX]
+        # a class from a package that is not loaded asks for it
+        err = try SWGC.load_generator(IOBuffer(replace(saved, "ToyBlocks.RegimeAnalog" => "OtherToys.RegimeAnalog"))); nothing catch e; e end
+        @test err isa ArgumentError && occursin("load package", err.msg)
+    end
+
     @testset "the toy code uses public names only" begin
         src = read(joinpath(@__DIR__, "openness", "ToyBlocks.jl"), String)
         usedB = unique(Symbol(m.captures[1]) for m in eachmatch(r"\bB\.(\w+!?)", src))

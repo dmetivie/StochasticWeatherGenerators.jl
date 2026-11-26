@@ -7,10 +7,10 @@
         @test B.inputs(d) == (:TX => :innovations,)
         @test B.has_additional_loss(Difference(:TX; additional_loss = identity)) && !B.has_additional_loss(d)
 
-        @test_throws ArgumentError Difference(:TX; season = 0)
+        @test_throws ArgumentError Difference(:TX; season = -1)
         @test_throws ArgumentError Difference(:TX; season = (α = 1,))
         @test_throws ArgumentError Difference(:TX; coupling = :other)
-        @test_throws ArgumentError Difference(:TX; coupling_season = 0)
+        @test_throws ArgumentError Difference(:TX; coupling_season = -1)
         @test_throws MethodError Difference("TX")
     end
 
