@@ -59,6 +59,11 @@ function collect_data_ECA(STAID, date_start::Date, date_end::Date, path::String,
     end
 end
 
+"""
+    collect_data_ECA!(data, path, var; validity = false)
+
+Add the column `var` of the ECA files in `path` to each station `DataFrame` of `data`, joined on `DATE`; `validity = true` adds the quality flag as well.
+"""
 function collect_data_ECA!(data, path::String, var; validity=false)
     STAID = [data[j][!, :STAID][1] for j in eachindex(data)]
     col = validity ? [:DATE, Symbol(var), Symbol(string("Q_", uppercase(var)))] : [:DATE, Symbol(var)]
@@ -75,6 +80,11 @@ function collect_data_ECA!(data, path::String, var; validity=false)
     end
 end
 
+"""
+    isvalid_data_ECA(STAID, date_start, date_end, path, var; skipto = 19, header = 18, url = false, portion_valid_data = 1)
+
+Whether the ECA file of the station covers `date_start` to `date_end` and has at least the portion `portion_valid_data` of valid values.
+"""
 function isvalid_data_ECA(STAID::Integer, date_start, date_end, path::String, var::String; skipto=19, header=18, url=false, portion_valid_data=1)
     file = url ? Base.download(string(path, @sprintf("STAID%06.d.txt", STAID))) : joinpath(path, string("ECA_blend_$(lowercase(var))/$(uppercase(var))_", @sprintf("STAID%06.d.txt", STAID)))
     if isfile(file)

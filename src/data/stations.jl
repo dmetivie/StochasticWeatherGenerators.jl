@@ -58,6 +58,11 @@ function distance_x_to_y(station_x, station_y)
     return haversine(coord_station_x, coord_station_y) # distance in km
 end
 
+"""
+    distance_x_to_all_stations(central_row, station)
+
+The distances in km from the station `central_row` (with the fields `LAT` and `LON`) to every row of the table `station`.
+"""
 function distance_x_to_all_stations(central_row, station)
     coord_central = LLA(central_row.LAT, central_row.LON, 0.0)
     coord_stations = [LLA(station[i, :].LAT, station[i, :].LON, 0) for i in 1:nrow(station)]
