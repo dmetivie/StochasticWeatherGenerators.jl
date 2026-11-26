@@ -23,6 +23,7 @@ using .ToyBlocks
     include("variable.jl")
     include("variable_fit.jl")
     include("difference.jl")
+    include("difference_fit.jl")
     include("product.jl")
     include("engine.jl")
     include("persistence.jl")
