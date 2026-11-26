@@ -74,6 +74,7 @@ The script asserts no missing value, `TN < TX`, `RR > 0` exactly on wet days, `Q
 | `cor_txtn.json` | `cor_groupbyTXTN(df, 366; solver)` | `u[site][k]`, `ρ(t) = ρₜ(t/T, u)` |
 | `wgen.json` | `fit_markov_chain(Y, idx_months, p)`, `fit_wgen(StableRNG(201 + p), Y, idx_months, p)`, `p = 1, 4` | P(wet) given the `p` previous days per site, month, state; whether each state was observed; `Ω` per month; the warnings of `fit_wgen` |
 | `hmm_occurrence.json`, `hmm_viterbi.csv` | `fit_mle(SmoothARPeriodicHMM(a0, θᴬ0, θᴮ0, 366), Y, Y_past; n2t, solver, maxiter = 1000, tol = 1e-8, robust = true)`, `viterbi` | start, fitted `a, θᴬ, θᴮ`, loglikelihood per iteration; `ẑ` beside the true `z` |
+| `wgen_omega_ref.json`, `checksums_wgen_omega.json` | `make_wgen_omega.jl`: bisection of `cor(simulate_markov_gaussian(StableRNG(9000 + 100m + 10i + j), 200_000, [1 ω; ω 1], tp[[i, j], m]; Y_past = zeros(Int, 2, p)))` minus the observed correlation, `tp = fit_markov_chain(Y, idx_months, p)`, `p = 1, 4` | `Ω[month][site][site]` (not made positive definite), observed `rho`, and whether the objective changes sign on `(-0.999, 0.999)` (`p = 4`, October: pairs (1, 2) and (2, 3) do not, so `Ω` is the bracket end 0.999). A fresh generator per evaluation makes the objective deterministic. Run apart from `make_legacy.jl`, about 8 minutes on 8 threads |
 
 ## Samplers, 2007-01-01 to 2008-12-31
 
@@ -101,8 +102,8 @@ member `i`. Start: `z_ini` and `RO` of 2006-12-31, `y₁` = the values of 2006-1
 - `cor_groupbyTXTN` fits daily correlations computed from 6 years: a day and regime with 2
   observations gives exactly ±1.
 - `fit_Ω` is a root find on a Monte Carlo correlation over 2 000 simulated days, so `Ω` depends
-  on the seed. The fixture stores the legacy output for one seed; a high-precision Monte Carlo
-  reference for `Ω` was not computed (optional in the plan, left for the WGEN port).
+  on the seed. The fixture stores the legacy output for one seed; `wgen_omega_ref.json` holds a
+  high-precision reference (see the table above).
 - `fit_markov_chain` warns about unobserved states (`p = 4` with 6 years) and leaves their
   probabilities at 0.
 - With `p = 4`, one root find of `fit_Ω` has no sign change on `(-0.999, 0.999)` ("Fail with
