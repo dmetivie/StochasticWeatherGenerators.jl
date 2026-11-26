@@ -4,6 +4,7 @@ using Test
 using CSV, DataFrames, Dates, Distributions, JSON, Random, Statistics
 import SmoothPeriodicStatsModels
 import StochasticWeatherGeneratorsBlocks as Blocks
+import StochasticWeatherGeneratorsCore as SWGC
 import Makie # loads the plot functions (MakieExt); no backend is needed to build the plots
 
 const SWG = StochasticWeatherGenerators
@@ -329,6 +330,89 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
             header = 21, skipto = 22, normalizenames = true, types = Dict(:DATE => Date), dateformat = "yyyymmdd")
         raw = raw[days[1].<=raw.DATE.<=days[end], :]
         @test df[df.STAID.==203, :RR] ≈ 0.1 .* raw.RR
+    end
+
+    @testset "T0: the pretrained regimes on three stations" begin
+        obs = example_data(:france10_rr)
+        obs = obs[obs.STAID.∈Ref(PRETRAINED_IDS[1:3]).&&Date(1980).<=obs.DATE.<=Date(2009, 12, 31), :]
+        g = fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))); seed = 1, verbose = false)
+        sims = simulate(g, Date(2000):Day(1):Date(2000, 12, 31); nsim = 3, seed = 2)
+        out = DataFrame(sims)
+
+        @test names(out) == ["member", "DATE", "STAID", "RR", "regime"]
+        @test nrow(out) == 3 * 3 * 366
+        @test unique(out.member) == 1:3 && unique(out.STAID) == PRETRAINED_IDS[1:3]
+        @test extrema(out.DATE) == (Date(2000, 1, 1), Date(2000, 12, 31))
+        @test all(>=(0), out.RR) && 0.2 < mean(out.RR .> 0) < 0.6
+        @test issubset(unique(out.regime), 1:4) && length(unique(out.regime)) > 1
+
+        # the resolved class, the regimes of the file and an occurrence refitted on the three stations
+        @test spec(g) == RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1)), RR = Rain())
+        @test SWGC.nregimes(g) == 4 && SWGC.stations(g) == PRETRAINED_IDS[1:3]
+        @test !g[:RR].occurrence.reused
+        fr, d = pretrained(:france10_K4_d1_m1), SWGC.decode(g)
+        @test d.regime == fr.path[Dates.value.(d.DATE .- fr.dates[1]) .+ 1] # the frozen path on the days of the fit
+
+        # the same seed gives the same ensemble
+        again = DataFrame(simulate(g, Date(2000):Day(1):Date(2000, 12, 31); nsim = 3, seed = 2))
+        @test isequal(out, again)
+    end
+
+    @testset "paper data: pretrained regimes and rain" begin
+        fr = pretrained(:france10_K4_d1_m1)
+        data = example_data(:france10_rr)
+        window = Date(1956):Date(2019, 12, 31)
+        g = fit(data, RegimeHMM(regimes = Regimes(fr), RR = Rain()); window, seed = 1, verbose = false)
+
+        # the emission of the regimes is the occurrence model of the rain block
+        occ = g[:RR].occurrence
+        @test occ.reused && !occ.delegate && occ.dof == 0
+        @test SWGC.stations(g) == PRETRAINED_IDS
+        @test SWGC.nregimes(g) == 4 && SWGC.nobs(g) == length(window)
+        @test Regimes(g) == fr
+
+        # the curves are those of the file
+        raw = JSON.parsefile(joinpath(pkgdir(SWG), "assets", "pretrained", "france10_K4_d1_m1.json"); dicttype = Dict{String,Any})
+        P = curve(fr.hmm, :p)
+        for (j, id) in enumerate(PRETRAINED_IDS), h in 1:2
+            @test curve(g, :RR, :p; station = id, h) ≈ P[:, j, h, :] rtol = 1e-12
+        end
+        for (i, t) in enumerate(raw["check"]["t"]), k in 1:4, (j, id) in enumerate(PRETRAINED_IDS), h in 1:2
+            @test curve(g, :RR, :p; station = id, regime = k, h)[t] ≈ raw["check"]["p_wet"][i][k][j][h] rtol = 1e-12
+        end
+
+        # the regime path is the one shipped with the tutorials, over all 23 376 days
+        z = CSV.read(joinpath(pkgdir(SWG), "assets", "tuto_1", "z_hat_K_4_d_1_m_1.csv"), DataFrame)
+        @test SWGC.decode(g).regime == z.z && SWGC.decode(g).DATE == z.DATE
+        decoded = SWGC.decode(g, data)
+        @test length(decoded.regime) == 23376
+        @test decoded.regime == z.z && decoded.DATE == z.DATE
+
+        # a simulation from the end of the training period reproduces the wet frequency and the wet-day amounts
+        sims = simulate(g, Date(2020):Day(1):Date(2024, 12, 31); nsim = 3, seed = 3, past = Date(2019, 12, 31))
+        out = DataFrame(sims)
+        @test names(out) == ["member", "DATE", "STAID", "RR", "regime"]
+        @test nrow(out) == 3 * 10 * 1827 && unique(out.STAID) == PRETRAINED_IDS
+        @test issubset(unique(out.regime), 1:4) && all(>=(0), out.RR)
+        fit_days = data[window[1].<=data.DATE.<=window[end], :]
+        for id in PRETRAINED_IDS
+            o, s = fit_days[fit_days.STAID.==id, :RR], out[out.STAID.==id, :RR]
+            @test mean(s .> 0) ≈ mean(o .> 0) atol = 0.03
+            @test mean(s[s.>0]) ≈ mean(o[o.>0]) rtol = 0.15
+        end
+
+        # the generator is saved with its regimes, and `past = Date` needs the training data, which is not saved
+        mktempdir() do dir
+            file = joinpath(dir, "g.json")
+            save_generator(file, g)
+            g2 = load_generator(file)
+            @test Regimes(g2) == fr && SWGC.decode(g2).regime == z.z
+            @test curve(g2, :RR, :p; station = 32, regime = 2) == curve(g, :RR, :p; station = 32, regime = 2)
+            past = data[Date(2019, 12, 30).<=data.DATE.<=Date(2019, 12, 31), :]
+            when = Date(2020):Day(1):Date(2020, 12, 31)
+            @test isequal(DataFrame(simulate(g2, when; nsim = 2, seed = 4, past)), DataFrame(simulate(g, when; nsim = 2, seed = 4, past)))
+            @test occursin("training data", message(() -> simulate(g2, when; nsim = 1, seed = 4, past = Date(2019, 12, 31))))
+        end
     end
 
     @testset "legacy data utilities" begin
