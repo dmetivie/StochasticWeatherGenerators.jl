@@ -418,7 +418,7 @@ idx_year = [findall(x -> year.(x) == m, zhat.DATE) for m in year_range];
 
 select_year = unique(sort([4:10:length(year_range); 21; 48; 64]))
 
-begin
+pviterbi = let
     year_nb = length(select_year)
     z_hat_mat = fill(NaN, 366, year_nb) # day × year, NaN on day 366 of non leap years
 
