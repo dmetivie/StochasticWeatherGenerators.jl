@@ -176,13 +176,13 @@ md"""
 The printout above is the entry point to customise the model.
 Each variable has a block: `Rain` (occurrence, amounts and the copula between stations), `Temperature` (a seasonal AR(1)), `Difference` (a variable defined as a parent minus a positive Gamma difference) and `Variable(Normal; clip = 0.0)` for positive variables such as `QQ` and `ETPP`.
 `season` is the degree of the trigonometric expansion of the parameters, and can differ for each parameter (it can be $0$, a constant).
-Here is the model of this tutorial written in full:
+Here is the model of this tutorial written in full (`independent = :last` gives the driest regime independent stations):
 """
 
 model = RegimeHMM(
     regimes=Regimes(pretrained(:france10_K4_d1_m1)),
     RR=Rain(occurrence=Occurrence(memory=1), amount=Mixture(Exponential, 2),
-        copula=MultisiteGaussian(by=:regime, estimator=PairwiseRank())),
+        copula=MultisiteGaussian(by=:regime, estimator=PairwiseRank(), independent=:last)),
     TX=Temperature(season=1),
     TN=Difference(:TX, Gamma; season=1),
     QQ=Variable(Normal; dynamics=AR1(), clip=0.0),
