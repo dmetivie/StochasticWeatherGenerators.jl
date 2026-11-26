@@ -33,16 +33,16 @@ Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 NaturalEarth = "436b0209-26ab-4e65-94a9-6526d86fea76"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 
-[extensions]
-GeoMakieExt = ["GeoMakie", "NaturalEarth"]
-MakieExt = ["Makie", "StatsBase"]
-
 [sources]
 SmoothPeriodicStatsModels = {path = "../SmoothPeriodicStatsModels"}
 StochasticWeatherGeneratorsBlocks = {path = "lib/StochasticWeatherGeneratorsBlocks"}
 StochasticWeatherGeneratorsCore = {path = "lib/StochasticWeatherGeneratorsCore"}
 StochasticWeatherGeneratorsRegimeHMM = {path = "lib/StochasticWeatherGeneratorsRegimeHMM"}
 StochasticWeatherGeneratorsWGEN = {path = "lib/StochasticWeatherGeneratorsWGEN"}
+
+[extensions]
+GeoMakieExt = ["GeoMakie", "NaturalEarth"]
+MakieExt = ["Makie", "StatsBase"]
 
 [compat]
 CSV = "0.10, 1"
