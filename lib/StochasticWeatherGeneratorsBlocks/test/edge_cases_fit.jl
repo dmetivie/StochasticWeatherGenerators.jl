@@ -157,4 +157,31 @@
         a, b = SWGC.simulate(g, days; nsim = 2, seed = 5), SWGC.simulate(g2, days; nsim = 2, seed = 5)
         @test a[:TX] == b[:TX] && a[:RR] == b[:RR] && SWGC.spec(g2) == spec
     end
+
+    @testset "an empty past is no past for a Variable" begin
+        ctx = B.FitContext(wd; name = :TX, z, K = 2, solver = LBFGS())
+        θ = B.fit_block(Temperature(copula = nothing), ctx)
+        X = Float64.(wd[:TX])
+        empty_past = (TX = zeros(3, 0),)
+        ctx_empty = B.FitContext(wd; name = :TX, z, K = 2, past = empty_past)
+        ε0 = B.innovations(Temperature(), θ, (TX = X,), ctx)
+        @test B.innovations(Temperature(), θ, (TX = X,), ctx_empty) == ε0
+        # a one-day past does standardize the first day with that day
+        ctx_day = B.FitContext(wd; name = :TX, z, K = 2, past = (TX = X[:, 1:1],))
+        εd = B.innovations(Temperature(), θ, (TX = X,), ctx_day)
+        @test εd[:, 2:end] == ε0[:, 2:end] && εd[:, 1] != ε0[:, 1]
+        # the simulation starts at the stationary law, as without past
+        kw = (dates = Date(2007, 1, 1):Day(1):Date(2007, 1, 30), z = ones(Int, 30), K = 2, name = :TX)
+        none = B.simulate_block_noise(Temperature(copula = nothing), θ; kw...)
+        emp = B.simulate_block_noise(Temperature(copula = nothing), θ; kw..., past = empty_past)
+        @test emp.values.TX == none.values.TX && all(isfinite, emp.values.TX)
+    end
+
+    @testset "frozen regimes that stop before the data end: a Difference fits on an empty past" begin
+        short = Regimes(hmm, (DATE = dts[1:N-30], z = z[1:N-30]); stations = ["1", "2", "3"])
+        spec = ProductGenerator(short; TX = Temperature(copula = nothing), TN = Difference(:TX))
+        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        @test SWGC.dates(g) == dts[1:N-30]
+        @test all(isfinite, g[:TN].shape) && all(isfinite, g[:TN].u) && isfinite(SWGC.loglikelihood(g))
+    end
 end

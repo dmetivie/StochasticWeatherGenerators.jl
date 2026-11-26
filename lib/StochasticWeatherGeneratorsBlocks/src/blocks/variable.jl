@@ -140,11 +140,13 @@ SWGC.loglikelihood(::Variable, θ::AR1Params) = θ.loglik
 SWGC.nobs(::Variable, θ::AR1Params) = θ.nobs
 nparams(::Variable, θ::AR1Params) = θ.dof
 
+# the day before the window as a D×1 matrix, or `nothing` when the past is absent or has no day
+_previous_day(pm) = pm === nothing || size(pm, 2) == 0 ? nothing : pm[:, end:end]
+
 function innovations(::Variable, θ::AR1Params, y::NamedTuple, ctx)
     name = first(keys(y))
     X = Matrix{Float64}(first(values(y)))
-    pm = get(ctx.past, name, nothing)
-    y0 = pm === nothing ? nothing : pm[:, end:end]
+    y0 = _previous_day(get(ctx.past, name, nothing))
     ε, mask = _ar1_residuals(θ.μ, θ.ρ, θ.σ, X, y0, ctx.z, ctx.n2t)
     if y0 === nothing
         # no previous day: standardize the first day with the stationary law of its state
@@ -165,7 +167,7 @@ function simulate_block!(rng, out::BlockOutput, b::Variable, θ::AR1Params, ctx:
     cop = θ.copula
     noise = ctx.noise
     ε = zeros(D, L)
-    pm = get(ctx.past, name, nothing)
+    y0 = _previous_day(get(ctx.past, name, nothing))
     x = zeros(D)
     yprev = zeros(D)
     drawε!(n) = if cop !== nothing
@@ -173,8 +175,8 @@ function simulate_block!(rng, out::BlockOutput, b::Variable, θ::AR1Params, ctx:
     else
         randn!(rng, x)
     end
-    if pm !== nothing
-        yprev .= pm[:, end]
+    if y0 !== nothing
+        yprev .= view(y0, :, 1)
     else
         # start at the stationary law of the first state (D15)
         drawε!(1)
