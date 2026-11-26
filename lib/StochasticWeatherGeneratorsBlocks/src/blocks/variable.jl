@@ -64,8 +64,139 @@ struct AR1Params{M}
     dof::Int
 end
 
-fit_block(::Variable, ctx::FitContext) = _not_implemented("fit_block(::Variable, …)", "B4")
-simulate_block!(rng, out::BlockOutput, ::Variable, θ, ctx::BlockSimContext) =
-    _not_implemented("simulate_block!(…, ::Variable, …)", "B4")
-nparams(::Variable, θ) = _not_implemented("nparams(::Variable, …)", "B4")
-innovations(::Variable, θ, y::NamedTuple, ctx) = _not_implemented("innovations(::Variable, …)", "B4")
+
+# degree of the trigonometric basis of the mean, for the starting point of the fit
+_mean_degree(season::Integer) = Int(season)
+_mean_degree(season::NamedTuple) = Int(season.μ)
+
+# standardized residuals of `X` (D×L) given the previous values, `y0` (D×1) before the first day or `nothing`:
+# ε[s, n] = (y[s, n] - ρ[k, t, s] y[s, n-1] - μ[k, t, s]) / σ[k, t, s]; the first day is masked without `y0`
+function _ar1_residuals(μ, ρ, σ, X::AbstractMatrix, y0, z, n2t)
+    D, L = size(X)
+    ε = zeros(D, L)
+    mask = trues(D, L)
+    for n in 1:L, s in 1:D
+        k, t = z[n], n2t[n]
+        if n == 1
+            if y0 === nothing
+                mask[s, 1] = false
+            else
+                ε[s, 1] = (X[s, 1] - ρ[k, t, s] * y0[s, 1] - μ[k, t, s]) / σ[k, t, s]
+            end
+        else
+            ε[s, n] = (X[s, n] - ρ[k, t, s] * X[s, n-1] - μ[k, t, s]) / σ[k, t, s]
+        end
+    end
+    return ε, mask
+end
+
+function fit_block(b::Variable, ctx::FitContext)
+    name = ctx.name
+    X = observations(ctx, name)
+    D, N = size(X)
+    K, T = ctx.K, ctx.T
+    pm = past_observations(ctx, name, 1)
+    spec = _ar1_spec(b.season, T)
+    solver = _solver(ctx)
+    deg = _mean_degree(b.season)
+    models = Any[]
+    inits = Any[]
+    μ, ρ, σ = (zeros(K, T, D) for _ in 1:3)
+    dof = 0
+    for s in 1:D
+        y = X[s, :]
+        init = _ar1_init(y, ctx.n2t, deg, T)
+        m0 = _ar1_model(spec, T, K, init)
+        past = pm === nothing ? nothing : (; Y = [pm[s, 1]])
+        m, _ = _fit_ar1(m0, y, ctx.z, K; n2t = ctx.n2t, past, solver, additional_loss = b.additional_loss)
+        absent = [k for k in 1:K if count(==(k), ctx.z) < 2]
+        if !isempty(absent)
+            @warn "Variable $name: regime(s) $(join(absent, ", ")) have fewer than 2 days at station " *
+                  "$(SWGC.stations(ctx.data)[s]); the fit of all regimes is used for them"
+            pooled, _ = _fit_ar1(_ar1_model(spec, T, 1, init), y, ones(Int, N), 1; n2t = ctx.n2t, past, solver,
+                additional_loss = b.additional_loss)
+            for k in absent, p in (:μ, :ρ, :σ)
+                getproperty(_coef(m), p)[:, k] .= getproperty(_coef(pooled), p)[:, 1]
+            end
+        end
+        push!(models, m)
+        push!(inits, init)
+        μ[:, :, s], ρ[:, :, s], σ[:, :, s] = _curve_kt(m, :μ, K), _curve_kt(m, :ρ, K), _curve_kt(m, :σ, K)
+        dof += length(_coef(m))
+    end
+    ε, mask = _ar1_residuals(μ, ρ, σ, X, pm, ctx.z, ctx.n2t)
+    ll = -0.5 * sum(abs2, ε[mask]) - sum(log(σ[ctx.z[n], ctx.n2t[n], s]) for s in 1:D, n in 1:N if mask[s, n]) -
+         0.5 * log(2π) * count(mask)
+    cop = nothing
+    if b.copula !== nothing
+        est = _estimator(b.copula, PearsonResiduals())
+        groups = _dependence_groups(b.copula.by, ctx.z, ctx.n2t, K)
+        cop = _gaussian_params(b.copula, fit_dependence(b.copula, est, ε, mask, groups; rng = ctx.rng), K)
+    end
+    return AR1Params(models, μ, ρ, σ, inits, cop, b.clip, ll, count(mask), dof)
+end
+
+SWGC.loglikelihood(::Variable, θ::AR1Params) = θ.loglik
+SWGC.nobs(::Variable, θ::AR1Params) = θ.nobs
+nparams(::Variable, θ::AR1Params) = θ.dof
+
+function innovations(::Variable, θ::AR1Params, y::NamedTuple, ctx)
+    name = first(keys(y))
+    X = Matrix{Float64}(first(values(y)))
+    pm = get(ctx.past, name, nothing)
+    y0 = pm === nothing ? nothing : pm[:, end:end]
+    ε, mask = _ar1_residuals(θ.μ, θ.ρ, θ.σ, X, y0, ctx.z, ctx.n2t)
+    if y0 === nothing
+        # no previous day: standardize the first day with the stationary law of its state
+        for s in axes(X, 1)
+            k, t = ctx.z[1], ctx.n2t[1]
+            r = θ.ρ[k, t, s]
+            ε[s, 1] = (X[s, 1] - θ.μ[k, t, s] / (1 - r)) / (θ.σ[k, t, s] / sqrt(1 - r^2))
+        end
+    end
+    return ε
+end
+
+function simulate_block!(rng, out::BlockOutput, b::Variable, θ::AR1Params, ctx::BlockSimContext)
+    name = first(keys(out.values))
+    Y = out.values[name]
+    D, L = size(Y)
+    z, t = ctx.z, ctx.n2t
+    cop = θ.copula
+    noise = ctx.noise
+    ε = zeros(D, L)
+    pm = get(ctx.past, name, nothing)
+    x = zeros(D)
+    yprev = zeros(D)
+    drawε!(n) = if cop !== nothing
+        draw!(rng, x, cop, group_index(cop, z[n], t[n]))
+    else
+        randn!(rng, x)
+    end
+    if pm !== nothing
+        yprev .= pm[:, end]
+    else
+        # start at the stationary law of the first state (D15)
+        drawε!(1)
+        k, t1 = z[1], t[1]
+        for s in 1:D
+            r = θ.ρ[k, t1, s]
+            yprev[s] = θ.μ[k, t1, s] / (1 - r) + θ.σ[k, t1, s] / sqrt(1 - r^2) * x[s]
+        end
+    end
+    c = θ.clip
+    for n in 1:L
+        if noise === nothing
+            drawε!(n)
+            ε[:, n] = x
+        else
+            ε[:, n] = view(noise, :, n)
+        end
+        k, tn = z[n], t[n]
+        for s in 1:D
+            yprev[s] = θ.μ[k, tn, s] + θ.ρ[k, tn, s] * yprev[s] + θ.σ[k, tn, s] * ε[s, n]
+            Y[s, n] = c === nothing ? yprev[s] : (yprev[s] > c ? yprev[s] : c)
+        end
+    end
+    return BlockOutput(out.values, ε, out.derived)
+end

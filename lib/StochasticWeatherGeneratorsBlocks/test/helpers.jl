@@ -77,3 +77,16 @@ function nestedarray(x)
     end
     return A
 end
+
+# the pathwise simulation of the fixtures: dates, regimes and a column accessor (stations Ã— days)
+function fixture_sim()
+    f = CSV.File(joinpath(FIX, "sim_pathwise.csv"))
+    dts = sort(unique(f.DATE))
+    L = length(dts)
+    col(name) = (M = zeros(3, L); for r in f; M[r.STAID, Dates.value(r.DATE - first(dts)) + 1] = getproperty(r, name); end; M)
+    z = zeros(Int, L)
+    for r in f
+        z[Dates.value(r.DATE - first(dts)) + 1] = r.z
+    end
+    return (dates = dts, z = z, col = col)
+end

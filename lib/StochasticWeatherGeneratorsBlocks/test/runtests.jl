@@ -21,6 +21,7 @@ using .ToyBlocks
     include("rain_fit.jl")
     include("rain_sim.jl")
     include("variable.jl")
+    include("variable_fit.jl")
     include("difference.jl")
     include("product.jl")
     include("engine.jl")

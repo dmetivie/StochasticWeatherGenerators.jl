@@ -13,7 +13,7 @@ using Random
 using Statistics
 using LogExpFunctions: logistic
 using NearestCorrelationMatrix: nearest_cor, nearest_cor!
-using StatsBase: corspearman
+using StatsBase: corspearman, cov2cor
 import StatsAPI
 import SmoothPeriodicStatsModels as SPSM
 import StochasticWeatherGeneratorsCore as SWGC
