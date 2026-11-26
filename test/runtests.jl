@@ -1,268 +1,407 @@
 using StochasticWeatherGenerators
 using Test
 
-# The fitting routines live in a package extension of `SmoothPeriodicStatsModels`, which itself
-# only defines them once Optimization and SimpleNonlinearSolve are loaded: that is what makes
-# `fit_mle_RR`, `fit_AR1`, `fit_TN` and friends exist at all. Every fit takes its optimization
-# algorithm explicitly, here `LBFGS` from OptimizationOptimJL.
-using SmoothPeriodicStatsModels
-using Optimization, SimpleNonlinearSolve
-using OptimizationOptimJL
-const SOLVER = LBFGS()
-
-using CSV, DataFrames, DataFramesMeta, Dates
-using Distributions, Random, Statistics
-
+using CSV, DataFrames, Dates, Distributions, JSON, Random, Statistics
+import SmoothPeriodicStatsModels
+import StochasticWeatherGeneratorsBlocks as Blocks
 import Makie # loads the plot functions (MakieExt); no backend is needed to build the plots
 
 const SWG = StochasticWeatherGenerators
 const SPSM = SmoothPeriodicStatsModels
 
+const WEATHER = joinpath(pkgdir(SWG), "weather_files")
+const INRAE_FILE = joinpath(@__DIR__, "data", "INRAE_STATION_TEST.csv")
+const PRETRAINED_IDS = [32, 33, 39, 203, 737, 755, 758, 793, 11244, 11249]
+
+message(f) =
+    try
+        f()
+        ""
+    catch e
+        sprint(showerror, e)
+    end
+
+quietly(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+
+# a synthetic ECA file of the layout `read_stations(ECA(), …)` expects: 20 lines of header, the column names, then the rows
+function write_eca(dir, staid, rows; var = "RR")
+    folder = mkpath(joinpath(dir, "ECA_blend_$(lowercase(var))"))
+    open(joinpath(folder, "$(var)_STAID$(lpad(staid, 6, '0')).txt"), "w") do io
+        println(io, "EUROPEAN CLIMATE ASSESSMENT & DATASET (synthetic)")
+        foreach(_ -> println(io), 2:20)
+        println(io, "STAID, SOUID,    DATE,   $var, Q_$var")
+        for (d, v, q) in rows
+            println(io, "$(lpad(staid, 6)),   101,$(Dates.format(d, "yyyymmdd")),$(lpad(v, 5)),$(lpad(q, 5))")
+        end
+    end
+end
+
+const EXPECTED_EXPORTS = Set([
+    # Core
+    :WeatherData, :WeatherSimulation, :FittedGenerator, :Leap366, :NoLeap365, :Day360,
+    :fit, :simulate, :decode, :spec, :fitinfo, :params, :loglikelihood, :aic, :aicc, :bic, :dof, :nobs, :likelihood_kind,
+    :members, :dates, :stations, :variables, :coords, :distances, :check_complete,
+    :transitions, :correlation, :regime_model, :save_generator, :load_generator,
+    :longest_spell, :pmf_spell, :monthly_agg, :VCX3,
+    # Blocks
+    :Regimes, :NoRegimes, :Rain, :Occurrence, :Mixture, :Variable, :Temperature, :AR1, :Difference,
+    :MultisiteGaussian, :PairwiseRank, :PearsonResiduals, :MomentMatching, :Monthly, :TwoStage,
+    :ProductGenerator, :expand, :curve,
+    # classes
+    :RegimeHMM, :WGEN,
+    # data
+    :read_stations, :INRAE, :ECA, :MeteoFrance, :pretrained, :example_data,
+    # Distributions
+    :Normal, :Gamma, :Exponential, :Weibull, :LogNormal,
+    # penalties
+    :RidgePenalty, :DifferencePenalty, :CurvePenalty,
+    # plots
+    :errorline, :errorline!, :errorscatter, :errorscatter!, :errorlinehist, :errorlinehist!,
+    :errorscatterhist, :errorscatterhist!, :map_with_stations,
+])
+
+const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!, :collect_data_INRAE, :clean_data,
+    :select_in_range_df, :isvalid_data_ECA, :shortname, :dms_to_dd, :haversine, :LLA, :distance_x_to_y,
+    :distance_x_to_all_stations, :onefy, :zerofy, :vec_triu, :my_color, :whole_year, :dayofyear_Leap]
+
 @testset "StochasticWeatherGenerators" begin
 
-    @testset "the SmoothPeriodicStatsModels extension is loaded" begin
-        @test !isnothing(Base.get_extension(SWG, :SmoothPeriodicStatsModelsExt))
+    @testset "exports and name resolution" begin
+        @test Set(n for n in names(SWG) if n != nameof(SWG) && Base.isexported(SWG, n)) == EXPECTED_EXPORTS
+
+        # every exported name resolves next to Distributions, SmoothPeriodicStatsModels and DataFrames
+        M = @eval module NameCheck
+        using StochasticWeatherGenerators, Distributions, SmoothPeriodicStatsModels, DataFrames
+        end
+        unresolved = [n for n in EXPECTED_EXPORTS if !isdefined(M, n)]
+        @test unresolved == [:AR1]
+        @test_broken isdefined(M, :AR1) # SPSM 4.2 exports AR1 as well, public only from SPSM 5.0
+
+        # the same bindings as in SmoothPeriodicStatsModels and Distributions
+        @test M.curve === SPSM.curve
+        @test M.fit === SPSM.fit
+        @test M.params === SPSM.params
+        @test M.loglikelihood === SPSM.loglikelihood
+        @test M.RidgePenalty === SPSM.RidgePenalty
+        @test M.DifferencePenalty === SPSM.DifferencePenalty
+        @test M.CurvePenalty === SPSM.CurvePenalty
+        @test M.Normal === Distributions.Normal
+        @test M.Gamma === Distributions.Gamma
+        @test M.LogNormal === Distributions.LogNormal
+
+        # without SmoothPeriodicStatsModels, AR1 is the block of the package
+        M2 = @eval module NameCheck2
+        using StochasticWeatherGenerators, Distributions, DataFrames
+        end
+        @test all(n -> isdefined(M2, n), EXPECTED_EXPORTS)
+        @test M2.AR1 === Blocks.AR1
+        @test SWG.curve === SPSM.curve
+
+        # the data utilities of version 1 are public and not exported; the fitting code of version 1 is gone
+        for n in PUBLIC_UTILITIES
+            @test Base.ispublic(SWG, n)
+            @test !Base.isexported(SWG, n)
+        end
+        for n in (:fit_mle_RR, :fit_mle_RO, :fit_AR1, :fit_TN, :rand_RR, :wgen, :longuest_spell)
+            @test !isdefined(SWG, n)
+        end
+    end
+
+    @testset "read_stations(INRAE())" begin
+        df = read_stations(INRAE(), [INRAE_FILE])
+        @test names(df) == ["DATE", "STAID", "RR", "TN", "TX", "QQ", "ETPP"]
+        @test nrow(df) == 60
+        @test df.DATE == Date(1990, 1, 1):Day(1):Date(1990, 3, 1)
+        @test all(==(99999001), df.STAID)
+        @test df.RR[4] == 3.5 && df.RR[1] == 0.0
+        @test df.QQ[1] ≈ 5.1 # RG / 100
+        @test ismissing(df.TX[10]) && count(ismissing, df.TX) == 1
+
+        # missing values are interpolated on request
+        di = read_stations(INRAE(), [INRAE_FILE]; impute = [:TX])
+        @test !any(ismissing, di.TX)
+        @test di.TX[10] ≈ (di.TX[9] + di.TX[11]) / 2
+        @test_logs (:warn, "Missing col TX rows [10]") read_stations(INRAE(), [INRAE_FILE]; warn_missing = [:TX])
+
+        # several files are stacked, in the order given
+        mktempdir() do dir
+            second = joinpath(dir, "INRAE_STATION_SECOND.csv")
+            write(second, replace(read(INRAE_FILE, String), "99999001;" => "99999002;"))
+            two = read_stations(INRAE(), [second, INRAE_FILE])
+            @test nrow(two) == 120
+            @test unique(two.STAID) == [99999002, 99999001]
+            @test isequal(two[61:120, :], df) # TX has a missing value
+        end
+
+        # edges
+        @test occursin("not found", message(() -> read_stations(INRAE(), [joinpath(@__DIR__, "data", "missing.csv")])))
+        @test_throws ArgumentError read_stations(INRAE(), String[])
+        @test_throws ArgumentError quietly(() -> read_stations(INRAE(), [joinpath(WEATHER, "stations.txt")])) # not an INRAE file
+    end
+
+    @testset "read_stations(ECA())" begin
+        # reference: the file read by hand
+        raw(id) = CSV.read(joinpath(WEATHER, "ECA_blend_rr", "RR_STAID$(lpad(id, 6, '0')).txt"), DataFrame;
+            header = 21, skipto = 22, normalizenames = true, types = Dict(:DATE => Date), dateformat = "yyyymmdd")
+
+        df = @test_logs (:warn, "STAID 32: 26 missing values of RR") (:warn, "STAID 33: 31 missing values of RR") read_stations(ECA(), [32, 33], WEATHER)
+        @test names(df) == ["DATE", "STAID", "RR"]
+        @test unique(df.STAID) == [32, 33]
+        r32 = raw(32)
+        d32 = df[df.STAID.==32, :]
+        @test d32.DATE == r32.DATE
+        @test sum(r32.Q_RR .== 9) > 0 # the whole file has missing days, flagged 9
+        @test ismissing.(d32.RR) == (r32.Q_RR .== 9)
+        @test collect(skipmissing(d32.RR)) ≈ 0.1 .* r32.RR[r32.Q_RR.!=9] # millimetres
+
+        # the days kept, the scale, and the coordinates in decimal degrees
+        dates = (Date(1956, 1, 1), Date(1956, 12, 31))
+        s = read_stations(ECA(), [33, 32], WEATHER; dates, scale = 1, stations_file = joinpath(WEATHER, "stations.txt"))
+        @test names(s) == ["DATE", "STAID", "RR", "LAT", "LON"]
+        @test unique(s.STAID) == [33, 32] # the order given
+        @test nrow(s) == 2 * 366
+        @test extrema(s.DATE) == dates
+        @test s[s.STAID.==32, :RR] == r32[dates[1].<=r32.DATE.<=dates[2], :RR]
+        @test all(≈(47 + 3 / 60 + 33 / 3600), s[s.STAID.==32, :LAT]) # BOURGES +47:03:33
+        @test all(≈(2 + 21 / 60 + 34 / 3600), s[s.STAID.==32, :LON]) # +002:21:34
+        @test all(≈(1 + 22 / 60 + 44 / 3600), s[s.STAID.==33, :LON]) # TOULOUSE +001:22:44
+
+        # values flagged missing are `missing`, the others are scaled
+        mktempdir() do dir
+            days = Date(2000, 1, 1):Day(1):Date(2000, 1, 10)
+            write_eca(dir, 777, [(d, i == 4 ? -9999 : 10i, i == 4 ? 9 : 0) for (i, d) in enumerate(days)])
+            m = @test_logs (:warn, "STAID 777: 1 missing values of RR") read_stations(ECA(), [777], dir)
+            @test ismissing(m.RR[4])
+            @test collect(skipmissing(m.RR)) ≈ [1, 2, 3, 5, 6, 7, 8, 9, 10]
+            @test nrow(m) == 10
+
+            # edges on the synthetic file
+            @test occursin("no data between", message(() -> read_stations(ECA(), [777], dir; dates = (Date(2005), Date(2006)))))
+            @test occursin("not in the stations file", message(() -> read_stations(ECA(), [777], dir; stations_file = joinpath(WEATHER, "stations.txt"))))
+        end
+
+        # edges
+        @test occursin("not found", message(() -> read_stations(ECA(), [99999, 32], WEATHER)))
+        @test occursin("not found", message(() -> read_stations(ECA(), [32], WEATHER; var = "TX")))
+        @test occursin("not found", message(() -> read_stations(ECA(), [32], joinpath(WEATHER, "nowhere"))))
+        @test occursin("not found", message(() -> read_stations(ECA(), [32], WEATHER; stations_file = joinpath(WEATHER, "nowhere.txt"))))
+        @test_throws ArgumentError read_stations(ECA(), Int[], WEATHER)
+        @test_throws ArgumentError read_stations(ECA(), [32, 32], WEATHER)
+        @test_throws ArgumentError read_stations(ECA(), [32], WEATHER; dates = (Date(2000), Date(1999)))
+        @test_throws ArgumentError read_stations(ECA(), [32], WEATHER; dates = [Date(1999), Date(2000)])
+        @test occursin("header", message(() -> quietly(() -> read_stations(ECA(), [32], WEATHER; header = 18, skipto = 19))))
+    end
+
+    @testset "read_stations(MeteoFrance())" begin
+        msg = message(() -> read_stations(MeteoFrance(), [1, 2], "path"; var = "RR"))
+        @test occursin("disabled", msg) && occursin("2024", msg)
+        @test_throws ArgumentError read_stations(MeteoFrance())
+        @test INRAE() isa SWG.StationSource && ECA() isa SWG.StationSource && MeteoFrance() isa SWG.StationSource
+        @test_throws MethodError read_stations(SWG.INRAE(), 32)
+    end
+
+    @testset "pretrained" begin
+        @test pretrained() == [:france10_K4_d1_m1]
+        fr = pretrained(:france10_K4_d1_m1)
+        @test fr isa Blocks.FrozenRegimes
+        @test fr.name === :france10_K4_d1_m1
+        @test !fr.external
+        @test fr.hmm isa SPSM.SmoothARPeriodicHMM
+        @test fr.dates == Date(1956, 1, 1):Day(1):Date(2019, 12, 31)
+        @test length(fr.path) == length(fr.dates) == 23376
+        @test fr.stations == string.(PRETRAINED_IDS)
+        @test keys(fr.coords) == (:LAT, :LON)
+        @test length(fr.coords.LAT) == length(fr.coords.LON) == 10
+        @test fr.coords.LAT[1] ≈ 47 + 3 / 60 + 33 / 3600 # BOURGES
+        @test fr.coords.LON[8] ≈ -(1 + 56 / 60 + 22 / 3600) # PTE DE LA HAGUE
+        @test size(curve(fr.hmm, :A)) == (4, 4, 366)
+        @test size(curve(fr.hmm, :p)) == (4, 10, 2, 366)
+        @test Regimes(fr) === fr
+
+        # the regime path is the one shipped with the tutorials
+        z = CSV.read(joinpath(pkgdir(SWG), "assets", "tuto_1", "z_hat_K_4_d_1_m_1.csv"), DataFrame)
+        @test z.DATE == fr.dates && z.z == fr.path
+
+        # the curves follow the stated conventions: basis [1, cos, sin], logistic, softmax with regime K as reference
+        raw = JSON.parsefile(joinpath(pkgdir(SWG), "assets", "pretrained", "france10_K4_d1_m1.json"); dicttype = Dict{String,Any})
+        θᴮ, θᴬ = raw["model"]["theta_B"], raw["model"]["theta_A"]
+        for t in (1, 60, 183, 366), (k, j, h) in ((1, 1, 1), (2, 5, 2), (4, 10, 2))
+            x = [1, cos(2π * t / 366), sin(2π * t / 366)]
+            @test curve(fr.hmm, :p)[k, j, h, t] ≈ 1 / (1 + exp(-sum(x .* θᴮ[k][j][h]))) rtol = 1e-12
+        end
+        for t in (1, 60, 183, 366), k in 1:4
+            x = [1, cos(2π * t / 366), sin(2π * t / 366)]
+            e = [exp(sum(x .* θᴬ[k][l])) for l in 1:3]
+            @test curve(fr.hmm, :A)[k, :, t] ≈ [e ./ (1 + sum(e)); 1 / (1 + sum(e))] rtol = 1e-12
+        end
+
+        # each call reads the file again
+        pretrained(:france10_K4_d1_m1).path[1] = 0
+        @test pretrained(:france10_K4_d1_m1).path[1] == fr.path[1]
+
+        # an unknown name lists the available ones
+        msg = message(() -> pretrained(:france10_K5))
+        @test occursin("unknown pretrained model :france10_K5", msg) && occursin(":france10_K4_d1_m1", msg)
+        @test_throws ArgumentError pretrained(Symbol("../Project"))
+    end
+
+    @testset "malformed pretrained files" begin
+        file = joinpath(pkgdir(SWG), "assets", "pretrained", "france10_K4_d1_m1.json")
+        raw = JSON.parsefile(file; dicttype = Dict{String,Any})
+        bad(f!) = (r = deepcopy(raw); f!(r); r)
+        load(r) = SWG._frozen_from_dict(r)
+
+        @test load(raw) isa Blocks.FrozenRegimes
+        @test load(raw).path == pretrained(:france10_K4_d1_m1).path
+        @test load(raw).name === :france10_K4_d1_m1 # the name stored in the file
+
+        @test_throws ArgumentError load(bad(r -> r["format"] = "other"))
+        @test_throws ArgumentError load(bad(r -> r["format_version"] = 2))
+        @test_throws ArgumentError load(bad(r -> delete!(r, "stations")))
+        @test_throws ArgumentError load(bad(r -> delete!(r, "check")))
+        @test_throws ArgumentError load(bad(r -> delete!(r["model"], "theta_A")))
+        @test_throws ArgumentError load(bad(r -> pop!(r["model"]["a"])))
+        @test_throws ArgumentError load(bad(r -> pop!(r["model"]["theta_B"][2][3][1])))
+        @test_throws ArgumentError load(bad(r -> r["model"]["theta_B"][1][1][1][1] = "x"))
+        @test_throws ArgumentError load(bad(r -> r["model"]["theta_B"][1][1][1][1] = Inf))
+        @test_throws ArgumentError load(bad(r -> r["model"]["theta_B"][1][1][1][1] = true))
+        @test_throws ArgumentError load(bad(r -> r["model"]["T"] = 365))
+        @test_throws ArgumentError load(bad(r -> r["model"]["K"] = 3))
+        @test_throws ArgumentError load(bad(r -> r["model"]["K"] = "4"))
+        @test_throws ArgumentError load(bad(r -> r["model"]["calendar"] = "noleap"))
+        @test_throws ArgumentError load(bad(r -> pop!(r["regime_path"]["z"])))
+        @test_throws ArgumentError load(bad(r -> r["regime_path"]["z"][1] = 5))
+        @test_throws ArgumentError load(bad(r -> r["regime_path"]["first_date"] = 1956))
+        @test_throws ArgumentError load(bad(r -> r["regime_path"]["last_date"] = "2019-13-45"))
+        @test_throws ArgumentError load(bad(r -> pop!(r["stations"]["LAT"])))
+        @test_throws ArgumentError load(bad(r -> r["stations"]["STAID"][1] = "32"))
+        @test_throws ArgumentError load(bad(r -> r["stations"]["LON"][2] = nothing))
+        @test_throws ArgumentError load(bad(r -> r["model"] = [1, 2]))
+
+        # the check block catches a changed coefficient, and a malformed block
+        @test occursin("check failed", message(() -> load(bad(r -> r["model"]["theta_B"][1][1][1][1] += 1e-6))))
+        @test occursin("check failed", message(() -> load(bad(r -> r["check"]["A"][2][1][1] += 1e-6))))
+        @test occursin("check failed", message(() -> load(bad(r -> r["check"]["p_wet"][4][4][10][2] += 1e-6))))
+        @test_throws ArgumentError load(bad(r -> r["check"]["t"][1] = 400))
+        @test_throws ArgumentError load(bad(r -> pop!(r["check"]["t"])))
+        @test_throws ArgumentError load(bad(r -> delete!(r["check"], "p_wet")))
+        @test load(bad(r -> r["check"]["A"][1][1][1] += 1e-14)) isa Blocks.FrozenRegimes # within 1e-12
+
+        # files
+        mktempdir() do dir
+            good = joinpath(dir, "good.json")
+            write(good, JSON.json(raw))
+            @test SWG._load_pretrained(good, :mine).name === :mine
+            @test SWG._load_pretrained(good).path == pretrained(:france10_K4_d1_m1).path
+
+            broken = joinpath(dir, "broken.json")
+            write(broken, "{\"format\": ")
+            @test occursin("not valid JSON", message(() -> SWG._load_pretrained(broken)))
+            array = joinpath(dir, "array.json")
+            write(array, "[1, 2, 3]")
+            @test occursin("JSON object", message(() -> SWG._load_pretrained(array)))
+            changed = joinpath(dir, "changed.json")
+            write(changed, JSON.json(bad(r -> r["format"] = "other")))
+            @test occursin("format is other", message(() -> SWG._load_pretrained(changed)))
+            @test occursin("not found", message(() -> SWG._load_pretrained(joinpath(dir, "absent.json"))))
+        end
+    end
+
+    @testset "example_data" begin
+        @test example_data() == [:france10_rr]
+        msg = message(() -> example_data(:france10_tx))
+        @test occursin("unknown example dataset :france10_tx", msg) && occursin(":france10_rr", msg)
+
+        df = example_data(:france10_rr)
+        days = Date(1955, 12, 31):Day(1):Date(2019, 12, 31)
+        @test names(df) == ["DATE", "STAID", "RR", "LAT", "LON"]
+        @test nrow(df) == 10 * length(days)
+        @test unique(df.STAID) == PRETRAINED_IDS # the stations of the pretrained model, in its order
+        @test all(g -> g.DATE == days, groupby(df, :STAID))
+        @test eltype(df.RR) == Float64 && all(>=(0), df.RR)
+        @test 0.0 < mean(df.RR .> 0) < 1
+
+        # coordinates of the pretrained model, rain in mm
+        fr = pretrained(:france10_K4_d1_m1)
+        coords = combine(groupby(df, :STAID), :LAT => only ∘ unique => :LAT, :LON => only ∘ unique => :LON)
+        @test coords.LAT ≈ fr.coords.LAT && coords.LON ≈ fr.coords.LON
+        raw = CSV.read(joinpath(WEATHER, "ECA_blend_rr", "RR_STAID000203.txt"), DataFrame;
+            header = 21, skipto = 22, normalizenames = true, types = Dict(:DATE => Date), dateformat = "yyyymmdd")
+        raw = raw[days[1].<=raw.DATE.<=days[end], :]
+        @test df[df.STAID.==203, :RR] ≈ 0.1 .* raw.RR
+    end
+
+    @testset "legacy data utilities" begin
+        U = SWG
+        @test U.onefy(0.0) == 0 && U.onefy(2.5) == 1 && ismissing(U.onefy(missing))
+        @test U.onefy(0.3, 0.5) == 0 && U.onefy(0.6, 0.5) == 1
+        @test U.zerofy(0.4) == 0.0 && U.zerofy(2.0) == 2.0 && U.zerofy(2.0, 3.0) == 0.0
+        @test U.vec_triu([1 2 3; 4 5 6; 7 8 9]) == [4, 7, 8]
+        @test U.whole_year(2000) == Date(2000):Day(1):Date(2000, 12, 31)
+        @test U.dayofyear_Leap(Date(2000, 3, 1)) == U.dayofyear_Leap(Date(2001, 3, 1)) == 61 # 29 February is day 60
+        @test U.dayofyear_Leap(Date(2001, 12, 31)) == 366
+        @test U.my_color.(1:4, 4) == [1, 3, 4, 2]
+        @test U.shortname("TOULOUSE-BLAGNAC") == "TOULOUSE" && U.shortname("PTE DE LA HAGUE") == "LA HAGUE"
+
+        @test U.dms_to_dd("+47:03:33") ≈ 47.059166666666666
+        @test U.dms_to_dd("-001:56:22") ≈ -1.9394444444444445
+        @test U.dms_to_dd("+000:30:00") ≈ 0.5 # zero degrees keep their minutes
+        @test U.dms_to_dd("-000:09:18") ≈ -(9 / 60 + 18 / 3600) # and their sign
+        @test U.dms_to_dd(" +047:03:33") ≈ 47 + 3 / 60 + 33 / 3600
+
+        # distances in km: Paris to London
+        @test U.haversine(48.8566, 2.3522, 51.5074, -0.1278; round_Int = false) ≈ 343.6 atol = 0.5
+        @test U.haversine(48.8566, 2.3522, 48.8566, 2.3522) == 0
+        paris, london = (LAT = 48.8566, LON = 2.3522), (LAT = 51.5074, LON = -0.1278)
+        @test U.distance_x_to_y(paris, london) == U.distance_x_to_y(london, paris) == U.haversine(paris.LAT, paris.LON, london.LAT, london.LON)
+        # the longitude of the second station is used: same latitude, different longitudes
+        @test U.distance_x_to_y((LAT = 45.0, LON = 0.0), (LAT = 45.0, LON = 3.0)) == U.haversine(45.0, 0.0, 45.0, 3.0) > 0
+        stations = DataFrame(LAT = [48.8566, 51.5074, 45.0], LON = [2.3522, -0.1278, 3.0])
+        @test U.distance_x_to_all_stations(stations[1, :], stations) == [0, U.distance_x_to_y(paris, london), U.distance_x_to_y(paris, (LAT = 45.0, LON = 3.0))]
+        @test U.LLA("+47:03:33", "+002:21:34", 161) == U.LLA(47 + 3 / 60 + 33 / 3600, 2 + 21 / 60 + 34 / 3600, 161.0)
+
+        # the data of the bundled stations, by date and quality
+        d = U.collect_data_ECA(32, Date(1956), Date(1956, 12, 31), WEATHER, "RR"; skipto = 22, header = 21)
+        @test d isa DataFrame && nrow(d) == 366
+        @test U.select_in_range_df([d], Date(1956), Day(300)) == [1]
+        @test U.select_in_range_df([d], Date(1950), Day(300)) == Int[]
+        @test_logs (:warn, r"does not exists") @test U.collect_data_ECA(32, Date(1956), Date(1956, 12, 31), joinpath(WEATHER, "nowhere"), "RR"; skipto = 22, header = 21) === nothing
+        @test U.isvalid_data_ECA(32, Date(1956), Date(1956, 12, 31), WEATHER, "RR"; skipto = 22, header = 21)
+        @test_logs (:warn, "Starting date of data is 1945-03-01") @test !U.isvalid_data_ECA(32, Date(1900), Date(1956, 12, 31), WEATHER, "RR"; skipto = 22, header = 21)
     end
 
     @testset "Makie extension: errorline and errorlinehist" begin
         @test !isnothing(Base.get_extension(SWG, :MakieExt))
-        error_message(f) =
-            try
-                f()
-                ""
-            catch e
-                sprint(showerror, e)
-            end
+        error_message = message
 
         # one row per x value; NaN are skipped and an all-NaN row gives NaN
         y = [1.0 2.0 3.0; 4.0 NaN 6.0; NaN NaN NaN]
-        _, _, p = errorline(1:3, y; errortype=:percentile, percentiles=[0, 100], centertype=:median)
+        _, _, p = errorline(1:3, y; errortype = :percentile, percentiles = [0, 100], centertype = :median)
         @test p.y_center[][1:2] == [2.0, 5.0]
         @test p.y_lower[][1:2] == [1.0, 4.0]
         @test p.y_upper[][1:2] == [3.0, 6.0]
         @test all(isnan, (p.y_center[][3], p.y_lower[][3], p.y_upper[][3]))
 
-        _, _, p = errorscatter(y[1:2, :]; errortype=:sem) # x defaults to 1:size(y, 1)
+        _, _, p = errorscatter(y[1:2, :]; errortype = :sem) # x defaults to 1:size(y, 1)
         @test p.x[] == 1:2
         @test p.y_upper[] - p.y_center[] ≈ [std([1, 2, 3]) / sqrt(3), std([4, 6]) / sqrt(2)]
         p.y[] = y[1:2, :] .+ 10 # the plot follows its data
         @test p.y_center[] ≈ [12.0, 15.0]
 
         # the samples share the bins; each column is the histogram of one sample
-        _, _, h = errorlinehist([[1, 1, 2], [2, 3, 3, 3]]; bins=1:4, normalization=:probability)
+        _, _, h = errorlinehist([[1, 1, 2], [2, 3, 3, 3]]; bins = 1:4, normalization = :probability)
         @test h.bin_x[] == [1, 2, 3]
         @test h.bin_y[] ≈ [2/3 0; 1/3 1/4; 0 3/4] atol = 1e-12
         rng = MersenneTwister(1)
-        _, _, h = errorlinehist([randn(rng, 100) for _ in 1:3]; bins=10) # the bins cover every value
+        _, _, h = errorlinehist([randn(rng, 100) for _ in 1:3]; bins = 10) # the bins cover every value
         bin_width = h.bin_x[][2] - h.bin_x[][1]
         @test size(h.bin_y[]) == (10, 3)
-        @test vec(sum(h.bin_y[]; dims=1)) * bin_width ≈ ones(3) rtol = 1e-9
+        @test vec(sum(h.bin_y[]; dims = 1)) * bin_width ≈ ones(3) rtol = 1e-9
 
         @test occursin("one row per x value", error_message(() -> errorline(1:3, rand(2, 4))))
-        @test occursin("errortype", error_message(() -> errorline(1:3, rand(3, 2); errortype=:foo)))
-        @test occursin("errorstyle", error_message(() -> errorline(1:3, rand(3, 2); errorstyle=:foo)))
-        @test occursin("sorted", error_message(() -> errorlinehist([rand(5)]; bins=[0, 2, 1])))
+        @test occursin("errortype", error_message(() -> errorline(1:3, rand(3, 2); errortype = :foo)))
+        @test occursin("errorstyle", error_message(() -> errorline(1:3, rand(3, 2); errorstyle = :foo)))
+        @test occursin("sorted", error_message(() -> errorlinehist([rand(5)]; bins = [0, 2, 1])))
     end
 
-    # ## Synthetic data: the fits, against parameters we know
-    #
-    # These are fast and deterministic. The station-data tests below check that the same
-    # routines survive real inputs; these check that they get the right answer.
-
-    @testset "mix_ini and fit_mle_RR" begin
-        rng = MersenneTwister(2026)
-        T, K = 60, 2
-
-        mix₀ = mix_ini(T)
-        @test mix₀ isa SPSM.SmoothSeasonalMixture
-        @test ncomponents(mix₀) == 2
-        @test length(parameters(mix₀).Y) == 6
-        @test component_coefs(mix₀, 2) == [2.0, 0.0, 0.0]   # θσ20 default
-        @test vec(parameters(mix₀).α) == [0.0, 0.0, 0.0]    # θα0 default
-        @test length(mixtures(mix₀)) == T
-
-        # the degree is read off the length of θσ10, not hard-coded
-        mix2 = mix_ini(T; θσ10=zeros(5), θσ20=[2.0, 0, 0, 0, 0], θα0=zeros(5))
-        @test length(component_coefs(mix2, 1)) == 5
-
-        truth(t) = MixtureModel([Exponential(exp(0.2 + 0.4cos(2π * t))),
-                Exponential(exp(2.0 - 0.3sin(2π * t)))], [0.35, 0.65])
-        n2t_rain = [repeat(1:T, 40) for _ in 1:K]
-        R_per_z = [[rand(rng, truth(t / T)) for t in n2t_rain[k]] for k in 1:K]
-
-        mix_allE = fit_mle_RR(R_per_z, n2t_rain, mix₀; solver=SOLVER, maxiter=200, tol=1e-4)
-        @test size(mix_allE) == (K, T)
-        @test mix_allE[1, 1] isa MixtureModel
-        @test all(sum(probs(m)) ≈ 1 for m in mix_allE)
-        # both scales are recovered, in whichever order EM labelled them
-        scales = sort([scale(c) for c in components(mix_allE[1, 1])])
-        @test scales ≈ sort([exp(0.2 + 0.4cos(2π / T)), exp(2.0 - 0.3sin(2π / T))]) rtol = 0.2
-    end
-
-    @testset "fit_AR1" begin
-        rng = MersenneTwister(2027)
-        T, K = 60, 2
-        μ = [0.5 + 0.3cos(2π * t / T) for t = 1:T]
-        ρ = fill(0.4, T)
-        σ = fill(0.5, T)
-        y = rand(rng, SPSM.AR1(μ, ρ, σ), 6000; y₁=0.0)
-        n2t = SPSM.n_to_t(6000, T)
-
-        ar = fit_AR1(y, n2t, 1, T; solver=SOLVER)
-        @test ar isa SPSM.AR1
-        @test maximum(abs, ar.μ .- μ) < 0.1
-        @test maximum(abs, ar.ρ .- ρ) < 0.1
-        @test maximum(abs, ar.σ .- σ) < 0.1
-
-        # one AR(1) per hidden state: the curves become K × T
-        z = rand(rng, 1:K, 6000)
-        arK = fit_AR1(y, z, n2t, 1, K, T; solver=SOLVER)
-        @test size(arK.ρ) == (K, T)
-        @test size(arK.μ) == (K, T)
-
-        # The DataFrame entry point, which is what the tutorials call. It reads the period
-        # index off the dates, so the period really is the year: `Tyear = 366`. The series is on
-        # the scale of a temperature, a mean of about 15, which the fit must start near.
-        Tyear = 366
-        dates = Date(2000, 1, 1):Day(1):(Date(2000, 1, 1)+Day(5999))
-        n2ty = dayofyear_Leap.(dates)
-        μy = [4.5 + 2cos(2π * t / Tyear) for t = 1:Tyear]
-        yy = rand(rng, SPSM.AR1(μy, fill(0.7, Tyear), fill(2.0, Tyear)), n2ty; y₁=15.0)
-        zy = rand(rng, 1:K, length(dates))
-        df = DataFrame(DATE=collect(dates), TX=yy, z=zy)
-
-        arD = fit_AR1(df, :TX, 1, Tyear; solver=SOLVER)           # with `z`: one AR(1) per state
-        @test size(arD.ρ) == (K, Tyear)
-        @test maximum(abs, arD.ρ .- 0.7) < 0.1
-        ar1 = fit_AR1(select(df, Not(:z)), :TX, 1, Tyear; solver=SOLVER)   # without: a single series
-        @test ar1.ρ isa AbstractVector
-        @test length(ar1.ρ) == Tyear
-        @test maximum(abs, ar1.ρ .- 0.7) < 0.1
-        @test maximum(abs, ar1.μ .- μy) < 0.5
-        @test maximum(abs, ar1.σ .- 2.0) < 0.15
-
-        # A period that does not match the index is caught, rather than surfacing as a
-        # `BoundsError` from inside the sufficient statistics.
-        @test_throws ArgumentError fit_AR1(df, :TX, 1, 60; solver=SOLVER)
-    end
-
-    @testset "fit_TN and rand_cond" begin
-        rng = MersenneTwister(11)
-        T, K = 366, 2
-        dates = Date(2000, 1, 1):Day(1):Date(2019, 12, 31)
-        n2t = dayofyear_Leap.(dates)
-        z = rand(rng, 1:K, length(dates))
-
-        shp(k, t) = exp((k == 1 ? 1.2 : 1.8) + 0.3cos(2π * t / T))
-        scl(k, t) = exp((k == 1 ? 0.4 : 0.9) - 0.2sin(2π * t / T))
-        ΔT = [rand(rng, Gamma(shp(z[n], t), scl(z[n], t))) for (n, t) in enumerate(n2t)]
-        TX = 15 .+ 10sin.(2π .* n2t ./ T) .+ randn(rng, length(dates))
-        df = DataFrame(DATE=collect(dates), TX=TX, TN=TX .- ΔT, z=z)
-
-        # Both degrees. `rand_cond` used to rebuild the marginal from a coefficient vector it
-        # sliced assuming degree 1, which silently mis-read anything else; it now reads the
-        # marginal off the fit.
-        for 𝐃𝐞𝐠 in (1, 2)
-            fits = fit_TN(df, 𝐃𝐞𝐠, T; solver=SOLVER)
-            @test length(fits) == K
-            @test all(f -> f isa SPSM.TimeVaryingFit, fits)
-            @test length(coef(fits[1])) == 2 * (2𝐃𝐞𝐠 + 1)
-            @test fits[1](100) isa Gamma
-
-            if 𝐃𝐞𝐠 == 1
-                for k = 1:K
-                    @test coef(fits[k], :α)[1] ≈ (k == 1 ? 1.2 : 1.8) atol = 0.1
-                    @test coef(fits[k], :θ)[1] ≈ (k == 1 ? 0.4 : 0.9) atol = 0.1
-                end
-                @test curve(fits[1], :α, 1:T) ≈ [shp(1, t) for t = 1:T] rtol = 0.15
-                @test curve(fits[2], :θ, 1:T) ≈ [scl(2, t) for t = 1:T] rtol = 0.15
-            end
-
-            θ_cor = [[0.5, 0.0, 0.0] for _ = 1:K]
-            ϵ = randn(rng, length(dates))
-            ΔT_sim = rand_cond(MersenneTwister(3), ϵ, z, fits, θ_cor, n2t, T)
-            @test length(ΔT_sim) == length(dates)
-            @test all(>(0), ΔT_sim)
-            @test mean(ΔT_sim) ≈ mean(ΔT) rtol = 0.15
-        end
-    end
-
-    # ## Real station data, reduced
-    #
-    # The same pipeline the tutorial runs, on the station files this package ships and the
-    # hidden states it ships with them, so there is no download and no Baum-Welch. Three
-    # stations, twelve years, a handful of simulations: enough to catch a shape or convention
-    # error on real inputs without the tutorial's runtime.
-
-    @testset "end to end on the bundled station data" begin
-        weather = joinpath(pkgdir(SWG), "weather_files")
-        zfile = joinpath(pkgdir(SWG), "assets", "tuto_1", "z_hat_K_4_d_1_m_1.csv")
-        if !isdir(weather) || !isfile(zfile)
-            @warn "station data not found, skipping the end-to-end testset"
-        else
-            T, K, 𝐃𝐞𝐠, local_order = 366, 4, 1, 1
-            STAID = [32, 33, 34]
-            date_start, date_end = Date(1980), Date(1991) - Day(1)
-            date_start_w_memory = date_start - Day(local_order)
-
-            data_stations = collect_data_ECA.(STAID, date_start_w_memory, date_end, weather,
-                "RR"; portion_valid_data=1, skipto=22, header=21)
-            @test all(df -> df isa DataFrame, data_stations)
-            D = length(data_stations)
-            for df in data_stations
-                @transform!(df, :RO = onefy.(:RR))
-            end
-
-            # the hidden states this package ships, restricted to the window above
-            df_z = CSV.read(zfile, DataFrame)
-            data_stations_z = map(data_stations) do df
-                innerjoin(df, df_z, on=:DATE)
-            end
-            @test all(df -> nrow(df) > 3000, data_stations_z)
-            @test Set(data_stations_z[1].z) ⊆ Set(1:K)
-
-            # --- rain occurrences, conditional on the states
-            B, θ = fit_mle_RO(data_stations_z[1], local_order, 𝐃𝐞𝐠, K, T; solver=SOLVER)
-            @test size(B) == (K, T, 1, 2^local_order)
-            @test size(θ) == (K, 1, 2^local_order, 2𝐃𝐞𝐠 + 1)
-            @test all(b -> 0 ≤ succprob(b) ≤ 1, B)
-
-            # --- rain amounts: the seasonal mixture, per station and per state
-            mix_allE = fit_mle_RR.(data_stations_z, local_order; solver=SOLVER, mix₀=mix_ini(T),
-                maxiter=30, tol=1e-3)
-            @test length(mix_allE) == D
-            @test all(m -> size(m) == (K, T), mix_allE)
-            @test all(m -> sum(probs(m)) ≈ 1, mix_allE[1])
-            @test all(m -> all(>(0), scale.(components(m))), mix_allE[1])
-            Σ²RR = cov_RR(data_stations_z, K)
-            @test length(Σ²RR) == K
-            @test all(S -> size(S) == (D, D), Σ²RR)
-
-            # --- a short simulation off the fitted amounts
-            n2t = dayofyear_Leap.(data_stations_z[1].DATE)
-            N = length(n2t)
-            zs = data_stations_z[1].z
-            ys = BitMatrix(stack([df.RO for df in data_stations_z]; dims=1))
-            rs = rand_RR(mix_allE, n2t, zs, ys, Σ²RR)
-            @test size(rs) == (D, N)
-            @test all(>=(0), rs)
-            @test all(rs[ys.==0] .== 0)     # no rain on a dry day
-
-            # --- temperature: an AR(1) per hidden state on a real series
-            #
-            # Only `RR` ships in the `ECA_blend_rr/` layout `collect_data_ECA` expects, so the
-            # temperature series here is the wet-day rainfall itself on the log scale: not a
-            # temperature, but a real, seasonal, autocorrelated series, which is what the fit
-            # is being exercised on.
-            df_ar = @chain copy(data_stations_z[1]) begin
-                @transform(:X = log1p.(:RR * 0.1))
-                select(:DATE, :X, :z)
-            end
-            ar1s = fit_AR1(df_ar, :X, 𝐃𝐞𝐠, T; solver=SOLVER)
-            @test size(ar1s.ρ) == (K, T)
-            @test all(-1 .< ar1s.ρ .< 1)      # the link keeps every state stationary
-            @test all(>(0), ar1s.σ)
-            @test all(isfinite, ar1s.μ)
-        end
-    end
 end
