@@ -1,172 +1,121 @@
-
-# Rainfall
+# Rainfall and regimes
 
 ```@contents
 Pages = ["rain.md"]
-Depth = 5
+Depth = 3
 ```
 
-!!! todo
-    Amongst the rich literature of SWG there are many interesting models. For example
-    - Censored Latent Gaussian models as in [2020_vaittinadaayar_SpacetimeSimulationPrecipitation, 2009_ailliot_SpaceTimeModelling](@cite), etc. In these models, the rainfall occurrence and amounts are generated using the same underlying Gaussian latent variable. It makes possible having very complex spatiotemporal covariance structures.
-    - The author of [2021_najibi_IdentifyingWeatherRegimes](@cite) created a [Git repo of their model](https://github.com/cadillac-desert/wgen), which is always cool and interesting. -> investigate
+Rain is modelled by the [`Rain`](@ref) block, which two classes of models use: [`RegimeHMM`](@ref), where the rain occurrence also defines the weather regimes, and [`WGEN`](@ref), where it is the only variable.
+This page describes the blocks and the two classes; the functions are in the [Blocks](../api/blocks.md), [RegimeHMM](../api/regimehmm.md) and [WGEN](../api/wgen.md) API pages.
 
-## WGEN — Multisite latent Gaussian Rain Occurrence Model
+## The `Rain` block
 
-### Overview
+`Rain(; occurrence, amount, copula)` models the rain of every station given the regime of the day.
 
-The WGEN model is a weather generator approach using **latent Gaussian variables** to generate multisite rain occurrences with order $p$ Markov chain dependence at each site.
-The model was first proposed in [1998_wilks_MultisiteGeneralizationDaily](@cite) and extended to order 4 Markov chains in [2009_srisrikanthan_NestedMultisiteDaily](@cite).
+- **Occurrence** ([`Occurrence`](@ref)): wet or dry, a seasonal Bernoulli chain per station and regime whose probability depends on the previous `memory` days. It is independent between stations given the regime.
+- **Amounts** ([`Mixture`](@ref)): the rain of a wet day is a seasonal mixture of distributions per station and regime, by default two exponentials, `Mixture(Exponential, 2)`; `Mixture(Exponential, Gamma)` mixes other families.
+- **Dependence between stations** ([`MultisiteGaussian`](@ref)): a Gaussian copula on the amounts of the wet stations, one correlation matrix per regime, estimated from pairwise rank correlations (`PairwiseRank()`) and projected on a correlation matrix. With `independent = :last` the driest regime has independent stations.
+- **Seasonality**: `season` is the degree of the trigonometric expansion of each seasonal parameter (an integer, or a `NamedTuple` with a degree for each parameter, `0` being constant), so a year is fitted at once rather than month by month.
 
-!!! warning "WGEN model"
-    In the literature, the name WGEN refers to different models e.g. to [1981_richardson_StochasticSimulationDaily](@cite) !
-
-#### Model Components
-
-- **Single site Temporal Occurrence**: Binary rain/no-rain determined by Markov chain of order $p$ at each station.
-- **Spatial correlation**: Gaussian latent variable with spatial covariance, i.e. Gaussian copula.
-- **Amount Layer**: Can be added trained on top of the occurrence layer using parametric distributions (e.g., Gamma, mixture of exponential) fitted to positive rain days. See [2018_evin_StochasticGenerationMultisite](@cite) for a more complex rainfall amount model and associated R package [GWEX](https://github.com/guillaumeevin/GWEX) (TODO implementation).
-- **Seasonality**: All parameters are fitted monthly.
-
-!!! todo
-    - Rewrite the Markov chain efficiently (the generation is slow).
-    - Current implementation concatenates each month into the likelihood to fit -> add different fit options:
-        - Sum the likelihood of each month
-        - Estimate at each month of each year and take the mean/median of each month
-
-#### Assumptions & Limitations
-
-- Computational complexity scales as $\mathcal{O}(S^2)$ where $S$ is the station number, making it less suitable for high-dimensional station networks.
-- Lacks explicit hidden states or large-scale regime representation.
-- Time and space are fitted separately
-- Ideal for small regions.
-
-!!! todo
-    Model selection
-
-#### Mathematical description
-
-TODO
-
-### Usage
-
-See the [WGEN model section](@ref TutoWGEN) of the [tutorial](@ref TutoSHHMM) for an example of fit and simulation.
-
-```@docs
-wgen
-fit_wgen
-fit_Ω
-rand(rng::AbstractRNG, model::wgen, years::AbstractArray{<:Integer}; Y_past)
+```julia
+Rain(occurrence = Occurrence(memory = 2, season = 2),
+     amount = Mixture(Exponential, Gamma),
+     copula = MultisiteGaussian(by = :regime, estimator = PairwiseRank(), independent = :last))
 ```
 
-For simple Markov chain of order $p$
+With `amount = nothing` the block simulates the occurrence only, as the variable `RO`.
 
-```@docs
-fit_markov_chain
-simulate_markov_gaussian
+## `RegimeHMM`: seasonal hidden Markov model of rain
+
+[`RegimeHMM`](@ref) is the multisite model of [2025_gobet_InterpretableSeasonalMultisite](@cite): a seasonal hidden Markov model (HMM) of the rain occurrence of all stations gives interpretable weather regimes, and every variable (rain amounts, temperature, ...) is modelled given the regime of the day.
+
+### RegimeHMM model
+
+Let ``Z_t \in \{1, \dots, K\}`` be the regime of day ``t``, a Markov chain with seasonal transition matrix ``A(t)``. Given the regime and the previous days ``H_t``, the occurrence at station ``j`` is
+
+```math
+Y_t^j \mid Z_t = k, H_t = h \sim \mathrm{Bernoulli}\big(p_{k,j,h}(t)\big),
 ```
 
-## SHHMM — Seasonal Hierarchical Hidden Markov Model
-
-### Overview
-
-`SHHMM` is a **multisite stochastic weather generator** (SWG) based on a **seasonal Hidden Markov Model (HMM)**.
-The model was proposed in [2025_gobet_InterpretableSeasonalMultisite](@cite) by one author of this package.
-It is designed to generate **temporally and spatially correlated precipitation sequences** over large regions (e.g., France), while maintaining full interpretability.
-It has a **Hierarchical Structure** as it combines a discrete HMM for occurrences with a **seasonal rainfall amount model** conditional on the hidden states.
-
-#### Model Components
-
-- **Hidden Weather Regimes**: The model infers interpretable hidden states (weather regimes) from daily **rain occurrence** data, without relying on exogenous variables.
-- **Rain Occurrence Layer**: Discrete Bernoulli HMM modeling rain/no-rain across stations.
-- **Local Memory**: Incorporates autoregressive memory for dry/wet persistence (Auto-Regressive HMM). The local memory can be per site. TODO: doc
-- **Rainfall amount Layer**: Gaussian copula-based model to assign amounts conditioned on the occurrence and hidden states. The parametric form can be an arbitrary continuous distribution from `Distributions.jl`.
-- **Seasonality**: All model parameters vary continuously over the year.
-
-#### Assumptions & Limitations
-
-- Relies on the **conditional independence** assumption — dense station networks may violate this.
-- Computational complexity is $\mathcal{O}(S)$ and $\mathcal{O}(K^2)$ (number of hidden states).
-- Tail behavior/extreme events can challenge the stability or identifiability of the hidden states.
-- Trade-off between **model interpretability** and spatial resolution.
-- **Ideal** to studying climate variability over large regions.
-
-!!! todo
-    Add model selection details
-
-#### Mathematical description
-
-TODO
+where ``p_{k,j,h}(t)`` is a logistic function of a trigonometric polynomial of the day of the year ``t``, independent of the other stations given ``Z_t``. A rain amount ``R_t^j`` on a wet day follows the seasonal mixture of the `Mixture` of station ``j`` and regime ``k``, and the wet stations are coupled by a Gaussian copula with correlation matrix ``\Sigma_k``.
 
 ```@raw html
 <img src="https://github.com/dmetivie/StochasticWeatherGenerators.jl/assets/46794064/5fe1d677-877d-4fd5-83ac-29d30f728ca5" width="95%" alt = "Schematic of the Autoregressive Seasonal Hidden Markov Model"/>
 ```
 
-### Usage
+### Regimes
 
-For a complete example see the [this section](@ref TutoSHHMM) that both serve as a tutorial to fit, simulate and visualize the SHHMM model **and** the reproducible supplementary material of the paper [2025_gobet_InterpretableSeasonalMultisite](@cite).
-Some element of the paper are not included in the tutorial to limit runtime of CI (model selection, Weather Regimes illustration, comparison with climate models).
+The regimes come from `Regimes`:
 
-#### Fit
+- `Regimes(; K = 4, season = 1, ...)` estimates the HMM by EM on the occurrence, then decodes the regime of every day with the Viterbi algorithm. `RegimeHMM(K = 2:6)` selects `K` by the BIC of this first stage.
+- `Regimes(pretrained(:france10_K4_d1_m1))` freezes the regimes of the paper: they are not estimated again, and the occurrence is reused when the stations and the memory are those of the file.
+- `Regimes(hmm, path)` takes the regimes of an HMM of [SmoothPeriodicStatsModels](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl) and a decoded path, for example its spatial HMM ([`SmoothARPeriodicHMMSpatial`](@extref SmoothPeriodicStatsModels.SmoothARPeriodicHMMSpatial)), as in the [spatial tutorial](../examples/tuto_paper_HMMspatial.md). Models with a memory per station ([`SmoothsARPeriodicHMM`](@extref SmoothPeriodicStatsModels.SmoothsARPeriodicHMM)) are used this way.
+- `NoRegimes()` is a model without regimes.
 
-Fit functions condition on **given** hidden states. Fix `K=1` or `z=ones(size(Y,A))` if you do not have hidden states.
+### Estimation
 
-```@docs
-fit_mle_RO
-fit_mle_RR
+`TwoStage()` fits the occurrence HMM, decodes the regimes and fits each block given the decoded regimes, the plug-in estimation of the paper. The likelihood of the generator is a plug-in one (`likelihood_kind(g) == :plugin`), and `bic(g; by = :block)` gives the BIC of each block, to compare seasonal degrees or memories.
+
+### RegimeHMM assumptions and limitations
+
+- The stations are independent given the regime: dense station networks may violate this.
+- The cost is ``\mathcal{O}(S)`` in the number of stations and ``\mathcal{O}(K^2)`` in the number of regimes.
+- Extremes can challenge the stability and the identifiability of the regimes.
+- The trade-off is between interpretability and spatial resolution: this model is made to study climate variability over large regions.
+
+See the [tutorial of the paper](../examples/tuto_paper.md), which is also the supplementary material of [2025_gobet_InterpretableSeasonalMultisite](@cite), and the [multivariable tutorial](../examples/tuto_add_station_variable.md).
+Some elements of the paper (model selection, regime illustrations, comparison with climate models) are not in the tutorial, to limit the runtime of the documentation.
+
+## `WGEN`: multisite latent Gaussian rain occurrence
+
+[`WGEN`](@ref) is the model proposed in [1998_wilks_MultisiteGeneralizationDaily](@cite) and extended to Markov chains of order 4 in [2009_srisrikanthan_NestedMultisiteDaily](@cite).
+
+!!! warning "WGEN model"
+    In the literature, the name WGEN refers to different models, for example to [1981_richardson_StochasticSimulationDaily](@cite).
+
+### WGEN model
+
+The occurrence at each station is a Markov chain of order `p`, with transition probabilities estimated for each month (`season = Monthly()`). The chains are coupled by a latent Gaussian vector: in month ``m``, ``Y_t^j = 1`` if ``W_t^j \le \Phi^{-1}\big(p_j(h_t^j, m)\big)``, where ``p_j(h, m)`` is the probability of rain at station ``j`` after the history ``h``, and ``W_t \sim \mathcal{N}(0, \Omega_m)``. The correlation matrices ``\Omega_m`` are fitted by moment matching: they are those for which the simulated correlations of the occurrences equal the observed ones (`MomentMatching()`).
+
+- `WGEN(order = p)` sets the order of the chains.
+- `WGEN(amount = Mixture(Exponential, 2))` adds wet-day amounts, independent between stations.
+- `WGEN(copula = nothing)` simulates the stations independently.
+- `WGEN(counting = :legacy)` reproduces the transition counts of version 1, which join the days of a month across years.
+
+### WGEN assumptions and limitations
+
+- The cost of the copula is ``\mathcal{O}(S^2)`` in the number of stations, which makes it less suitable for dense networks.
+- There are no hidden states or regimes, and time and space are fitted separately: it is made for small regions.
+- `likelihood_kind(g)` is `:none`: the model has no likelihood to select the order with.
+
+```@example rain
+using StochasticWeatherGenerators, DataFrames, Dates
+
+obs = example_data(:france10_rr)
+three = parse.(Int, pretrained(:france10_K4_d1_m1).stations[1:3])
+obs = obs[obs.STAID .∈ Ref(three) .&& Date(1980) .<= obs.DATE .<= Date(2009, 12, 31), :]
+
+g = fit(obs, WGEN(order = 1); seed = 1, verbose = false)
+expand(spec(g)) # WGEN written as the blocks it is made of
 ```
 
-To get an initial condition for `fit_mle_RR`, one can use (for a given hidden state `k`):
+## Deferred models
 
-```@docs
-mix_ini
-```
+Each model that these pages used to list as a to-do has a place in the architecture: a slot or a protocol of the blocks that is reserved now and filled by an additive 2.x release, so that the models above do not change. The full catalogue is in [`docs/design/00-plan.md`](../design.md) (section 4.3).
 
-`mix_ini` returns a `SmoothPeriodicStatsModels.SmoothSeasonalMixture`: a model that carries its
-own coefficients, so the starting point and the fitted result are the same kind of object.
-`fit_mle_RR` calls `SmoothPeriodicStatsModels.fit_mle` on it once per hidden state,
+| Former to-do | Deferred item | Extension point |
+|---|---|---|
+| Censored latent Gaussian models: occurrence and amounts from one latent Gaussian field [2020_vaittinadaayar_SpacetimeSimulationPrecipitation, 2009_ailliot_SpaceTimeModelling](@cite) | A censored latent Gaussian class, built on a generic zero atom (`Hurdle(...; zeros = Censored())`) | A new class `…CensoredGaussian` on a new block type; part addressing and constrained sampling `draw!(...; lower, upper)` of the dependence protocol |
+| A GWEX-like amount layer [2018_evin_StochasticGenerationMultisite](@cite) (with EGPD margins) | The codepaper model with EGPD margins | A new family for `SmoothDistribution` (SPSM 5.x), in the `amount` slot; marginal access `cdf`, `quantile` and `pit` on the fitted marginal blocks |
+| Fit the monthly Markov chain by other criteria (sum the likelihood of each month, or fit each month of each year and take the mean or the median) | Typed seasons and estimators | A typed `season` (`Monthly()`, `Seasons(...)`, a basis) and the dependence-estimator protocol (`AbstractDependenceEstimator`) |
+| Model selection for `WGEN` | A composite likelihood of the copula | The `likelihood_kind` trait (`:composite`) and the dependence-estimator protocol |
+| Local memory per station in the regime HMM | Models with a memory per station through the regimes | `Regimes(hmm, path)` with a `SmoothsARPeriodicHMM` today; a per-station `memory` in `Occurrence` is a new keyword value |
+| Another regime model, such as [2021_najibi_IdentifyingWeatherRegimes](@cite) (the model of the author's [repository](https://github.com/cadillac-desert/wgen), to investigate) | Pluggable regime source and chain estimator | A new `AbstractRegimeSource` and the `Regimes` variants; a new class, in the Tier-2 protocol of [Core](../api/core.md) |
+| A copula without the rule that the last regime is independent; non-Gaussian copulas | A keyword value of `MultisiteGaussian`; copulas of Copulas.jl | `independent`; a new `AbstractDependence` subtype |
+| Estimation with soft weights instead of the Viterbi plug-in | `TwoStage(decode = Posterior())` and a joint EM | The estimation slot of `RegimeHMM` and the `scope` trait of the blocks |
+| Spatial regime HMM with conditional space-time fields | The codepaper model `SpatialRegimeHMM` | `…SpaceTime` and `…SpatialHMM`; usable today through `Regimes(hmm, path)` |
 
-```julia
-mixₖ, history = fit_mle(mix₀, rain_amounts; n2t = days_of_year, solver = LBFGS())
-```
-
-which returns `(model, history)` as every fit in that package does. The mixture is not tied to
-the two exponentials `mix_ini` sets up — any distribution with a `seasonal_family` declaration
-works as a component, and the components need not match each other:
-
-```julia
-using SmoothPeriodicStatsModels
-
-mix₀ = SmoothSeasonalMixture(Exponential, 2, 1, T; init = [1.0, 5.0])   # the `mix_ini` model
-mix₀ = SmoothSeasonalMixture([Exponential => 0, Gamma => 2], T;          # or mix the families
-                             init = [2.0, (α = 3.0, θ = 1.0)])
-
-mixtures(mixₖ)          # the `T` `MixtureModel`s, which is what `fit_mle_RR` hands back
-curve(mixₖ, :θ)         # K × T, each component's scale over the year
-mixture_weights(mixₖ)   # K × T, the mixing weights
-bic(fit(SeasonalFit, mix₀, rain_amounts; n2t = days_of_year))   # to choose between them
-```
-
-See the [SmoothPeriodicStatsModels README](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl)
-for declaring a family it does not already know.
-
-#### Spatial correlations
-
-```@docs
-cor_RR
-cov_RR
-Σ_Spearman2Pearson
-Σ_Kendall2Pearson
-joint_rain
-```
-
-#### Generation
-
-Function to generate rainfall amounts
-
-```@docs
-rand_RR
-```
+The rewrite of the Markov chain simulation, a former to-do of `WGEN`, is done: every model simulates block by block, in parallel over members.
 
 ## References
 

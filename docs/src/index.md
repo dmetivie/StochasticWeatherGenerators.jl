@@ -22,31 +22,68 @@ Climate models are based on physical principles, relying mostly on partial diffe
 - This approach is computationally intensive and typically very slow, especially for generating large ensembles or long time series.
 - Climate models often struggle to accurately reproduce rare or extreme events due to limitations in spatial resolution and the complexity of underlying processes.
 
-These models are essential for understanding long-term climate trends, feedback mechanisms, and interactions between different components of the Earth system. They are used for climate projections, scenario analysis, and understanding the impacts of climate change. In particular, simulations from these models are used in the IPCC reports.
+These models are essential for understanding long-term climate trends, feedback mechanisms, and interactions between different components of the Earth system. They are used for climate projections, scenario analysis, and understanding the impact of climate change. In particular, simulations from these models are used in the IPCC reports.
 In Julia there is the [CliMA organization](https://github.com/CliMA) that is building a new Earth system model.
 
 In contrast, **Stochastic Weather Generators** provide a **fast** and **flexible** way to generate synthetic weather sequences only for **a few variables of interest** and for the **desired spatio-temporal resolution** making them suitable for impact studies.
 
-<!-- ### Where is AI?
+## Version 2: fit a class of models, simulate an ensemble
 
-SWGs are spatiotemporal generative models.
-Currently, they are mostly based on classic statistical models, such as Markov chains, Hidden Markov Models, autoregressive models and geostatistical models. Generative Deep Learning models are not as widely used yet in this field as in other domains like image or text generation. A few reasons for this are:
+The models are classes, swapped like solvers: `fit(data, RegimeHMM())` and `fit(data, WGEN())` both return a [`FittedGenerator`](@ref), and `simulate(generator, dates; nsim, seed)` returns a [`WeatherSimulation`](@ref), a Tables.jl table.
 
-- The relatively small size of weather datasets compared to image or text datasets, e.g., 60 years of daily data is only 21,900 data points for one station.
-- Moreover, this data is very non i.i.d. (independent and identically distributed), i.e., there are trend effects, seasonal effects.
-- -->
+- [`RegimeHMM`](@ref): the multisite, multivariable model of the paper tutorial. A hidden Markov model of rain occurrence gives the weather regimes, and each variable is modelled given them: rain (occurrence, amounts, Gaussian copula between stations), temperature (a seasonal AR(1)), a lower temperature (a seasonal Gamma difference to the maximum) and positive variables.
+- [`WGEN`](@ref): the daily multisite rain-occurrence model of [1998_wilks_MultisiteGeneralizationDaily](@cite) and [2009_srisrikanthan_NestedMultisiteDaily](@cite), a Markov chain of order `p` per station and month with a Gaussian copula between stations.
 
-## Models
+Both are assembled from blocks, so a model can be read, changed and extended: see [Rainfall and regimes](models/rain.md) and [Temperature and other variables](models/others.md).
+The models are those of version 1 (code defects aside, see the [migration guide](migration.md)); the package is built so that new models are added without breaking these ones, see the [deferred models](models/rain.md#Deferred-models).
 
-Currently, the package offers a few models:
+### Install
 
-- The daily multisite rainfall SWG **WGEN model** proposed in [1998_wilks_MultisiteGeneralizationDaily](@cite) and [2009_srisrikanthan_NestedMultisiteDaily](@cite)
+```julia
+import Pkg
+Pkg.add("StochasticWeatherGenerators")
+```
 
-- The daily multisite rainfall SWG **SHHMM model** proposed in the [2025_gobet_InterpretableSeasonalMultisite](@cite) paper. This SWG relies on a "Seasonal Autoregressive Hidden Markov Models" (SHMM) with interpretable hidden states.
+### Fit and simulate in a few lines
 
-- Some seasonal models HMM, AR(1), rain amounts, ..., are available as a [package extension](https://pkgdocs.julialang.org/v1/creating-packages/#Conditional-loading-of-code-in-packages-(Extensions)) with the package [SmoothPeriodicStatsModels.jl](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl). This means that to use these models, this package must also be installed and loaded. Seasonal models are models with yearly periodic parameters. For now, the parameters are transformations of trigonometric functions with arbitrary degree. This allows fitting all the data at once instead of fitting each month/season independently. This is useful for small datasets with high variability, e.g., rainfall data.
+`example_data(:france10_rr)` is the daily rainfall of ten French stations, and `pretrained(:france10_K4_d1_m1)` the four weather regimes of [2025_gobet_InterpretableSeasonalMultisite](@cite) on these stations.
+This fits the rain model of every station given the regimes, on three stations and thirty years to be quick, and simulates three years of three members.
 
-- The possibility to add stations to the SHMM and variables with respect to the hidden states. In particular, a multisite SWG with 5 weather variables (Rain, Temperature Max, Temperature Min, Evapotranspiration, Solar Irradiance) was tested. The structure of the added variables is very simplistic but does the job for the proof of concept. See the associated tutorial in the documentation.
+```@example index
+using StochasticWeatherGenerators, DataFrames, Dates
+
+obs = example_data(:france10_rr)
+three = parse.(Int, pretrained(:france10_K4_d1_m1).stations[1:3])
+obs = obs[obs.STAID .∈ Ref(three) .&& Date(1980) .<= obs.DATE .<= Date(2009, 12, 31), :]
+
+swg = fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))); seed = 1, verbose = false)
+sims = simulate(swg, 2010:2012; nsim = 3, seed = 2)
+first(DataFrame(sims), 5)
+```
+
+With your own stations, `read_stations` reads station files into the table `fit` takes, and the same three lines fit every variable of the table (see [Weather Data](data.md)):
+
+```julia
+obs  = read_stations(INRAE(), station_files; impute = [:RR, :TX])   # DATE, STAID, RR, TN, TX, QQ, ETPP
+swg  = fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))))
+sims = simulate(swg, 1986:2035; nsim = 300, seed = 50000)
+df   = DataFrame(sims)
+```
+
+Printing the fitted generator shows the model that was resolved from the data, as code that you can run again and edit:
+
+```@example index
+swg
+```
+
+Customise it with the [blocks](models/rain.md): the occurrence memory, the amount distribution, the copula between stations, the seasonal degree of each parameter, or another class. [Penalized fits](additional_loss.md) smooth the seasonal curves.
+
+### Where to go next
+
+- [Get started](getstarted.md): what to load, the conventions and a first WGEN and `RegimeHMM` fit.
+- [Tutorials](examples/tuto_paper.md): the paper on multisite rainfall, its spatial variant and the multivariable model with a crop model.
+- [Migration from version 1](migration.md): every function exported by versions 1.3.1 and 1.4.0 and what replaces it.
+- [API](api/umbrella.md): the five packages, and [Design](design.md) for contributors.
 
 !!! note "More models ? => Contribute"
     The objective of this package is not only to show *one* model, but also to propose several classic (and newer) SWG models.

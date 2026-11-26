@@ -1,47 +1,65 @@
-# 📅 Weather Data
+# Weather Data
 
-Several (and more coming) weather station format can be read and transformed to `DataFrame`.
+[`fit`](@ref) takes a table with a date column, a station column and one column per variable. [`read_stations`](@ref) reads station files into it, and two datasets ship with the package.
 
-## ECA dataset
+```@contents
+Pages = ["data.md"]
+Depth = 2
+```
 
-From the [European Climate Assessment & Dataset project](https://www.ecad.eu/) at this [link for zip](https://www.ecad.eu/dailydata/predefinedseries.php) of all stations per variables and at this [link for custom](https://www.ecad.eu/dailydata/customquery.php) **manual** query.
-I asked them about an API to extract directly a specific file automatically, but they answer it is not currently available.
-I tried [unzip-http](https://github.com/saulpw/unzip-http) but could not get it working with ECA website[^1]
+## Reading stations
 
-[^1]: I don't remember exactly in fact.
+`read_stations(source, ...)` returns one long `DataFrame`, with a row per station and day. The source selects the format: [`ECA`](@ref), [`INRAE`](@ref) or [`MeteoFrance`](@ref).
 
-````@example data
+### ECA dataset
+
+From the [European Climate Assessment & Dataset project](https://www.ecad.eu/), at this [link for the zip](https://www.ecad.eu/dailydata/predefinedseries.php) of all stations per variable and at this [link for a custom](https://www.ecad.eu/dailydata/customquery.php) **manual** query.
+The project has no API to extract a specific file automatically.
+
+`read_stations(ECA(), staids, path)` reads the files `ECA_blend_<var>/<VAR>_STAID<id>.txt` of the folder `path`, here the files of the package, and returns the columns `DATE`, `STAID` and the variable. `dates` keeps a period, `scale` converts the unit (ECA&D gives the rain in 0.1 mm) and `stations_file` adds the coordinates `LAT` and `LON`.
+
+```@example data
 using StochasticWeatherGenerators, DataFrames, Dates
-collect_data_ECA(33, Date(1956), Date(2019, 12, 31), "https://raw.githubusercontent.com/dmetivie/StochasticWeatherGenerators.jl/master/weather_files/ECA_blend_rr/RR_", portion_valid_data=1, skipto=22, header=21, url=true)[1:10,:]
-````
 
-```@docs
-collect_data_ECA
+files = joinpath(pkgdir(StochasticWeatherGenerators), "weather_files")
+rr = read_stations(ECA(), [32, 33], files; var = "RR", dates = (Date(2000), Date(2000, 12, 31)),
+                   stations_file = joinpath(files, "stations.txt"))
+first(rr, 5)
 ```
 
-## [Météo France](@id DataMeteofrance)
+With `url = true`, `path` is the beginning of the address of the files, for example `"https://raw.githubusercontent.com/dmetivie/StochasticWeatherGenerators.jl/master/weather_files/ECA_blend_rr/RR_"`.
 
-Météo France publishes its daily data on [Data.Gouv.fr](https://www.data.gouv.fr/en/datasets/).
-The functions that read it from the API (`collect_data_MeteoFrance`, `download_data_MeteoFrance`) are disabled since the API changed in 2024. I'll try to fix it in future versions.
-Download the files from the website and read them with `CSV.jl`, then pass the `DataFrame` to [`clean_data`](@ref).
+### INRAE
 
-## INRAE
+The INRAE CLIMATIK platform [delannoy2022climatik](@cite) ([https://agroclim.inrae.fr/climatik/](https://agroclim.inrae.fr/climatik/), in French), managed by the AgroClim laboratory of Avignon, France, has weather stations. Their API is not open access.
 
-The INRAE CLIMATIK platform [delannoy2022climatik](@cite) ([https://agroclim.inrae.fr/climatik/](https://agroclim.inrae.fr/climatik/), in French) managed by the AgroClim laboratory of Avignon, France has weather stations. However, their API is not open access.
+`read_stations(INRAE(), files; impute = [:RR, :TX])` reads CLIMATIK files, local paths or URLs, and returns the columns `DATE, STAID, RR, TN, TX, QQ, ETPP`. The generators need complete data over the fitted days, so `impute` lists the columns whose missing values are interpolated.
 
-```@docs
-collect_data_INRAE
+```julia
+obs = read_stations(INRAE(), station_files; impute = [:RR, :TX, :TN, :QQ, :ETPP])
 ```
 
-## Others
+### [Météo France](@id DataMeteofrance)
+
+Météo France publishes its daily data on [Data.Gouv.fr](https://www.data.gouv.fr/en/datasets/). The reader is disabled since the API changed in 2024: `read_stations(MeteoFrance(), ...)` raises an error. Download the files from the website and read them with CSV.jl, then pass the `DataFrame` to `fit`.
+
+## Datasets shipped with the package
+
+- [`example_data`](@ref)`(:france10_rr)` is the daily rainfall of the ten ECA&D stations of the paper, from 1955-12-31 to 2019-12-31, with the columns `DATE, STAID, RR, LAT, LON`.
+- [`pretrained`](@ref)`(:france10_K4_d1_m1)` is the regime model of the paper on these stations (four regimes, a seasonal degree of 1 and a memory of 1): the hidden Markov model and the regime of every day, as frozen regimes for `Regimes(pretrained(:france10_K4_d1_m1))`.
+
+```@example data
+example_data(), pretrained()
+```
+
+```@example data
+rain = example_data(:france10_rr)
+first(rain, 3)
+```
 
 ## Data manipulation
 
-```@docs
-clean_data 
-select_in_range_df
-shortname
-```
+The data utilities of version 1 are `public`, not exported: use `StochasticWeatherGenerators.clean_data`, or `using StochasticWeatherGenerators: clean_data`. They are listed in the [API of the umbrella](api/umbrella.md).
 
 ## References
 

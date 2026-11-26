@@ -1,8 +1,7 @@
-# 🚀 Get started
+# Get started
 
-`StochasticWeatherGenerators.jl` defines, fits and simulates Stochastic Weather Generators.
-What a model needs to be fitted depends on what you load: the package is split in a light core and in several [package extensions](https://pkgdocs.julialang.org/v1/creating-packages/#Conditional-loading-of-code-in-packages-(Extensions)) that Julia activates when their trigger packages are loaded.
-This page explains what to load for what, and the conventions shared by all the functions.
+`StochasticWeatherGenerators.jl` fits and simulates Stochastic Weather Generators. A model is a class, `RegimeHMM` or `WGEN`, that `fit` applies to a table of weather data; the result simulates ensembles of weather.
+This page explains what to load, the conventions shared by all the functions, and a first model.
 
 ## Install
 
@@ -13,95 +12,78 @@ Pkg.add("StochasticWeatherGenerators")
 
 ## What to load
 
+`using StochasticWeatherGenerators` is enough to read data, fit and simulate: the optimization packages the fits need are loaded with it.
+
 | You want | Load |
 |---|---|
-| The WGEN model, rain correlations, Markov chains, readers of weather data, climate indices | `using StochasticWeatherGenerators` |
-| The seasonal fits: `fit_mle_RO`, `fit_mle_RR`, `mix_ini`, `fit_AR1`, `fit_TN`, `rand_cond`, `cor_groupby`, `cor_groupbyTXTN` | `using SmoothPeriodicStatsModels`, `using Optimization, SimpleNonlinearSolve` and a solver package such as `using OptimizationOptimJL` |
+| The classes `RegimeHMM` and `WGEN`, the blocks, `fit`, `simulate`, the readers of weather data, the climate indices | `using StochasticWeatherGenerators` |
 | The plots `errorline`, `errorscatter`, `errorlinehist`, `errorscatterhist` | `using Makie`, or a backend such as `using CairoMakie` |
 | The map `map_with_stations` | the plots above and `using GeoMakie, NaturalEarth` |
+| Another optimization algorithm than the default `LBFGS()` | its package, such as `using OptimizationOptimJL`, and `fit(...; solver = BFGS())` |
+| The seasonal models of [SmoothPeriodicStatsModels.jl](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl) themselves, for example a spatial HMM to give to `Regimes(hmm, path)` | `using SmoothPeriodicStatsModels` |
 
-The seasonal models (periodic hidden Markov models, AR(1), mixtures) live in [SmoothPeriodicStatsModels.jl](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl).
-The seasonal fits of this package are fits of these models, and they go through two layers of extensions:
+!!! note "`AR1` and SmoothPeriodicStatsModels 4.2"
+    SmoothPeriodicStatsModels 4.2 also exports `AR1`. After `using SmoothPeriodicStatsModels` write `StochasticWeatherGenerators.AR1()` for the dynamics of a `Variable`. From SmoothPeriodicStatsModels 5.0 `AR1` is no longer exported.
 
-1. Loading `SmoothPeriodicStatsModels` activates the extension of this package that defines `fit_AR1`, `fit_TN`, `fit_mle_RO`, `fit_mle_RR`, `mix_ini`, `rand_cond`, `cor_groupby` and `cor_groupbyTXTN`.
-   Before, these functions exist but have no method.
-2. Loading `Optimization` and `SimpleNonlinearSolve` activates the fitting code of `SmoothPeriodicStatsModels` itself, which these functions call.
-   Without them, `SmoothPeriodicStatsModels` can simulate and evaluate likelihoods, but a fit fails with an error.
+## The packages
 
-!!! tip "The usual preamble for the seasonal fits"
-    ```julia
-    using StochasticWeatherGenerators
-    using SmoothPeriodicStatsModels
-    using Optimization, SimpleNonlinearSolve # activate the fits
-    using OptimizationOptimJL # an optimization algorithm, e.g. LBFGS
-    ```
+The package is split in four packages and an umbrella that re-exports them, so that a package that adds a model needs only the part it builds on.
 
-### The `solver` keyword
-
-The fitting functions do not choose an optimization algorithm for you: pass any algorithm of [Optimization.jl](https://docs.sciml.ai/Optimization/stable/) as the keyword `solver`, for example `LBFGS()` from `OptimizationOptimJL`.
-Without it, the fit throws an `ArgumentError`. The other keywords are passed on to the fit of `SmoothPeriodicStatsModels`.
-
-```julia
-ar1 = fit_AR1(df, :TX, degree; solver = LBFGS())
-```
+| Package | Content |
+|---|---|
+| `StochasticWeatherGenerators` | the umbrella: `using` it gives everything below, plus the readers of station data (`read_stations`), `pretrained`, `example_data` and the plots |
+| [`StochasticWeatherGeneratorsCore`](api/core.md) | the interface: `WeatherData`, `fit`, `simulate`, the read-outs, persistence, the climate indices, and the protocol to write a new class of models |
+| [`StochasticWeatherGeneratorsBlocks`](api/blocks.md) | the blocks (`Rain`, `Variable`, `Difference`, ...), the regimes and the engine that assembles them |
+| [`StochasticWeatherGeneratorsRegimeHMM`](api/regimehmm.md) | the `RegimeHMM` class |
+| [`StochasticWeatherGeneratorsWGEN`](api/wgen.md) | the `WGEN` class |
 
 ## Conventions
 
-- **Observations are `D × N` matrices**: `D` sites in rows and `N` days in columns. This holds for the input and the output of `fit_wgen`, `rand`, `fit_markov_chain` and `simulate_markov_gaussian`.
-  The functions that mirror `Statistics.cor` (`Σ_Spearman2Pearson`, `Σ_Kendall2Pearson`, `corTail`, `joint_rain`) take a `dims` keyword with the same meaning, `dims = 2` for this layout.
-- **Time is the day of the year in `1:366`.** `dayofyear_Leap(date)` gives it, with index 60 for the 29th of February (unused in non-leap years), so that day `t` is the same calendar date in every year. The period of the seasonal models is `T = 366`, and `n2t` is the vector of the day index of each observation.
-- **Hidden states are `z ∈ 1:K`.** They are given in a column `z` of the station `DataFrame`s. Functions that fit one model per state return a vector whose index is the state, so every state of `1:K` must appear in the data.
-- **Station data are `DataFrame`s** with a `DATE` column and one column per variable (`RR` rain amount, `RO` rain occurrence, `TX` and `TN` temperature, ...). The readers of the [Weather Data](data.md) page return this format.
-- **Random numbers**: the functions that draw random values (`rand`, `fit_wgen`, `rand_RR`, `rand_cond`, ...) accept a random number generator as an optional first argument, and use the global one otherwise.
+- **Observations are a table**: any Tables.jl source, such as a `DataFrame`, with a date column, a station column and one column per variable (`RR` rain, `TX` and `TN` temperature, ...), in long form (one row per station and day) or wide form. The date and station columns are detected. [`WeatherData`](@ref) is what `fit` builds from it; print it to see the stations, the variables and the calendar. The readers of the [Weather Data](data.md) page return this format.
+- **Data are complete over the fitted days**: a `missing` value inside the fit window is an error that names the station, the variable and the dates, and gives the two fixes, `impute = ...` when reading or a narrower `window`. The default window is the period common to all stations.
+- **Time is a calendar**: the day of the year in `1:366`, with index 60 for the 29th of February (`Leap366()`, the default), so that a day has the same index in every year. `NoLeap365()` and `Day360()` are the other calendars. `simulate(g, dates)` takes the dates to simulate, or the years.
+- **Hidden states** (the regimes) are `1:K`. They are decoded with `decode(g)` and given with `simulate(g, dates; given = (regime = path,))`.
+- **Initial conditions** are the keyword `past`: a table ending the day before the first simulated day, a `Date` whose observations are read from the training data, or nothing for a burn-in.
+- **Random numbers**: `seed` fixes the fit and the simulation. The output does not depend on the number of threads or on `nsim`, and `members = 11:20` reproduces the members 11 to 20 of a longer run.
+- **Output**: `simulate` returns a [`WeatherSimulation`](@ref), a Tables.jl table: `DataFrame(sims)` for a table, `Tables.partitions(sims)` to stream the members.
+- **Solver**: the fits use `LBFGS()` unless `solver` is given.
 
 ## A first model: WGEN
 
-The WGEN model needs only the core of the package. It is a Markov chain of order `p` at each of the `D` sites, with the dependence between sites given by a Gaussian copula, one set of parameters per month.
-
-Fit it to a `D × N` matrix of rain occurrences and simulate years from it. Here the data are random, for illustration.
-
-```@example getstarted
-using StochasticWeatherGenerators, Dates, Random
-
-rng = Xoshiro(1)
-D, p = 3, 1
-dates = Date(2000):Day(1):Date(2009, 12, 31)
-Y = rand(rng, D, length(dates)) .< 0.3 # D × N, rain occurrence
-idx_months = [findall(d -> month(d) == m, dates) for m in 1:12] # the days of each month
-
-model = fit_wgen(rng, Y, idx_months, p)
-Y_past = rand(rng, Bool, D, p) # the p days before the first simulated day, D × p
-Y_sim = rand(rng, model, 2020:2022; Y_past)
-size(Y_sim)
-```
-
-## A first seasonal fit: AR(1)
-
-A seasonal AR(1) has periodic coefficients, trigonometric polynomials of the day of the year. Its fit needs the preamble above.
+`WGEN` needs only a rain column. It is a Markov chain of order `order` at each station and month, with the dependence between stations given by a Gaussian copula.
+Here are the rain of three French stations from `example_data` and three simulated members.
 
 ```@example getstarted
-using SmoothPeriodicStatsModels
-using Optimization, SimpleNonlinearSolve, OptimizationOptimJL
+using StochasticWeatherGenerators, DataFrames, Dates
 
-T = 366
-dates = Date(2000):Day(1):Date(2009, 12, 31)
-n2t = dayofyear_Leap.(dates) # day of the year of each observation
-y = zeros(length(dates)) # a temperature-like series
-for n in 2:length(y)
-    y[n] = 0.6 * y[n-1] + randn(rng)
-end
-y .+= 15 .+ 8 .* sin.(2π .* n2t ./ T)
-
-degree = 1 # degree of the trigonometric polynomials
-ar1 = fit_AR1(y, n2t, degree, T; solver = LBFGS())
-round.(ar1.ρ[[1, 100, 200, 300]], digits = 2) # the fitted autocorrelation on four days of the year
+obs = example_data(:france10_rr)
+three = parse.(Int, pretrained(:france10_K4_d1_m1).stations[1:3])
+obs = obs[obs.STAID .∈ Ref(three) .&& Date(1980) .<= obs.DATE .<= Date(2009, 12, 31), :]
+first(obs, 3)
 ```
 
-With a hidden state sequence `z`, `fit_AR1(y, z, n2t, degree, K, T; solver)` fits one AR(1) per state, and with a station `DataFrame`, `fit_AR1(df, :TX, degree; solver)` reads the series, the day of the year and the states from its columns.
+```@example getstarted
+g = fit(obs, WGEN(order = 1); seed = 1, verbose = false)
+```
+
+```@example getstarted
+sims = simulate(g, 2010:2012; nsim = 3, seed = 2)
+first(DataFrame(sims), 5)
+```
+
+`RO` is the simulated rain occurrence, 1.0 for a wet day. `WGEN(amount = Mixture(Exponential, 2))` simulates the amounts as well, in `RR`.
+Swapping the class is the only change to fit another model on the same data: `fit(obs, RegimeHMM(...))`, see the [home page](index.md) for an example.
+
+## Three levels of use
+
+1. **Impact modelers** fit a class with its defaults: `fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))))`, then `simulate`. The printout of the fit is the model that was chosen from the columns of the data, as code.
+2. **Applied statisticians** declare the blocks of that model, the seasonal degree of each parameter, the memory of the occurrence or the copula between stations: see [Rainfall and regimes](models/rain.md) and [Temperature and other variables](models/others.md).
+3. **Experts** write a block (`AbstractBlock`) or a class of models (`AbstractGenerator`) against the protocols of [Blocks](api/blocks.md) and [Core](api/core.md); a new class inherits ensembles, seeding, Tables.jl output, plots and persistence.
 
 ## Where to go next
 
-- The [Rainfall](models/rain.md) and [Temperature & Others](models/others.md) pages describe the models and list their functions.
-- The tutorial [Multisite rainfall (HMM)](@ref TutoSHHMM) reproduces the paper: seasonal hidden Markov model, WGEN benchmark, and diagnostics.
-- The tutorial [Multivariate SWG](@ref TutoCrop) adds stations and variables (temperature, solar irradiance, ...) conditionally to the hidden states.
+- The tutorial [Multisite rainfall (HMM)](@ref TutoSHHMM) reproduces the paper: seasonal hidden Markov model, WGEN benchmark and diagnostics.
+- The tutorial [Multivariate SWG](@ref TutoCrop) fits stations and variables (temperature, solar irradiance, ...) given the regimes.
+- [Penalized fits](additional_loss.md) smooth the seasonal curves.
 - [Weather Data](data.md) reads station files.
+- [Migration from version 1](migration.md) maps every function of the previous versions to the new ones.
