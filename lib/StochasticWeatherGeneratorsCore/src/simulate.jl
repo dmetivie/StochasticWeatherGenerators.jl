@@ -176,12 +176,12 @@ function _simulate_batch(::Type{T}, g, proto, mem, hasreg, threads, prov) where 
         errors = Vector{Any}(nothing, nt)
         @sync for w in 1:nt
             Threads.@spawn begin
-                scratch = newscratch()
+                wscratch = newscratch()   # not `scratch`: that name is the function-level variable shared by the tasks
                 try
                     while true
                         j = Threads.atomic_add!(next, 1)
                         j > nm && break
-                        work(j, scratch)
+                        work(j, wscratch)
                     end
                 catch e
                     errors[w] = e

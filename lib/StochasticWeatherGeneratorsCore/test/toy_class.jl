@@ -5,7 +5,7 @@ using Dates, Random, Statistics
 using StochasticWeatherGeneratorsCore
 import StochasticWeatherGeneratorsCore as SWGC
 
-export SeasonalClimatology, CompositeToy, BrokenToy, MissingTolerantToy, ProbeToy, WeeklyToy, WeirdKindToy,
+export SeasonalClimatology, CompositeToy, BrokenToy, MissingTolerantToy, ProbeToy, SlowToy, WeeklyToy, WeirdKindToy,
     NoFitToy, BadResolveToy, LAST_CTX
 
 # ---------------------------------------------------------------- SeasonalClimatology
@@ -164,6 +164,15 @@ function SWGC.simulate_member!(rng, buf, g::FittedGenerator{ProbeToy}, ctx)
     p = SWGC.period_indices(ctx)
     buf[:TX] .= p'
     SWGC.regimes(buf) .= SWGC.member(ctx)
+end
+
+struct SlowToy <: SWGC.AbstractGenerator end
+SWGC.requested_variables(::SlowToy) = [:TX]
+SWGC.fit_generator(data, alg::SlowToy; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
+function SWGC.simulate_member!(rng, buf, g::FittedGenerator{SlowToy}, ctx)
+    buf[:TX] .= SWGC.member(ctx)
+    sleep(0.002)   # lets the other members run meanwhile: they must not share a buffer
+    buf[:TX] .= SWGC.member(ctx) + 0.5
 end
 
 struct WeeklyToy <: SWGC.AbstractGenerator end

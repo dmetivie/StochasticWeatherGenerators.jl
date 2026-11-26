@@ -25,6 +25,15 @@
         @test Threads.nthreads() == 1 || Threads.nthreads() >= 2   # run the suite with `-t 4` to exercise threads
     end
 
+    @testset "threads do not share the burn-in buffers" begin
+        # the default burn-in and `eltype = Float32` simulate through per-thread buffers; members must not share them
+        gs = fit(data, SlowToy(); seed = 1)
+        for kw in ((;), (; eltype = Float32), (; burnin = 10))
+            s = simulate(gs, sd; nsim = 24, seed = 1, kw...)
+            @test all(s[:TX][:, :, m] == fill(m + 0.5, 3, N) for m in 1:24)
+        end
+    end
+
     @testset "dates and years" begin
         sy = simulate(g, 2002:2003; seed = 1)
         @test dates(sy) == collect(Date(2002):Day(1):Date(2003, 12, 31))
