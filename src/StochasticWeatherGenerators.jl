@@ -1,22 +1,44 @@
+"""
+    StochasticWeatherGenerators
+
+Stochastic weather generators: weather data, regime models, rain and temperature blocks, simulation and read-outs.
+
+This package re-exports the interface of `StochasticWeatherGeneratorsCore`, the blocks of
+`StochasticWeatherGeneratorsBlocks`, the `RegimeHMM` and `WGEN` classes, readers of station data and pretrained regime models.
+"""
 module StochasticWeatherGenerators
 
-# Trigonometric part
-
-using StatsBase, Distributions
-using Random: AbstractRNG, GLOBAL_RNG
-using DataFrames, DataFramesMeta, Dates
-using CSV, Printf # File Read/Load
+using Dates
 using LinearAlgebra
-using Copulas # for correlated generation
-using NearestCorrelationMatrix: nearest_cor!, nearest_cor
-using RollingFunctions # rollmean for climate indices
-
-# For WGEN Markov models
-using NonlinearSolve
-using OrderedCollections
-
-# missings
+using Printf
+using CSV, DataFrames, DataFramesMeta
 using Impute: Interpolate, impute!
+import Downloads
+import JSON
+
+# The solver stack: loading it activates the fitting routines of SmoothPeriodicStatsModels and the default solver of Core.
+import ForwardDiff, Optimization, OptimizationOptimJL, SimpleNonlinearSolve
+
+import StochasticWeatherGeneratorsBlocks as Blocks
+
+using StochasticWeatherGeneratorsCore: WeatherData, WeatherSimulation, FittedGenerator, Leap366, NoLeap365, Day360,
+    fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, likelihood_kind,
+    members, dates, stations, variables, coords, distances, check_complete,
+    transitions, correlation, regime_model, save_generator, load_generator,
+    longest_spell, pmf_spell, monthly_agg, VCX3
+using StochasticWeatherGeneratorsBlocks: Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1,
+    Difference, MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage,
+    ProductGenerator, expand, curve
+using StochasticWeatherGeneratorsRegimeHMM: RegimeHMM
+using StochasticWeatherGeneratorsWGEN: WGEN
+using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal
+
+# the `additional_loss` helpers of SmoothPeriodicStatsModels
+import SmoothPeriodicStatsModels as SPSM
+const HAS_PENALTIES = all(n -> isdefined(SPSM, n), (:RidgePenalty, :DifferencePenalty, :CurvePenalty))
+@static if HAS_PENALTIES
+    using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
+end
 
 # Plot functions, defined by the Makie and GeoMakie extensions
 include("plot_recipes.jl")
@@ -25,49 +47,45 @@ include("plot_recipes.jl")
 include("utilities.jl")
 include("data/extracting.jl")
 include("data/stations.jl")
+include("data/readers.jl")
+include("pretrained.jl")
+include("example_data.jl")
 
-# Rain part
-include("rain/fit_mle.jl")
-include("rain/correlations.jl")
-include("rain/generation.jl")
-include("rain/wgen.jl")
-# Temperature
-include("AR1/fit_mle.jl")
-include("temperature/TN.jl")
+# ## Core
+export WeatherData, WeatherSimulation, FittedGenerator, Leap366, NoLeap365, Day360
+export fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, likelihood_kind
+export members, dates, stations, variables, coords, distances, check_complete
+export transitions, correlation, regime_model, save_generator, load_generator
+export longest_spell, pmf_spell, monthly_agg, VCX3
 
+# ## Blocks
+export Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1, Difference
+export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage
+export ProductGenerator, expand, curve
 
-# Climate
-include("climate_indices.jl")
-
-# ## Rain
-export rand_RR, fit_mle_RR, cov_RR, cor_RR, fit_mle_RO
-export mix_ini
-export joint_rain, Σ_Spearman2Pearson, Σ_Kendall2Pearson, corTail
-export fit_markov_chain, simulate_markov_gaussian, fit_Ω, wgen, fit_wgen
-
-# ## AR1
-export cov_ar1, fit_AR1
-export fit_TN, rand_cond
-export cor_groupby, cor_groupbyTXTN
+# ## Classes
+export RegimeHMM, WGEN
 
 # ## Data
-export select_in_range_df, collect_data_ECA, collect_data_INRAE, shortname, collect_data_ECA!, clean_data, isvalid_data_ECA
-# ### Geo
-export distance_x_to_y, distance_x_to_all_stations, dms_to_dd, haversine, LLA
+export read_stations, INRAE, ECA, MeteoFrance, pretrained, example_data
 
-# ## Generic
-export vec_triu, onefy, zerofy
-export my_color
-export whole_year, dayofyear_Leap
+# ## Distributions
+export Normal, Gamma, Exponential, Weibull, LogNormal
 
-# ## Climate 
-export longuest_spell, pmf_spell#, cartopy_map_with_stations, 
-export VCX3, monthly_agg
+# ## Penalties
+@static if HAS_PENALTIES
+    export RidgePenalty, DifferencePenalty, CurvePenalty
+end
 
-# ### Plot
+# ## Plot
 export errorline, errorline!, errorscatter, errorscatter!
 export errorlinehist, errorlinehist!, errorscatterhist, errorscatterhist!
 export map_with_stations
+
+# the data utilities of version 1, public and not exported
+public StationSource, collect_data_ECA, collect_data_ECA!, collect_data_INRAE, clean_data, select_in_range_df,
+    isvalid_data_ECA, shortname, dms_to_dd, haversine, LLA, distance_x_to_y, distance_x_to_all_stations,
+    onefy, zerofy, vec_triu, my_color, whole_year, dayofyear_Leap
 
 function __init__()
     Base.Experimental.register_error_hint(_plot_error_hint, MethodError)

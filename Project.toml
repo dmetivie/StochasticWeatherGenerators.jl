@@ -1,6 +1,6 @@
 name = "StochasticWeatherGenerators"
 uuid = "3eadb0b9-5057-49d2-9b8f-52a8c334ebf6"
-version = "1.4.0"
+version = "2.0.0"
 authors = ["David Métivier <david.metivier@inrae.fr>"]
 
 [workspace]
@@ -8,50 +8,64 @@ projects = ["docs", "test"]
 
 [deps]
 CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
-Copulas = "ae264745-0b69-425e-9d9d-cf662c5eec93"
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
 DataFramesMeta = "1313f7d8-7da2-5740-9ea0-a2ca25f37964"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+Downloads = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Impute = "f7bf1975-0170-51b9-8c5f-a992d46b9575"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-NearestCorrelationMatrix = "59ddf330-608c-4938-8bc9-a4ee97bbbea6"
-NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
-OrderedCollections = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
+Optimization = "7f7a1694-90dd-40f0-9382-eb1efda571ba"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
-Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
-RollingFunctions = "b0e4dd01-7b14-53d8-9b45-175a3e362653"
-StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
+SimpleNonlinearSolve = "727e6d20-b764-4bd8-a329-72de5adea6c7"
+SmoothPeriodicStatsModels = "3d8e1505-165e-443f-a184-83a230b5a9e5"
+StochasticWeatherGeneratorsBlocks = "5d2e8c4a-7b13-4f6e-a9d2-3c81f0b6e7a4"
+StochasticWeatherGeneratorsCore = "f9e87b90-698c-42a8-ad50-8a90f121d9fa"
+StochasticWeatherGeneratorsRegimeHMM = "b17f4e92-3a6c-4d85-8e0b-9c2d71a5f6e3"
+StochasticWeatherGeneratorsWGEN = "e4a9c360-12d8-4b7f-b5e1-6f03d8a2c9b7"
 
 [weakdeps]
 GeoMakie = "db073c08-6b98-4ee5-b6a4-5efafb3259c6"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 NaturalEarth = "436b0209-26ab-4e65-94a9-6526d86fea76"
-SmoothPeriodicStatsModels = "3d8e1505-165e-443f-a184-83a230b5a9e5"
+StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 
 [extensions]
 GeoMakieExt = ["GeoMakie", "NaturalEarth"]
-MakieExt = "Makie"
-SmoothPeriodicStatsModelsExt = "SmoothPeriodicStatsModels"
+MakieExt = ["Makie", "StatsBase"]
+
+[sources]
+SmoothPeriodicStatsModels = {path = "../SmoothPeriodicStatsModels"}
+StochasticWeatherGeneratorsBlocks = {path = "lib/StochasticWeatherGeneratorsBlocks"}
+StochasticWeatherGeneratorsCore = {path = "lib/StochasticWeatherGeneratorsCore"}
+StochasticWeatherGeneratorsRegimeHMM = {path = "lib/StochasticWeatherGeneratorsRegimeHMM"}
+StochasticWeatherGeneratorsWGEN = {path = "lib/StochasticWeatherGeneratorsWGEN"}
 
 [compat]
 CSV = "0.10, 1"
-Copulas = "0.1, 1"
 DataFrames = "1"
 DataFramesMeta = "0.15.6"
 Dates = "1.11"
 Distributions = "0.25"
+Downloads = "1.6"
+ForwardDiff = "0.10, 1"
 GeoMakie = "0.7"
 Impute = "0.6, 0.7"
+JSON = "1"
 LinearAlgebra = "1.12"
 Makie = "0.24"
 NaturalEarth = "0.1"
-NearestCorrelationMatrix = "1"
-NonlinearSolve = "4.3"
-OrderedCollections = "1.8, 2.0"
+Optimization = "5"
+OptimizationOptimJL = "0.4"
 Printf = "1.11"
-Random = "1.11"
-RollingFunctions = "0.8"
-SmoothPeriodicStatsModels = "4.1"
+SimpleNonlinearSolve = "2"
+SmoothPeriodicStatsModels = "4.2"
 StatsBase = "0.34"
+StochasticWeatherGeneratorsBlocks = "1"
+StochasticWeatherGeneratorsCore = "1"
+StochasticWeatherGeneratorsRegimeHMM = "1"
+StochasticWeatherGeneratorsWGEN = "1"
 julia = "1.12"

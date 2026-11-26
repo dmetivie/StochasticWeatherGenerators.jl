@@ -6,8 +6,9 @@ Convert `l` in Degrees:Minutes:Seconds to Decimal Degrees. Inputs are strings of
 * LON    : Longitude in degrees:minutes:seconds (+: East, -: West)
 """
 function dms_to_dd(l)
-    deg, minutes, seconds = parse.(Float64, split(l, ":"))
-    (abs(deg) + minutes / 60 + seconds / (60 * 60)) * sign(deg)
+    s = strip(l)
+    deg, minutes, seconds = parse.(Float64, split(s, ":"))
+    (abs(deg) + minutes / 60 + seconds / (60 * 60)) * (startswith(s, "-") ? -1 : 1)
 end
 
 """
