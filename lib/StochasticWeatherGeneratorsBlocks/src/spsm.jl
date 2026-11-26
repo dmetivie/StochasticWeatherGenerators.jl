@@ -119,7 +119,8 @@ _fit_hmm(start, Y; n2t, past, solver, maxiter, tol, robust, additional_loss = no
     SPSM.fit(SPSM.SeasonalFit, start, Y; n2t, past, solver, maxiter, tol, robust, _aloss(additional_loss)...)
 _fit_hmm_given(m0, Y, z, K; n2t, past, solver, additional_loss = nothing) =
     SPSM.fit_mle(m0, Y, _onehot(z, K); n2t, past, fixed = (:A,), solver, _aloss(additional_loss)...)
-_viterbi(m, Y, Y_past; n2t) = SPSM.viterbi(m, Y, Y_past; n2t)
+_viterbi(m, Y, Y_past; n2t, rng = nothing) =
+    rng === nothing || _is_trig_hmm(m) ? SPSM.viterbi(m, Y, Y_past; n2t) : SPSM.viterbi(m, Y, Y_past; n2t, rng)
 _rand_emissions(rng, m, z, n2t, Y_past) = SPSM.rand(rng, m, z, n2t; Y_past)
 
 # ---------------------------------------------------------------- AR(1), distributions, mixtures

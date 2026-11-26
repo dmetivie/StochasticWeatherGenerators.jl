@@ -26,7 +26,17 @@ _encode(t::Tuple) = map(_encode, t)
 _encode(nt::NamedTuple) = map(_encode, nt)
 _encode(s::SPSM.SliceEM) = (sliceem = _sliceem_fields(s),)
 _encode(::Function) = throw(ArgumentError("a function cannot be saved; refit after loading"))
-_encode(::_SPSMHMM) = _not_implemented("saving an emission HMM", "B6")
+function _encode(m::SPSM.SmoothARPeriodicHMM)
+    c = _hmm_coefs(m)
+    return (hmm = (a = _hmm_a(m), A = c.A, B = c.B, T = m.nT, degrees = _hmm_degrees(m)),)
+end
+_encode(::SPSM.SmoothARPeriodicHMMSpatial) =
+    throw(ArgumentError("saving external spatial regimes is not available in this version"))
+
+function _hmm_from_plain(p)
+    return _hmm_build(Float64.(p.a), p.A, p.B, Int(p.T); basis_A = _trig(Int(p.T), p.degrees.A),
+        basis_B = _trig(Int(p.T), p.degrees.B))
+end
 
 # the `additional_loss` field: a helper as a tagged NamedTuple; anything else cannot be saved (D32)
 _encode_loss(::Nothing) = nothing
@@ -42,6 +52,7 @@ _decode(t::Tuple) = map(_decode, t)
 function _decode(nt::NamedTuple)
     ks = keys(nt)
     ks == (:family,) && return _family(nt.family)
+    ks == (:hmm,) && return _hmm_from_plain(nt.hmm)
     ks == (:sliceem,) && return _make_sliceem(nt.sliceem.window, nt.sliceem.n_random, nt.sliceem.dirichlet)
     if !isempty(ks) && first(ks) === :additional_loss
         name = Symbol(nt.additional_loss)
@@ -77,12 +88,140 @@ function SWGC.from_plain(::Type{T}, fields::NamedTuple, version::VersionNumber) 
     return T((_decode(fields[n]) for n in names)...)
 end
 
-# fitted parameters: written in B6
-const _PARAM_TYPES = Union{ProductParams,FittedBlock,FittedRegimes,OccurrenceParams,RainParams,AR1Params,
-    DifferenceParams,GaussianDependenceParams,FrozenRegimes}
+# ---------------------------------------------------------------- fitted parameters
 
-SWGC.to_plain(x::_PARAM_TYPES) = _not_implemented("saving $(nameof(typeof(x)))", "B6")
+_hmm_plain(m) = m === nothing ? nothing : _encode(m)
+_hmm_unplain(p) = p === nothing ? nothing : _decode(p)
 
+SWGC.to_plain(x::GaussianDependenceParams) = SWGC.to_plain(x, (by = x.by, estimated = x.estimated, independent = x.independent))
+SWGC.from_plain(::Type{GaussianDependenceParams}, f::NamedTuple, v::VersionNumber) =
+    GaussianDependenceParams(f.by, Matrix{Float64}[Matrix{Float64}(C) for C in f.estimated], Tuple(Int.(f.independent)))
+
+SWGC.to_plain(x::FrozenRegimes) = SWGC.to_plain(x, (hmm = _encode(x.hmm), path = x.path, dates = x.dates,
+    stations = x.stations, coords = x.coords, name = x.name, external = x.external))
+SWGC.from_plain(::Type{FrozenRegimes}, f::NamedTuple, v::VersionNumber) = FrozenRegimes(_decode(f.hmm), Vector{Int}(f.path),
+    Vector{Date}(f.dates), f.stations, f.coords, f.name, f.external)
+
+function SWGC.to_plain(R::FittedRegimes)
+    return SWGC.to_plain(R, (source = R.source, hmm = _hmm_plain(R.hmm), K = R.K, path = R.path, pathdates = R.pathdates,
+        fullpath = R.fullpath, fulldates = R.fulldates, loglikelihood = R.loglikelihood, dof = R.dof,
+        selection = R.selection, owns_occurrence = R.owns_occurrence, history = R.history))
+end
+function SWGC.from_plain(::Type{FittedRegimes}, f::NamedTuple, v::VersionNumber)
+    hmm = _hmm_unplain(f.hmm)
+    K = Int(f.K)
+    fullpath, fulldates = Vector{Int}(f.fullpath), Vector{Date}(f.fulldates)
+    A = hmm === nothing ? ones(1, 1, 366) : Array{Float64}(_hmm_A(hmm))
+    clim, freq = K == 1 || isempty(fulldates) ? (ones(K, 366) ./ K, fill(1.0 / K, K)) :
+                 _climatology(fullpath, fulldates, K, 366)
+    return FittedRegimes(f.source, hmm, K, A, Vector{Int}(f.path), Vector{Date}(f.pathdates), fullpath, fulldates, clim, freq,
+        f.loglikelihood, Int(f.dof), f.selection, f.owns_occurrence, f.history)
+end
+
+SWGC.to_plain(p::ProductParams) = SWGC.to_plain(p, (regimes = p.regimes, blocks = p.blocks, order = p.order,
+    maxmemory = p.maxmemory, training = nothing))
+
+function SWGC.to_plain(x::OccurrenceParams)
+    return SWGC.to_plain(x, (model = _hmm_plain(x.model), P = x.P, copula = x.copula, pwet = x.pwet, reused = x.reused,
+        delegate = x.delegate, monthly = x.monthly, loglik = x.loglik, nobs = x.nobs, dof = x.dof))
+end
+function SWGC.from_plain(::Type{OccurrenceParams}, f::NamedTuple, v::VersionNumber)
+    P = Array{Float64,4}(f.P)
+    thresholds = f.copula === nothing ? nothing : quantile.(Normal(), P)
+    return OccurrenceParams(_hmm_unplain(f.model), P, thresholds, f.copula, Vector{Float64}(f.pwet), f.reused, f.delegate,
+        f.monthly, f.loglik, Int(f.nobs), Int(f.dof))
+end
+
+# the coefficients of the models of each station and state, as arrays; the models are rebuilt from the spec of the block
+_coefmatrix(models) = reduce(hcat, (Array{Float64}(_coef(m)) for m in models))
+
+function SWGC.to_plain(x::RainParams)
+    coefs = x.amounts === nothing ? nothing : cat((Array{Float64}(_coef(m)) for m in x.amounts)...; dims = 2)
+    shape = x.amounts === nothing ? nothing : size(x.amounts)
+    return SWGC.to_plain(x, (occurrence = x.occurrence, amounts = coefs, amounts_size = shape, expmix = nothing,
+        mixtures = nothing, copula = x.copula, amount_loglik = x.amount_loglik, amount_nobs = x.amount_nobs,
+        amount_dof = x.amount_dof))
+end
+function SWGC.from_plain(::Type{RainParams}, f::NamedTuple, v::VersionNumber)
+    return RainParams(f.occurrence, f.amounts === nothing ? nothing : (coefs = f.amounts, size = Tuple(Int.(f.amounts_size))),
+        nothing, nothing, f.copula, f.amount_loglik, Int(f.amount_nobs), Int(f.amount_dof))
+end
+
+function SWGC.to_plain(x::AR1Params)
+    return SWGC.to_plain(x, (coefs = _coefmatrix(x.models), K = size(x.μ, 1), init = x.init, copula = x.copula,
+        clip = x.clip, loglik = x.loglik, nobs = x.nobs, dof = x.dof))
+end
+function SWGC.from_plain(::Type{AR1Params}, f::NamedTuple, v::VersionNumber)
+    return AR1Params(Any[(coefs = f.coefs, K = Int(f.K))], zeros(0, 0, 0), zeros(0, 0, 0), zeros(0, 0, 0), Any[f.init...],
+        f.copula, f.clip, f.loglik, Int(f.nobs), Int(f.dof))
+end
+
+function SWGC.to_plain(x::DifferenceParams)
+    return SWGC.to_plain(x, (coefs = _coefmatrix(x.marginals), K = size(x.shape, 1), u = x.u, loglik = x.loglik,
+        nobs = x.nobs, dof = x.dof))
+end
+function SWGC.from_plain(::Type{DifferenceParams}, f::NamedTuple, v::VersionNumber)
+    return DifferenceParams(Any[(coefs = f.coefs, K = Int(f.K))], zeros(0, 0, 0), zeros(0, 0, 0), Array{Float64,3}(f.u),
+        zeros(0, 0, 0), f.loglik, Int(f.nobs), Int(f.dof))
+end
+
+# the parameters decoded from a file hold coefficients only; the spec of the block rebuilds the models and the caches
+_finish(b, θ) = θ
+
+function _finish(b::Rain, θ::RainParams)
+    θ.amounts === nothing && return θ
+    T = 366
+    coefs, (D, K) = θ.amounts.coefs, θ.amounts.size
+    template = _mixture_start(b.amount, T)
+    amounts = Matrix{Any}(undef, D, K)
+    for j in 1:(D * K)
+        m = deepcopy(template)
+        _coef(m) .= coefs[:, j]
+        amounts[j] = m
+    end
+    amounts = identity.(amounts)
+    expmix, mixtures = _mixture_caches(amounts, b.amount.families, T)
+    return RainParams(θ.occurrence, amounts, expmix, mixtures, θ.copula, θ.amount_loglik, θ.amount_nobs, θ.amount_dof)
+end
+
+function _finish(b::Variable, θ::AR1Params)
+    T = 366
+    p = only(θ.models)
+    coefs, K = p.coefs, p.K
+    D = size(coefs, 2)
+    spec = _ar1_spec(b.season, T)
+    μ, ρ, σ = (zeros(K, T, D) for _ in 1:3)
+    models = Any[]
+    for s in 1:D
+        m = _ar1_model(spec, T, K, θ.init[s])
+        _coef(m) .= coefs[:, s]
+        push!(models, m)
+        μ[:, :, s], ρ[:, :, s], σ[:, :, s] = _curve_kt(m, :μ, K), _curve_kt(m, :ρ, K), _curve_kt(m, :σ, K)
+    end
+    return AR1Params(models, μ, ρ, σ, θ.init, θ.copula, θ.clip, θ.loglik, θ.nobs, θ.dof)
+end
+
+function _finish(b::Difference, θ::DifferenceParams)
+    T = 366
+    p = only(θ.marginals)
+    coefs, K = p.coefs, p.K
+    D = size(coefs, 2)
+    models = Any[]
+    shape, scale, ρ = (zeros(K, T, D) for _ in 1:3)
+    for s in 1:D
+        m = _distribution_model(Gamma, T, K, b.season)
+        _coef(m) .= coefs[:, s]
+        push!(models, m)
+        shape[:, :, s], scale[:, :, s] = _curve_kt(m, :α, K), _curve_kt(m, :θ, K)
+        for k in 1:K
+            ρ[k, :, s] = [_rho_t(t / T, view(θ.u, :, k, s)) for t in 1:T]
+        end
+    end
+    return DifferenceParams(models, shape, scale, θ.u, ρ, θ.loglik, θ.nobs, θ.dof)
+end
+
+SWGC.from_plain(::Type{FittedBlock}, f::NamedTuple, v::VersionNumber) =
+    FittedBlock(f.spec, _finish(f.spec, f.θ), f.loglik, Int(f.dof), Int(f.nobs))
 # the types that `save_generator` may write
 function _register_types()
     for T in (Occurrence, Mixture, Rain, Variable, Difference, MultisiteGaussian, Monthly, AR1, Unstructured,

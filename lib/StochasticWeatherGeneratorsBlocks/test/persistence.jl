@@ -66,10 +66,16 @@ struct MyFamilyForTest end
         delete!(tree["fields"], "amount")
         err = try SWGC.from_plain(JSON.parse(JSON.json(tree))); nothing catch e; e end
         @test err isa ArgumentError && occursin("lacks fields amount", err.msg)
-        # fitted parameters are written from B6 on
+        # fitted parameters are written through the block that owns them
         g = manual_fit(ProductGenerator(; RR = Rain()), (RR = Rain(),))
-        @test_throws ErrorException SWGC.to_plain(SWGC.params(g))
-        @test_throws ErrorException SWGC.to_plain(B.FrozenRegimes(SPSM.SmoothARPeriodicHMM(2, 1, 366; memory = 1, season = (A = 1, B = 1)),
-            [1, 2], [Date(2001), Date(2001, 1, 2)], nothing, nothing, nothing, true))
+        tree = SWGC.to_plain(SWGC.params(g).regimes)
+        @test tree["_type"] == "StochasticWeatherGeneratorsBlocks.FittedRegimes"
+        p = SWGC.from_plain(JSON.parse(JSON.json(tree)))
+        @test p isa B.FittedRegimes && p.K == 1 && p.path == SWGC.params(g).regimes.path && p.A == ones(1, 1, 366)
+        hmm = SPSM.SmoothARPeriodicHMM(2, 1, 366; memory = 1, season = (A = 1, B = 1))
+        fr = B.FrozenRegimes(hmm, [1, 2], [Date(2001), Date(2001, 1, 2)], ["a"], (LAT = [45.0], LON = [3.0]), :demo, false)
+        fr2 = SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(fr))))
+        @test fr2 == fr && fr2.coords == (LAT = [45.0], LON = [3.0]) && fr2.name === :demo && fr2.stations == ["a"]
+        @test B._hmm_coefs(fr2.hmm) == B._hmm_coefs(hmm)
     end
 end

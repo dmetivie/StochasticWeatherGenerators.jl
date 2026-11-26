@@ -27,6 +27,8 @@ using .ToyBlocks
     include("product.jl")
     include("engine.jl")
     include("persistence.jl")
+    include("persistence_fit.jl")
+    include("additional_loss.jl")
     include("edge_cases.jl")
     include("openness.jl")
     include("monthly.jl")

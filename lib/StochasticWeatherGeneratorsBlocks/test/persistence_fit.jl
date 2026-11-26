@@ -1,0 +1,155 @@
+correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
+
+@testset "fitted generators: read-outs, information criteria and persistence" begin
+    fd = fixture_data()
+    wd, z = fd.wd, fd.z
+    dts = collect(dates(wd))
+    N = length(dts)
+    ref = readfix("hmm_occurrence.json")
+    hmm = SPSM.SmoothARPeriodicHMM(Float64.(ref["a"]), nestedarray(ref["theta_A"]), nestedarray(ref["theta_B"]), 366)
+    frozen = Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"])
+    spec = ProductGenerator(frozen; RR = Rain(), TX = Temperature(), TN = Difference(:TX))
+    g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 7, verbose = false)
+    prm = SWGC.params(g)
+    @test prm.order == [:RR, :TX, :TN] && SWGC.nregimes(g) == 2
+    @test SWGC.simulated_variables(g) == [:RR, :TX, :TN]
+
+    @testset "curves" begin
+        c = curve(g, :TX, :μ; station = "2")
+        @test c == prm.blocks.TX.θ.μ[:, :, 2] && size(c) == (2, 366)
+        @test curve(g, :TX, :σ; station = 3, regime = 1) == prm.blocks.TX.θ.σ[1, :, 3]
+        @test curve(g, :RR, :p; station = "1") == prm.blocks.RR.θ.occurrence.P[:, 1, 1, :]
+        @test curve(g, :RR, :p; station = "1", h = 2, regime = 2) == prm.blocks.RR.θ.occurrence.P[2, 1, 2, :]
+        @test curve(g, :RR, :α; station = "1") == permutedims(prm.blocks.RR.θ.expmix[1][1, :, :, 1])
+        @test curve(g, :RR, :θ; station = "1", component = 2, regime = 1) == prm.blocks.RR.θ.expmix[2][2, :, 1, 1]
+        @test curve(g, :TN, :α; station = "1") == prm.blocks.TN.θ.shape[:, :, 1]
+        @test curve(g, :TN, :θ; station = "1") == prm.blocks.TN.θ.scale[:, :, 1]
+        @test curve(g, :TN, :ρ; station = "2", regime = 2) == prm.blocks.TN.θ.ρ[2, :, 2]
+        # the curves are those of the fitted models
+        @test isapprox(curve(g, :TX, :ρ; station = "1"), SPSM.curve(prm.blocks.TX.θ.models[1], :ρ))
+        for (f, msg) in ((() -> curve(g, :TX, :ρ; station = "9"), "no station"), (() -> curve(g, :TX, :x; station = "1"), "μ, :ρ, :σ"),
+                         (() -> curve(g, :TX, :μ; station = "1", regime = 3), "1:2"),
+                         (() -> curve(g, :RR, :p; station = "1", h = 3), "1:2"),
+                         (() -> curve(g, :RR, :α; station = "1", component = 3), "1:2"),
+                         (() -> curve(g, :QQ, :μ; station = "1"), "QQ"))
+            err = try f(); nothing catch e; e end
+            @test err isa ArgumentError && occursin(msg, err.msg)
+        end
+        @test_throws ArgumentError curve(g, :TX, :μ; station = "1", history = true)
+    end
+
+    @testset "correlation" begin
+        @test correlation_of(g, :RR, 1) == prm.blocks.RR.θ.copula.used[1]
+        @test correlation_of(g, :RR, 2) == Matrix(1.0I, 3, 3)             # the driest regime is independent
+        @test correlation_of(g, :TX, 2) == prm.blocks.TX.θ.copula.estimated[2]
+        for f in (() -> SWGC.correlation(g, :RR), () -> SWGC.correlation(g, :TN; regime = 1), () -> SWGC.correlation(g, :TX; regime = 3),
+                  () -> SWGC.correlation(g, :TX; regime = 1.5))
+            @test_throws ArgumentError f()
+        end
+    end
+
+    @testset "information criteria by block" begin
+        bb = SWGC.bic(g; by = :block)
+        @test keys(bb) == (:RR, :TX, :TN)
+        for name in (:RR, :TX, :TN)
+            fb = prm.blocks[name]
+            @test bb[name] ≈ -2fb.loglik + fb.dof * log(fb.nobs)
+        end
+        @test SWGC.aic(g; by = :block).TX ≈ -2prm.blocks.TX.loglik + 2prm.blocks.TX.dof
+        @test SWGC.aicc(g; by = :block).TX > SWGC.aic(g; by = :block).TX
+        @test SWGC.bic(g) ≈ -2SWGC.loglikelihood(g) + SWGC.dof(g) * log(SWGC.nobs(g))
+        @test SWGC.loglikelihood(g) ≈ sum(fb.loglik for fb in values(prm.blocks))
+        # with learned regimes the Stage-1 likelihood is a block of its own
+        gl = SWGC.fit(wd, ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
+            RR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
+        bl = SWGC.bic(gl; by = :block)
+        @test keys(bl) == (:regimes, :RR) && bl.regimes ≈ -2 * SWGC.params(gl).regimes.loglikelihood +
+              SWGC.params(gl).regimes.dof * log(N - 1)
+        @test_throws ArgumentError SWGC.bic(g; by = :other)
+    end
+
+    @testset "decode with data" begin
+        gl = SWGC.fit(wd, ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
+            RR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
+        dl = SWGC.decode(gl)
+        @test SWGC.decode(gl, wd).regime == dl.regime && SWGC.decode(gl, wd).DATE == dl.DATE
+        @test SWGC.decode(gl, wd; method = :viterbi).regime == dl.regime
+        # on a table of the same data, stations in another order
+        tbl = (DATE = vcat((dts for _ in 1:3)...), STAID = repeat([3, 1, 2], inner = N),
+            RR = vcat((Float64.(wd[:RR][s, :]) for s in (3, 1, 2))...))
+        @test SWGC.decode(gl, tbl).regime == dl.regime
+        # a frozen path decoded with the reused emissions follows the data
+        d = SWGC.decode(g, wd)
+        @test length(d.regime) == N - 1 && all(in(1:2), d.regime) && d.DATE == dts[2:end]
+        @test mean(d.regime .== z[2:end]) > 0.7
+        # shorter data: the first days are the lag
+        @test SWGC.decode(g, wd[dts[11]:Day(1):dts[end]]).regime == d.regime[11:end] ||
+              mean(SWGC.decode(g, wd[dts[11]:Day(1):dts[end]]).regime .== d.regime[11:end]) > 0.99
+        @test_throws ArgumentError SWGC.decode(g, wd; method = :posterior)
+        @test_throws ArgumentError SWGC.decode(g, wd; method = :other)
+        none = SWGC.fit(wd, ProductGenerator(NoRegimes(); TX = Temperature()); seed = 1, verbose = false)
+        @test_throws ArgumentError SWGC.decode(none, wd)
+        @test_throws ArgumentError SWGC.decode(none)
+    end
+
+    @testset "JSON round trip" begin
+        io = IOBuffer()
+        SWGC.save_generator(io, g)
+        saved = String(take!(io))
+        g2 = SWGC.load_generator(IOBuffer(saved))
+        p2 = SWGC.params(g2)
+        @test SWGC.spec(g2) == SWGC.spec(g) && SWGC.nregimes(g2) == 2 && p2.training === nothing
+        @test p2.order == prm.order && p2.maxmemory == prm.maxmemory && SWGC.fitinfo(g2).history.additional_loss === false
+        @test SWGC.loglikelihood(g2) == SWGC.loglikelihood(g) && SWGC.dof(g2) == SWGC.dof(g) && SWGC.fitinfo(g2).seed == 7
+        @test p2.regimes.path == prm.regimes.path && p2.regimes.A == prm.regimes.A && p2.regimes.clim == prm.regimes.clim
+        @test p2.regimes.freq == prm.regimes.freq && p2.regimes.fullpath == prm.regimes.fullpath
+        @test B._hmm_coefs(p2.regimes.hmm) == B._hmm_coefs(prm.regimes.hmm) && B._hmm_a(p2.regimes.hmm) == B._hmm_a(prm.regimes.hmm)
+        for name in (:RR, :TX, :TN)
+            @test p2.blocks[name].spec == prm.blocks[name].spec && p2.blocks[name].loglik == prm.blocks[name].loglik
+            @test p2.blocks[name].dof == prm.blocks[name].dof && p2.blocks[name].nobs == prm.blocks[name].nobs
+        end
+        r1, r2 = prm.blocks.RR.θ, p2.blocks.RR.θ
+        @test r2.occurrence.P == r1.occurrence.P && r2.occurrence.pwet == r1.occurrence.pwet && r2.occurrence.reused
+        @test r2.expmix == r1.expmix && r2.mixtures === nothing && r2.copula.used == r1.copula.used
+        @test r2.copula.independent == r1.copula.independent && r2.copula.by === r1.copula.by
+        @test B.factor(r2.copula, 1) == B.factor(r1.copula, 1)
+        @test [SPSM.coef(m) for m in r2.amounts] == [SPSM.coef(m) for m in r1.amounts]
+        a1, a2 = prm.blocks.TX.θ, p2.blocks.TX.θ
+        @test a2.μ == a1.μ && a2.ρ == a1.ρ && a2.σ == a1.σ && a2.init == a1.init && a2.copula.used == a1.copula.used
+        @test [SPSM.coef(m) for m in a2.models] == [SPSM.coef(m) for m in a1.models] && a2.nobs == a1.nobs
+        d1, d2 = prm.blocks.TN.θ, p2.blocks.TN.θ
+        @test d2.shape == d1.shape && d2.scale == d1.scale && d2.u == d1.u && d2.ρ == d1.ρ
+        # the same simulation, whatever the threads
+        past = wd[dts[end]:Day(1):dts[end]]
+        days = Date(2007, 1, 1):Day(1):Date(2007, 12, 31)
+        s1 = SWGC.simulate(g, days; nsim = 3, seed = 21, past)
+        s2 = SWGC.simulate(g2, days; nsim = 3, seed = 21, past)
+        for v in (:RR, :TX, :TN, :regime)
+            @test s1[v] == s2[v]
+        end
+        @test all(s1[:TN] .< s1[:TX]) && all(s1[:RR] .>= 0)
+        # the training days are not saved: a date as past needs a refit
+        @test SWGC.simulate(g, days; nsim = 1, seed = 1, past = dts[end])[:TX] isa Array
+        err = try SWGC.simulate(g2, days; nsim = 1, seed = 1, past = dts[end]); nothing catch e; e end
+        @test err isa ArgumentError && occursin("training data", err.msg)
+        # readouts survive
+        @test SWGC.decode(g2).regime == SWGC.decode(g).regime && curve(g2, :TX, :μ; station = "1") == curve(g, :TX, :μ; station = "1")
+        @test SWGC.bic(g2; by = :block) == SWGC.bic(g; by = :block) && SWGC.transitions(g2) == SWGC.transitions(g)
+        # a file, and a package that is not loaded
+        path = tempname()
+        SWGC.save_generator(path, g)
+        @test SWGC.spec(SWGC.load_generator(path)) == SWGC.spec(g)
+        rm(path)
+        err = try SWGC.load_generator(IOBuffer(replace(saved, "StochasticWeatherGeneratorsBlocks.Rain" => "SomePackage.Rain"))); nothing catch e; e end
+        @test err isa ArgumentError && occursin("load package", err.msg)
+    end
+
+    @testset "spatial regimes cannot be saved" begin
+        rng = Random.Xoshiro(2)
+        sp = SPSM.SmoothARPeriodicHMMSpatial(fill(0.5, 2), 0.5 .* randn(rng, 2, 1, 3), 0.8 .* randn(rng, 2, 3, 2, 3),
+            randn(rng, 2, 3), 366, [0.0 1 2; 1 0 1; 2 1 0]; QMC_m = 5)
+        err = try B._encode(sp); nothing catch e; e end
+        @test err isa ArgumentError && occursin("spatial regimes", err.msg)
+    end
+
+end
