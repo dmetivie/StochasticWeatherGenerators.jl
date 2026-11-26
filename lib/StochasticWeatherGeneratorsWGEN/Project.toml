@@ -1,0 +1,20 @@
+name = "StochasticWeatherGeneratorsWGEN"
+uuid = "e4a9c360-12d8-4b7f-b5e1-6f03d8a2c9b7"
+version = "1.0.0"
+authors = ["David Métivier <david.metivier@inrae.fr>"]
+
+[workspace]
+projects = ["test"]
+
+[deps]
+StochasticWeatherGeneratorsBlocks = "5d2e8c4a-7b13-4f6e-a9d2-3c81f0b6e7a4"
+StochasticWeatherGeneratorsCore = "f9e87b90-698c-42a8-ad50-8a90f121d9fa"
+
+[sources]
+StochasticWeatherGeneratorsBlocks = {path = "../StochasticWeatherGeneratorsBlocks"}
+StochasticWeatherGeneratorsCore = {path = "../StochasticWeatherGeneratorsCore"}
+
+[compat]
+StochasticWeatherGeneratorsBlocks = "1"
+StochasticWeatherGeneratorsCore = "1"
+julia = "1.12"
