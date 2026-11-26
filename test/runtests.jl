@@ -454,6 +454,8 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test_logs (:warn, "Starting date of data is 1945-03-01") @test !U.isvalid_data_ECA(32, Date(1900), Date(1956, 12, 31), WEATHER, "RR"; skipto = 22, header = 21)
     end
 
+    include("migration.jl")
+
     @testset "Makie extension: errorline and errorlinehist" begin
         @test !isnothing(Base.get_extension(SWG, :MakieExt))
         error_message = message
