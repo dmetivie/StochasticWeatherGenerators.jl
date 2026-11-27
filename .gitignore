@@ -1,5 +1,6 @@
 Manifest*.toml
 !test/reference/Manifest.toml
+!test/reference/codepaper/david_proj/Manifest.toml
 .vscode/settings.json
 docs/assets/tuto_1/*
 todo.md
