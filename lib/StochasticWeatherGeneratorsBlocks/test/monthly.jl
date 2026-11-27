@@ -106,7 +106,7 @@
     end
 
     @testset "cross-year transitions: calendar counts the true previous day, legacy joins the months" begin
-        days = Date(2001, 1, 1):Day(1):Date(2002, 12, 31)
+        days = collect(Date(2001, 1, 1):Day(1):Date(2002, 12, 31))   # `findfirst` on the range itself fails on Julia 1.13.4
         t = SWGC.period_index.(Ref(cal), days)
         Yx = falses(1, length(days))
         Yx[1, findfirst(==(Date(2001, 12, 31)), days)] = true
