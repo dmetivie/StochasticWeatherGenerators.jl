@@ -35,7 +35,7 @@
         θo = B.fit_block(bo, ctx)
         out = B.simulate_block_noise(bo, θo; dates = dts, z = zs, past, name = :RR)
         rng = SWGC.stream(UInt64(0), 1, "RR")
-        Yexp = SPSM.rand(rng, θo.occurrence.model, zs, t; Y_past = Matrix{Bool}(past.RR .> 0))
+        Yexp = SPSM.rand(rng, θo.occurrence.model, t; z = zs, past = (; Y = Matrix{Bool}(past.RR .> 0))).Y
         @test out.derived[:occurrence] == Yexp && out.values.RO == Float64.(Yexp)
         @test B.outputs(bo, :RR) == (:RO,) && haskey(out.values, :RO)
     end

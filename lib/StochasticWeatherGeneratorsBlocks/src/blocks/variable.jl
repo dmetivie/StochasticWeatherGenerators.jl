@@ -108,12 +108,12 @@ function fit_block(b::Variable, ctx::FitContext)
         init = _ar1_init(y, ctx.n2t, deg, T)
         m0 = _ar1_model(spec, T, K, init)
         past = pm === nothing ? nothing : (; Y = [pm[s, 1]])
-        m, _ = _fit_ar1(m0, y, ctx.z, K; n2t = ctx.n2t, past, solver, additional_loss = b.additional_loss)
+        m = _fit_ar1(m0, y, ctx.z, K; n2t = ctx.n2t, past, solver, additional_loss = b.additional_loss)
         absent = [k for k in 1:K if count(==(k), ctx.z) < 2]
         if !isempty(absent)
             @warn "Variable $name: regime(s) $(join(absent, ", ")) have fewer than 2 days at station " *
                   "$(SWGC.stations(ctx.data)[s]); the fit of all regimes is used for them"
-            pooled, _ = _fit_ar1(_ar1_model(spec, T, 1, init), y, ones(Int, N), 1; n2t = ctx.n2t, past, solver,
+            pooled = _fit_ar1(_ar1_model(spec, T, 1, init), y, ones(Int, N), 1; n2t = ctx.n2t, past, solver,
                 additional_loss = b.additional_loss)
             for k in absent, p in (:μ, :ρ, :σ)
                 getproperty(_coef(m), p)[:, k] .= getproperty(_coef(pooled), p)[:, 1]

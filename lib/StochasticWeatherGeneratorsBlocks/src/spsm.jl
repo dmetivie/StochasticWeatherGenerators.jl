@@ -119,12 +119,13 @@ _fit_hmm(start, Y; n2t, past, solver, maxiter, tol, robust, additional_loss = no
     SPSM.fit(SPSM.SeasonalFit, start, Y; n2t, past, solver, maxiter, tol, robust, _aloss(additional_loss)...)
 _fit_hmm_given(m0, Y, z, K; n2t, past, solver, additional_loss = nothing) =
     SPSM.fit_mle(m0, Y, _onehot(z, K); n2t, past, fixed = (:A,), solver, _aloss(additional_loss)...)
-_viterbi(m, Y, Y_past; n2t, rng = nothing) =
-    rng === nothing || _is_trig_hmm(m) ? SPSM.viterbi(m, Y, Y_past; n2t) : SPSM.viterbi(m, Y, Y_past; n2t, rng)
-_rand_emissions(rng, m, z, n2t, Y_past) = SPSM.rand(rng, m, z, n2t; Y_past)
+_viterbi(m, Y, Y_past; n2t, rng = nothing) = rng === nothing || _is_trig_hmm(m) ?
+    SPSM.viterbi(m, Y; n2t, past = (; Y = Y_past)) : SPSM.viterbi(m, Y; n2t, past = (; Y = Y_past), rng)
+_rand_emissions(rng, m, z, n2t, Y_past) = SPSM.rand(rng, m, n2t; z, past = (; Y = Y_past)).Y
 
 # ---------------------------------------------------------------- AR(1), distributions, mixtures
 
+# `fit_mle` returns `(model, history)` in SPSM 4.2 and the model alone from 5.0
 _first(x) = x isa Tuple ? first(x) : x
 _ar1_spec(season::Integer, T::Integer) = SPSM.ar1_spec(season, T)
 function _ar1_spec(season::NamedTuple, T::Integer)
@@ -132,9 +133,9 @@ function _ar1_spec(season::NamedTuple, T::Integer)
     return SPSM.ParamSpec(μ = b.μ => SPSM.IdentityLink(), ρ = b.ρ => SPSM.IntervalLink(-1, 1), σ = b.σ => SPSM.LogLink())
 end
 _ar1_model(spec, T::Integer, K::Integer, init) = K == 1 ? SPSM.SmoothAR1(spec, T; init) : SPSM.SmoothAR1(spec, T; K, init)
-_fit_ar1(m, y, z, K; n2t, past, solver, additional_loss = nothing) = K == 1 ?
+_fit_ar1(m, y, z, K; n2t, past, solver, additional_loss = nothing) = _first(K == 1 ?
     SPSM.fit_mle(m, y; n2t, past, solver, _aloss(additional_loss)...) :
-    SPSM.fit_mle(m, y, _onehot(z, K); n2t, past, solver, _aloss(additional_loss)...)
+    SPSM.fit_mle(m, y, _onehot(z, K); n2t, past, solver, _aloss(additional_loss)...))
 # K×T matrix of the curve of a parameter, also for a model of one state
 _curve_kt(m, name::Symbol, K::Integer) = (c = SPSM.curve(m, name); c isa AbstractVector ? reshape(Array{Float64}(c), 1, :) : Array{Float64}(c))
 
@@ -142,8 +143,11 @@ _distribution_model(F, T::Integer, K::Integer, season) = SPSM.SmoothDistribution
 _fit_distribution(m, y, z, K; n2t, solver, additional_loss = nothing) =
     _first(SPSM.fit_mle(m, y, _onehot(z, K); n2t, solver, _aloss(additional_loss)...))
 
-_fit_mixture(mix0, y; n2t, maxiter, tol, robust, solver, additional_loss = nothing) =
-    SPSM.fit_mle(mix0, y; n2t, maxiter, tol, robust, display = :none, solver, _aloss(additional_loss)...)
+# `(model, history)`, whatever `fit_mle` returns
+function _fit_mixture(mix0, y; n2t, maxiter, tol, robust, solver, additional_loss = nothing)
+    f = SPSM.fit(SPSM.SeasonalFit, mix0, y; n2t, maxiter, tol, robust, display = :none, solver, _aloss(additional_loss)...)
+    return f.model, f.history
+end
 _mixtures(mk) = SPSM.mixtures(mk)
 _loglik_history(h) = SPSM.loglikelihood(h)
 _converged(h) = h.converged

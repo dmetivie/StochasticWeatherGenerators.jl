@@ -22,7 +22,7 @@ version 1 is removed.
   `curve`, `transitions`, `correlation`, `regime_model`, `decode`, `spec`, `expand`, `bic(g; by = :block)`;
   `save_generator` and `load_generator` replace `JLD.save`. The defaults of `RegimeHMM()` reproduce the model of
   the paper tutorial.
-- Requires SmoothPeriodicStatsModels 4.2 and Julia 1.12. `Copulas`, `NearestCorrelationMatrix`, `NonlinearSolve`,
+- Requires SmoothPeriodicStatsModels 4.2 or 5 and Julia 1.12. `Copulas`, `NearestCorrelationMatrix`, `NonlinearSolve`,
   `OrderedCollections`, `Random` and `RollingFunctions` are no longer dependencies, and `StatsBase` is a weak
   dependency of the Makie extension. The solver stack (`ForwardDiff`, `Optimization`, `OptimizationOptimJL`,
   `SimpleNonlinearSolve`) is a dependency, so the fits work after `using StochasticWeatherGenerators`.
