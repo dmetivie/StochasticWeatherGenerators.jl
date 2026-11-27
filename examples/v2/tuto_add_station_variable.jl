@@ -117,6 +117,7 @@ The list is wider than in the first version of this tutorial, which imputed only
 """
 
 obs = read_stations(INRAE(), station_files; impute=[:RR, :TX, :TN, :QQ, :ETPP])
+first(obs, 5)
 
 md"""
 We compute the mean temperature during the growth month of maize (May to September) at each location.
