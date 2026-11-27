@@ -40,7 +40,7 @@ sims = simulate(swg, 1986:2035; nsim = 300, seed = 50000)
 - The initial condition is one keyword, `past`, instead of `Y_ini` (1.3.1), `Y_past` (1.4.0) and `y₁`. It is a table ending the day before the start, a `Date`, or omitted for a burn-in.
 - Random numbers: `simulate(g, dates; nsim, seed)` derives one stream per member and block, so the output does not depend on the number of threads or on `nsim`.
 - Models are saved with `save_generator` and `load_generator` (JSON), which replace `JLD.save`. No code is evaluated when loading.
-- Requires Julia 1.12 and SmoothPeriodicStatsModels 4.2. `Copulas`, `NonlinearSolve`, `OrderedCollections` and `RollingFunctions` are no longer dependencies; the solver stack (`Optimization`, `OptimizationOptimJL`, `SimpleNonlinearSolve`, `ForwardDiff`) is, so the fits work after `using StochasticWeatherGenerators`.
+- Requires Julia 1.12 and SmoothPeriodicStatsModels 4.2 or 5. `Copulas`, `NonlinearSolve`, `OrderedCollections` and `RollingFunctions` are no longer dependencies; the solver stack (`Optimization`, `OptimizationOptimJL`, `SimpleNonlinearSolve`, `ForwardDiff`) is, so the fits work after `using StochasticWeatherGenerators`.
 
 ## Names exported by SWG 1.3.1 and 1.4.0
 

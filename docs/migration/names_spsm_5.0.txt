@@ -35,6 +35,7 @@ SmoothsARPeriodicHMM exported
 StochasticEM public
 TimeVaryingFamily exported
 TrigBasis exported
+additional_loss public
 aic exported
 aicc exported
 ar1_nll public
