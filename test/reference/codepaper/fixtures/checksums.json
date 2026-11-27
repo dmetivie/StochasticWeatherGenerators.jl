@@ -1,0 +1,12 @@
+{
+  "covariance.json": "40b4280f4b3d5eead4a2aa0b81a6309702c581c5a5ef7fb53af1fbfb2f757591",
+  "data.csv": "3ca53a6a9d084a3f9f9190d7e8d227d4c85fd6e276b95473039972347fdb056c",
+  "egpd_cell.json": "bea3d8310d8382c15dcf47a9eb0bd4c2bfe931325dfb9ec92c294eeca305b31b",
+  "hmm.json": "ee8c8773f4c58a528402851c5376bdaad4181ad189dabdaed003588e1a2dd000",
+  "latent.json": "a4dd2c8951411ca9e4b71dd312fc63c3d5eee983e9dd44d3be17c61fd36f7798",
+  "margins.json": "4bb6a95290b4de09495e44314b0b20f23ab7d371a7f4e6f17b3942be505cb108",
+  "meta.json": "afa1ab8c54fa2aa6c67189856e0f889859ed06734e461ebdc6c5f664282ece7e",
+  "pdry.json": "8df8ac01a65167e23f2eb5658c374ef5516cb18a8e103c18d2bc5c930a2e0c84",
+  "pipeline.json": "ff08602c6f5f3d65a3187fd8792c9ca3bcdc66795132c3737125c1434b236a2a",
+  "sampler.json": "bfadf27d0767c5ba8c86a95c907e4b0df9e1f9d66bcc09d871deecaa8964cf46"
+}

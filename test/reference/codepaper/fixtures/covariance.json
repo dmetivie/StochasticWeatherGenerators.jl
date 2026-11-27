@@ -1,0 +1,41 @@
+{
+  "call": "pairwise_loglikelihood(GneitingMatern(1.0, θ...), X_jit, quantile.(Normal(), pdry), h) with maxdist = 2maximum(h)/3, maxlag = 10; fit_covariance(X, threshold, h, COV_START; lower = COV_LOWER, upper = COV_UPPER, maxiters = 100)",
+  "layout": "parameters are [c, a, α, β, δ, ν] with σ² = 1; short = days 1:365, full = all days, both on X_jit (latent.json); nchunks = 16 (4 threads, chunks of cld(N, 4 nthreads))",
+  "nthreads": 4,
+  "npairs_u0": 9,
+  "npairs_u": 24,
+  "maxdist": 93.07687766213449,
+  "points": {
+    "start": [280.0,0.6666666666666666,1.0,0.5,0.1,0.5],
+    "truth": [100.0,0.8,0.9,0.7,0.5,0.6],
+    "interior1": [300.0,1.0,0.7,0.4,0.3,0.8],
+    "interior2": [450.0,2.5,0.9,0.2,0.6,1.5]
+  },
+  "loglikelihood": {
+    "start": 7128.949650540089,
+    "truth": 11677.029283845503,
+    "interior1": -9760.843263369037,
+    "interior2": -228210.9946701342
+  },
+  "bit_identical_to_1f782e0": {
+    "points": {
+      "start": true,
+      "truth": true,
+      "interior1": true,
+      "interior2": true
+    },
+    "short_fit": true
+  },
+  "start": [280.0,0.6666666666666666,1.0,0.5,0.1,0.5],
+  "lower": [200.0,0.1,0.0,0.0,0.0,0.1],
+  "upper": [1000.0,10.0,1.0,1.0,10.0,10.0],
+  "maxiters": 100,
+  "short": {
+    "theta": [200.0000000000299,2.888868150303148,0.6965022921398487,2.4346439986935895e-13,9.999999999957488,0.27358900222936805],
+    "loglikelihood": 3411.616324517681
+  },
+  "full": {
+    "theta": [200.00000000000003,2.333684515481861,0.8290195878897916,1.3952075413281238e-18,9.999999999999828,0.26761341008741957],
+    "loglikelihood": 12332.861315897844
+  }
+}
