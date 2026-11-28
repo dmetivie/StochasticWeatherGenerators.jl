@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1] - Unreleased
+
+### Fixed
+- `likelihood_kind` of a `RegimeHMM` instance is as weak as its declared blocks and regimes: `:composite` with a
+  composite dependence of the rain amounts and `:mc_noisy` with `Regimes(emission = Spatial())`. The kind of the type
+  `RegimeHMM` stays `:plugin`.
+
 ## [1.0.0] - Unreleased
 
 ### Added

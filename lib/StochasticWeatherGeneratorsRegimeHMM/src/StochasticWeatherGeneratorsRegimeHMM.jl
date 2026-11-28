@@ -89,6 +89,12 @@ Blocks.product(a::RegimeHMM) = ProductGenerator(a.regimes; estimation = a.estima
 SWGC.declared_kinds(a::RegimeHMM) = a.kinds
 SWGC.likelihood_kind(::Type{<:RegimeHMM}) = :plugin
 
+# the weaker of two likelihood kinds, in the order of `SWGC.LIKELIHOOD_KINDS`
+_weakest(a::Symbol, b::Symbol) = findfirst(==(a), SWGC.LIKELIHOOD_KINDS) >= findfirst(==(b), SWGC.LIKELIHOOD_KINDS) ? a : b
+
+# the kind of an instance is at best `:plugin`, and as weak as its declared blocks and regimes make it
+SWGC.likelihood_kind(a::RegimeHMM) = _weakest(:plugin, SWGC.likelihood_kind(Blocks.product(a)))
+
 # the variable a block input names, which is either `v` or `v => :innovations`
 _input(entry) = entry isa Pair ? first(entry) : entry
 

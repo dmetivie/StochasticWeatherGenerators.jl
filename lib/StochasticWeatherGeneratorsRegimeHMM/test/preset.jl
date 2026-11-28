@@ -14,6 +14,11 @@ function with_kind(wd, v, kind)
         wd.datecol, wd.stationcol)
 end
 
+# a dependence of the amounts whose likelihood is composite, as the one of a spatial field fitted by pairs
+struct FakeField <: B.AbstractDependence end
+B.amount_dependence(::FakeField) = true
+B.dependence_likelihood_kind(::FakeField) = :composite
+
 @testset "preset" begin
     @testset "construction" begin
         a = RegimeHMM()
@@ -112,6 +117,13 @@ end
         a = RegimeHMM(K = 3, RR = Rain(), TX = Temperature(), kinds = (W = :positive,))
         @test SWGC.likelihood_kind(a) === :plugin
         @test SWGC.likelihood_kind(RegimeHMM) === :plugin
+        # the kind of an instance is as weak as its blocks and its regimes
+        @test SWGC.likelihood_kind(RegimeHMM(regimes = Regimes(K = 2), RR = Rain(copula = FakeField()))) === :composite
+        @test SWGC.likelihood_kind(RegimeHMM(regimes = NoRegimes(), RR = Rain(copula = FakeField()))) === :composite
+        @test SWGC.likelihood_kind(RegimeHMM(regimes = Regimes(K = 2, emission = Spatial()), RR = Rain())) === :mc_noisy
+        @test SWGC.likelihood_kind(RegimeHMM(regimes = NoRegimes(), RR = Rain())) === :plugin
+        @test SWGC.likelihood_kind(RegimeHMM(regimes = NoRegimes())) === :plugin
+        @test SWGC.likelihood_kind(RegimeHMM(K = 2, RR = Rain(copula = nothing), TX = Temperature())) === :plugin
         @test SWGC.declared_kinds(a) == (W = :positive,)
         @test SWGC.declared_kinds(RegimeHMM()) == (;)
         @test SWGC.timestep(a) == Day(1)
