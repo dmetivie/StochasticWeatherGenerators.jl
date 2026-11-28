@@ -43,7 +43,7 @@ The estimator of a [`ConditionalField`](@ref): it maximizes the pairwise censore
 Pairs are of sites at most `maxdist` apart, a fraction of the largest distance (`2//3` is `2 max(h) / 3`; a
 `Float64` `f` is `f max(h)`), and at most `maxlag` days apart. `start`, `lower` and `upper` are `[c, a, α, β, δ, ν]`
 (the defaults are those of the codepaper), `σ²` is the fixed variance and `threshold_clamp` bounds the thresholds
-`Φ⁻¹(pdry)`. The days are summed in `nchunks` chunks, so the fit does not depend on the number of threads.
+`Φ⁻¹(pdry)`. The days are summed in `nchunks` chunks.
 `solver = nothing` takes the solver of the fit, `adtype = nothing` is `AutoForwardDiff()`, and `given = :occurrence` is the
 only conditioning.
 """

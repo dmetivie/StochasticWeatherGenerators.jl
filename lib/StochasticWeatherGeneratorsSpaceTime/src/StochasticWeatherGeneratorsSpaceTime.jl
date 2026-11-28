@@ -28,5 +28,10 @@ include("gaussian_field.jl")
 include("fit_real_data.jl")
 include("conditional_field.jl")
 include("show.jl")
+include("persistence.jl")
+
+function __init__()
+    _register_types()
+end
 
 end

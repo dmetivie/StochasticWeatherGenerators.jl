@@ -37,3 +37,18 @@ end
 
 # a small field: D sites on a line `spacing` km apart, the truth covariance of the codepaper
 line_distances(D; spacing = 40.0) = [spacing * abs(i - j) for i in 1:D, j in 1:D]
+
+# the bits of results that depend on how the days are chunked, to compare runs with different numbers of threads
+function threads_probe()
+    cp = codepaper_field()
+    X = fixarray(readfix("latent.json")["X_jit"])
+    threshold = quantile.(Normal(), cp.pdry)
+    θ = Float64.(readfix("covariance.json")["points"]["interior1"])
+    ℓ = ST.pairwise_loglikelihood(ST.GneitingMatern(1.0, θ...), X, threshold, cp.h)
+    days = 1:120
+    fit = ST.fit_covariance(X[:, days], threshold[:, days], cp.h, [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5];
+        lower = ST.COV_LOWER, upper = ST.COV_UPPER, maxiters = 5, solver = LBFGS())
+    Xs = ST.simulate_latent_field(Xoshiro(11), cp.truth, cp.h, cp.Y[:, 1:20], cp.pdry[:, 1:20]; lag = 5)
+    bits(x) = string(reinterpret(UInt64, Float64(x)); base = 16)
+    return [bits(ℓ); bits.([fit.c, fit.a, fit.α, fit.β, fit.δ, fit.ν]); bits.(vec(Xs))]
+end

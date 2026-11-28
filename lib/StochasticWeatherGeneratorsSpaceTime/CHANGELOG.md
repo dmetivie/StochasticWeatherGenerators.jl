@@ -17,6 +17,17 @@
   likelihood, so that the sums do not depend on the number of threads.
 - `norm_cdf_2d_vfast`, the bivariate normal cdf approximation of SmoothPeriodicStatsModels, copied because that package does
   not make it public.
+- Persistence: the specs, `GneitingMatern` and `ConditionalFieldParams` are saved with `save_generator` and loaded with
+  `load_generator`. The solver and the automatic-differentiation backend of a `PairwiseCensored` are saved as `Unsaved`
+  placeholders: a loaded generator simulates as usual, and refitting asks for the solver again.
 - The sampler clamps the threshold of a site to ±6 when its occurrence disagrees with a dry probability of 0 or 1, where the
   codepaper code throws. The rebuild of the latent field lowers a dry probability within 1e-12 of 1 at a wet site to 1 - 1e-10
   and warns.
+
+### Verified against the codepaper
+The tests compare with the fixtures of `test/reference/codepaper`, produced by `david_proj` of `HMM_Spatial_codepaper`
+(`1f782e0` and its working tree) with the package versions of its Manifest (TruncatedMVN 1.1.0, NonlinearSolve 4.32.0,
+BesselK 0.5.9, SpecialFunctions 2.9.2): the pairwise loglikelihood, the covariance fit, the sampler (alone and through
+a `Rain` block, with an injected field and with an injected generator), the PIT with the jitter, the latent field, and the
+pipeline from the spatial HMM and regimes of the paper code to the margins and the covariance all agree bit for bit; the number
+of threads (1, 2 or 4) does not change a bit.

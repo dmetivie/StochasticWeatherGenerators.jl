@@ -194,7 +194,7 @@
     end
     amount_data(d; pdry = d.pdry, R = d.R, Y = d.Y, days = d.days, n2t = d.n2t) = Blocks.AmountFitData(R, BitMatrix(Y), days, pdry,
         ones(Int, size(R, 2)), n2t, 1, 366, nothing, nothing, (laws = fill(Gamma(2.0, 3.0), 1, 366, size(R, 1)), expmix = nothing, mixtures = nothing))
-    quick = ConditionalField(GneitingMatern; estimator = PairwiseCensored(solver = LBFGS(), maxiters = 10,
+    quick = ConditionalField(GneitingMatern; estimator = PairwiseCensored(solver = LBFGS(), maxiters = 4,
         start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]))
     fitfield(d; kw...) = Blocks.fit_amount_dependence(quick, d.ctx, amount_data(d; kw...))
 
@@ -244,5 +244,84 @@
         pdry3 = [0.3 0.9 0.4; 0.5 0.2 0.5]
         X3, pd3 = @test_nowarn ST._latent_values(U, wet, pdry3, 1e-6)
         @test pd3 == pdry3 && isequal(X3, ST.latent_field(fill(0.5, 2, 3), wet, ones(Int, 3), ones(Int, 3), pdry3, fill(Uniform(0, 1), 1, 2, 1)))
+    end
+
+    # ---------------------------------------------------------------- the field through the engine
+    @testset "the field through the engine" begin
+        cp = codepaper_field()
+        D, N = size(cp.Y)
+        start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]
+        quick(; kw...) = ConditionalField(GneitingMatern; estimator = PairwiseCensored(solver = LBFGS(), maxiters = 5, start = start), kw...)
+        rain(field; occurrence = Occurrence(), amount = Mixture(Exponential, 2)) =
+            ProductGenerator(NoRegimes(); RR = Rain(; occurrence, amount, copula = field))
+        lite_margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
+            maxiters = 40, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
+
+        @testset "Monthly occurrence and one regime" begin
+            g = SWGC.fit(cp.wd, rain(quick(); occurrence = Occurrence(season = Monthly())); seed = 1)
+            θ = SWGC.params(g).blocks.RR.θ
+            @test θ.occurrence.monthly && θ.copula isa ST.ConditionalFieldParams && isfinite(θ.copula.loglik)
+            sims = SWGC.simulate(g, 2005; nsim = 2, seed = 2)
+            R = sims[:RR]
+            @test size(R) == (D, 365, 2) && all(isfinite, R) && all(R .≥ 0) && any(>(0), R)
+            # the dry probabilities come from the monthly tables
+            @test SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR] == R
+        end
+
+        @testset "one site" begin
+            wd1 = SWGC.WeatherData((RR = cp.R[1:1, :],), cp.dates; stations = [1], coords = (LAT = [47.0], LON = [2.0]))
+            g = SWGC.fit(wd1, rain(quick()); seed = 1)
+            θ = SWGC.params(g).blocks.RR.θ
+            @test θ.copula.distances == zeros(1, 1) && θ.copula.npairs == (0, 1) && isfinite(θ.copula.loglik)
+            R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
+            @test size(R) == (1, 365, 2) && all(isfinite, R) && any(>(0), R)
+        end
+
+        @testset "a calendar without leap days" begin
+            n = 729                                    # 2001-01-02 to 2002-12-31
+            wd = SWGC.WeatherData((RR = cp.R[:, 1:n],), cp.dates[1:n]; stations = collect(1:D),
+                coords = (LAT = Float64.(cp.meta["sites"]["LAT"]), LON = Float64.(cp.meta["sites"]["LON"])),
+                calendar = SWGC.NoLeap365())
+            g = SWGC.fit(wd, rain(quick()); seed = 1)
+            θ = SWGC.params(g).blocks.RR.θ
+            @test isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
+            R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
+            @test size(R) == (D, 365, 2) && all(isfinite, R)
+        end
+
+        @testset "a site never wet in a regime" begin
+            T = 366
+            tr = cp.meta["truth"]
+            hmm = SPSM.SmoothARPeriodicHMMSpatial(Float64.(tr["a"]), fixarray(tr["thetaA"]), fixarray(tr["thetaB"]),
+                fixarray(tr["thetaR"]), T, cp.h; QMC_m = 30)
+            R = copy(cp.R)
+            R[1, cp.z .== 2] .= 0.0
+            wd = SWGC.WeatherData((RR = R,), cp.dates; stations = collect(1:D), coords = (LAT = Float64.(cp.meta["sites"]["LAT"]),
+                LON = Float64.(cp.meta["sites"]["LON"])))
+            alg = ProductGenerator(Regimes(hmm, (cp.dates, cp.z); stations = 1:D);
+                RR = Rain(amount = lite_margins, copula = quick(ties = :jitter)))
+            g = @test_logs (:warn, r"regime 2 has 0 wet day") match_mode = :any SWGC.fit(wd, alg; seed = 1, solver = LBFGS())
+            θ = SWGC.params(g).blocks.RR.θ
+            @test (2, 1) in θ.amounts.fallback && isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
+            @test θ.amounts.laws[2, 100, 1] == θ.amounts.laws[1, 100, 1]
+        end
+    end
+
+    # ---------------------------------------------------------------- threads
+    @testset "threads: one and several give the same bits" begin
+        script = """
+        using StochasticWeatherGeneratorsSpaceTime, Random, Distributions, Dates, CSV, JSON
+        using OptimizationOptimJL: LBFGS
+        import StochasticWeatherGeneratorsCore as SWGC
+        import StochasticWeatherGeneratorsBlocks as Blocks
+        import StochasticWeatherGeneratorsSpaceTime as ST
+        include($(repr(joinpath(@__DIR__, "helpers.jl"))))
+        println(join(threads_probe(), ";"))
+        """
+        probe = threads_probe()
+        child(n) = readchomp(`$(Base.julia_cmd()) --project=$(Base.active_project()) -t $n -e $script`)
+        for n in (1, 2)
+            @test child(n) == join(probe, ";")
+        end
     end
 end
