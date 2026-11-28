@@ -7,6 +7,7 @@ using StochasticWeatherGenerators
 import StochasticWeatherGeneratorsCore
 import StochasticWeatherGeneratorsBlocks
 import StochasticWeatherGeneratorsRegimeHMM
+import StochasticWeatherGeneratorsSpaceTime
 import StochasticWeatherGeneratorsWGEN
 
 # JLD reconstructs types saved in .jld files by `eval`-ing their fully qualified
@@ -77,6 +78,7 @@ pages = [
     "Tutorials" => [
         "Multisite rainfall (HMM)" => joinpath("examples", "tuto_paper.md"),
         "Multisite rainfall (HMM + gaussian)" => joinpath("examples", "tuto_paper_HMMspatial.md"),
+        "Multisite rainfall (spatial HMM + rain field)" => joinpath("examples", "tuto_paper_rain_field.md"),
         "Multivariate SWG: application to a crop model" => joinpath("examples", "tuto_add_station_variable.md"),
     ],
     "Migration from version 1" => "migration.md",
@@ -86,6 +88,7 @@ pages = [
         "Blocks" => joinpath("api", "blocks.md"),
         "RegimeHMM" => joinpath("api", "regimehmm.md"),
         "WGEN" => joinpath("api", "wgen.md"),
+        "SpaceTime" => joinpath("api", "spacetime.md"),
     ],
     "Other SWG packages" => "other_pkg.md",
     "Design" => "design.md",
@@ -97,6 +100,7 @@ fmt = Documenter.HTML(
     repolink=GITHUB,
     canonical="https://dmetivie.github.io/StochasticWeatherGenerators.jl",
     assets=String["assets/citations.css", "assets/table.css", "assets/favicon.ico"],
+    size_threshold_warn=150 * 2^10, # the Blocks API page has more than 100 KiB of docstrings
     footer="[$NAME.jl]($GITHUB) v$PkgVERSION docs powered by [Documenter.jl](https://github.com/JuliaDocs/Documenter.jl)."
 )
 
@@ -109,6 +113,7 @@ fmt = Documenter.HTML(
         StochasticWeatherGeneratorsCore,
         StochasticWeatherGeneratorsBlocks,
         StochasticWeatherGeneratorsRegimeHMM,
+        StochasticWeatherGeneratorsSpaceTime,
         StochasticWeatherGeneratorsWGEN,
     ],
     checkdocs=:public,

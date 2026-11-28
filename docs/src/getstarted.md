@@ -20,6 +20,7 @@ Pkg.add("StochasticWeatherGenerators")
 | The plots `errorline`, `errorscatter`, `errorlinehist`, `errorscatterhist` | `using Makie`, or a backend such as `using CairoMakie` |
 | The map `map_with_stations` | the plots above and `using GeoMakie, NaturalEarth` |
 | Another optimization algorithm than the default `LBFGS()` | its package, such as `using OptimizationOptimJL`, and `fit(...; solver = BFGS())` |
+| The conditional rain field (`ConditionalField`, `GneitingMatern`), a dependence of the rain amounts in space and time | `using StochasticWeatherGeneratorsSpaceTime`, next to `using StochasticWeatherGenerators` |
 | The seasonal models of [SmoothPeriodicStatsModels.jl](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl) themselves, for example a spatial HMM to give to `Regimes(hmm, path)` | `using SmoothPeriodicStatsModels` |
 
 !!! note "`AR1` and SmoothPeriodicStatsModels 4.2"
@@ -27,7 +28,7 @@ Pkg.add("StochasticWeatherGenerators")
 
 ## The packages
 
-The package is split in four packages and an umbrella that re-exports them, so that a package that adds a model needs only the part it builds on.
+The package is split in four packages and an umbrella that re-exports them, so that a package that adds a model needs only the part it builds on. A fifth package, `StochasticWeatherGeneratorsSpaceTime`, is separate because its dependencies are heavier.
 
 | Package | Content |
 |---|---|
@@ -36,6 +37,7 @@ The package is split in four packages and an umbrella that re-exports them, so t
 | [`StochasticWeatherGeneratorsBlocks`](api/blocks.md) | the blocks (`Rain`, `Variable`, `Difference`, ...), the regimes and the engine that assembles them |
 | [`StochasticWeatherGeneratorsRegimeHMM`](api/regimehmm.md) | the `RegimeHMM` class |
 | [`StochasticWeatherGeneratorsWGEN`](api/wgen.md) | the `WGEN` class |
+| [`StochasticWeatherGeneratorsSpaceTime`](api/spacetime.md) | the conditional rain field, a space-time dependence of the rain amounts: it is not part of the umbrella, load it with `using StochasticWeatherGeneratorsSpaceTime` |
 
 ## Conventions
 

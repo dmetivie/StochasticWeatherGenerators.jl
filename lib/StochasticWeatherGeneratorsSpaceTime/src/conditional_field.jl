@@ -88,13 +88,13 @@ _maxdist(e::PairwiseCensored, h) =
     ConditionalField(structure = GneitingMatern; lag = 10, estimator = PairwiseCensored(), threshold = :pdry,
                      ties = :none, resolution = 0.1, clamp = 1e-6, distances = nothing)
 
-The dependence of the amounts of a [`Rain`](@ref) block through a latent Gaussian field conditioned on the occurrence.
+The dependence of the amounts of a [`Rain`](@ref Blocks.Rain) block through a latent Gaussian field conditioned on the occurrence.
 
 A site is wet on a day when its latent value is above `Φ⁻¹(pdry)`, `pdry` the dry probability of the occurrence given the
 previous days, and its amount is the quantile of its margin at the level the value has above that threshold. The field has
 the covariance `structure` between sites and days, and a day is drawn given its `lag` previous days. The `estimator`
 fits `structure = GneitingMatern` from the amounts; a `GneitingMatern` instance is used as it is, with `estimator =
-nothing`. `ties = :jitter` breaks the ties of rounded small amounts of a [`Spliced`](@ref) body with a jitter of step
+nothing`. `ties = :jitter` breaks the ties of rounded small amounts of a [`Spliced`](@ref Blocks.Spliced) body with a jitter of step
 `resolution`, `clamp` bounds the level of an amount in `[clamp, 1 - clamp]`, and `distances` is the D×D matrix of
 distances in km in the order of the stations, by default from their coordinates.
 """
