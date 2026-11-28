@@ -26,10 +26,13 @@ function codepaper_field()
     end
     days = ds[2:end]
     R = RR[:, 2:end]
+    coords = (LAT = Float64.(meta["sites"]["LAT"]), LON = Float64.(meta["sites"]["LON"]))
     return (; meta, dates = days, R, Y = BitMatrix(R .> 0), Ypast = BitVector(RR[:, 1] .> 0), z = z[2:end],
         n2t = [SWGC.period_index(SWGC.Leap366(), d) for d in days], h = fixarray(meta["sites"]["h"]),
         pdry = fixarray(readfix("pdry.json")["pdry"]),
-        truth = ST.GneitingMatern(Float64.(meta["truth"]["covariance"])...))
+        truth = ST.GneitingMatern(Float64.(meta["truth"]["covariance"])...),
+        wd = SWGC.WeatherData((RR = R,), days; stations = collect(eachindex(ids)), coords),
+        past = (RR = RR[:, 1:1],))
 end
 
 # a small field: D sites on a line `spacing` km apart, the truth covariance of the codepaper

@@ -1,0 +1,272 @@
+@testset "conditional_field" begin
+    cp = codepaper_field()
+    (; Y, z, n2t, h, pdry, truth) = cp
+    D, N = size(Y)
+    kws(p::Pair) = NamedTuple{(p.first,)}((p.second,))
+
+    @testset "PairwiseCensored" begin
+        e = PairwiseCensored()
+        @test e.maxdist === 2 // 3 && e.maxlag == 10 && e.σ² == 1.0 && e.threshold_clamp == 6.0 && e.maxiters == 100
+        @test e.nchunks == 16 && e.solver === nothing && e.adtype === nothing && e.given === :occurrence
+        @test e.start == [280.0, 2 / 3, 1.0, 0.5, 0.1, 0.5] && e.lower == [200.0, 0.1, 0.0, 0.0, 0.0, 0.1]
+        @test e.upper == [1000.0, 10.0, 1.0, 1.0, 10.0, 10.0]
+        # the defaults are copies
+        e.start[1] = 1.0
+        @test ST.COV_START[1] == 280.0 && PairwiseCensored().start[1] == 280.0
+        # a fraction of the largest distance: exact for a rational, a product for a float
+        @test PairwiseCensored(maxdist = 1).maxdist === 1 // 1 && PairwiseCensored(maxdist = 0.5).maxdist === 0.5
+        @test ST._maxdist(PairwiseCensored(), h) === 2maximum(h) / 3
+        @test ST._maxdist(PairwiseCensored(maxdist = 0.5), h) === 0.5 * maximum(h)
+        @test PairwiseCensored(maxlag = 0).maxlag == 0 && PairwiseCensored(solver = LBFGS()).solver isa LBFGS
+        for kw in (:maxdist => 0, :maxdist => -1 // 2, :maxdist => NaN, :maxdist => Inf, :maxdist => true, :maxdist => "2/3",
+            :maxlag => -1, :maxlag => 1.5, :maxlag => true, :start => [1.0, 2.0], :start => fill(NaN, 6),
+            :lower => [300.0, 0.1, 0.0, 0.0, 0.0, 0.1], :upper => [270.0, 10.0, 1.0, 1.0, 10.0, 10.0], :lower => fill(Inf, 6),
+            :σ² => 0, :σ² => -1.0, :threshold_clamp => 0, :maxiters => 0, :nchunks => 0, :given => :regime)
+            @test_throws ArgumentError PairwiseCensored(; kws(kw)...)
+        end
+        # start on a bound is allowed (the codepaper's has α = 1 on its upper bound)
+        @test PairwiseCensored(start = [200.0, 0.1, 0.0, 0.0, 0.0, 0.1]).start[1] == 200.0
+    end
+
+    @testset "ConditionalField" begin
+        c = ConditionalField()
+        @test c.structure === GneitingMatern && c.lag == 10 && c.estimator == PairwiseCensored() && c.threshold === :pdry
+        @test c.ties === :none && c.resolution == 0.1 && c.clamp == 1e-6 && c.distances === nothing
+        @test ConditionalField(lag = 0).lag == 0 && ConditionalField(ties = :jitter).ties === :jitter
+        # a given structure is not fitted
+        f = ConditionalField(truth)
+        @test f.structure === truth && f.estimator === nothing
+        @test ConditionalField(truth; distances = h).distances == h && ConditionalField(distances = h).distances == h
+        @test ConditionalField(distances = Float32.(h)).distances isa Matrix{Float64}
+        for kw in (:lag => -1, :lag => 2.5, :ties => :rank, :threshold => :pwet, :resolution => 0, :resolution => NaN,
+            :clamp => 0, :clamp => 0.5, :clamp => -1e-6, :estimator => nothing, :estimator => LBFGS(), :distances => [1.0 2.0],
+            :distances => [0.0 1.0; 2.0 0.0], :distances => [1.0 0.0; 0.0 0.0], :distances => [0.0 NaN; NaN 0.0],
+            :distances => [0.0 -1.0; -1.0 0.0], :distances => "far")
+            @test_throws ArgumentError ConditionalField(; kws(kw)...)
+        end
+        @test_throws ArgumentError ConditionalField(Float64)
+        @test_throws ArgumentError ConditionalField("matern")
+        @test_throws ArgumentError ConditionalField(truth; estimator = PairwiseCensored())
+        # GneitingMatern(σ², c, a, α, β, δ, ν)
+        for (name, bad) in (:c => ST.GneitingMatern(1.0, -1.0, 0.8, 0.9, 0.7, 0.5, 0.6), :a => ST.GneitingMatern(1.0, 100.0, 0.0, 0.9, 0.7, 0.5, 0.6),
+            :α => ST.GneitingMatern(1.0, 100.0, 0.8, 1.2, 0.7, 0.5, 0.6), :β => ST.GneitingMatern(1.0, 100.0, 0.8, 0.9, -0.1, 0.5, 0.6),
+            :δ => ST.GneitingMatern(1.0, 100.0, 0.8, 0.9, 0.7, -1.0, 0.6), :ν => ST.GneitingMatern(1.0, 100.0, 0.8, 0.9, 0.7, 0.5, 0.0),
+            :σ² => ST.GneitingMatern(0.0, 100.0, 0.8, 0.9, 0.7, 0.5, 0.6), :nan => ST.GneitingMatern(1.0, NaN, 0.8, 0.9, 0.7, 0.5, 0.6))
+            @test_throws ArgumentError ConditionalField(bad)
+        end
+    end
+
+    @testset "equality, hashing and printing" begin
+        a = ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS()))
+        b = ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS()))
+        @test a == b && hash(a) == hash(b) && a != ConditionalField() && a != ConditionalField(ties = :jitter)
+        @test PairwiseCensored(maxdist = 1 // 2) != PairwiseCensored() && PairwiseCensored() == PairwiseCensored()
+        @test hash(PairwiseCensored(maxdist = 1 // 2)) != hash(PairwiseCensored())
+        @test ConditionalField(truth) == ConditionalField(ST.GneitingMatern(1.0, 100.0, 0.8, 0.9, 0.7, 0.5, 0.6))
+        @test ConditionalField(truth; distances = h) == ConditionalField(truth; distances = copy(h)) && ConditionalField(truth; distances = h) != ConditionalField(truth)
+        @test PairwiseCensored(solver = NelderMead()) != PairwiseCensored(solver = LBFGS())
+        # the printed form is runnable and lists the keywords that differ from the defaults
+        @test sprint(show, ConditionalField()) == "ConditionalField(GneitingMatern)"
+        @test sprint(show, a) == "ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS()))"
+        @test sprint(show, PairwiseCensored()) == "PairwiseCensored()"
+        @test sprint(show, PairwiseCensored(maxdist = 0.5, maxiters = 5, solver = LBFGS())) ==
+              "PairwiseCensored(maxdist = 0.5, maxiters = 5, solver = LBFGS())"
+        @test sprint(show, PairwiseCensored(solver = LBFGS(m = 3))) == "PairwiseCensored(solver = #= LBFGS(…) =# nothing)"
+        @test sprint(show, ConditionalField(lag = 3, resolution = 0.5, clamp = 1e-3)) ==
+              "ConditionalField(GneitingMatern; lag = 3, resolution = 0.5, clamp = 0.001)"
+        for x in (ConditionalField(), a, ConditionalField(lag = 3, resolution = 0.5, clamp = 1e-3, ties = :jitter),
+            ConditionalField(truth), ConditionalField(truth; distances = h, lag = 2),
+            ConditionalField(distances = h, estimator = PairwiseCensored(maxdist = 0.4, maxlag = 5, start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8],
+                lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1], upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], σ² = 2.0, threshold_clamp = 5.0,
+                maxiters = 7, nchunks = 4, solver = NelderMead()), threshold = :pdry), PairwiseCensored(maxdist = 3 // 5))
+            @test eval(Meta.parse(repr(x))) == x
+        end
+        # a structure prints with every digit, and with five in the REPL
+        m = ST.GneitingMatern(1.0, 305.2437896, 0.60973, 0.999423, 0.7558612, 0.592841, 0.44823)
+        @test eval(Meta.parse(repr(m))) === m
+        @test sprint(show, MIME("text/plain"), m) == "GneitingMatern(1.0, 305.24, 0.60973, 0.99942, 0.75586, 0.59284, 0.44823)"
+    end
+
+    @testset "the protocol of the amount dependence" begin
+        c, f = ConditionalField(), ConditionalField(truth)
+        @test Blocks.amount_dependence(c) && Blocks.needs_pdry(c) && Blocks.memory(c) == 10 && Blocks.memory(ConditionalField(lag = 3)) == 3
+        @test Blocks.dependence_likelihood_kind(c) === :composite && Blocks.dependence_likelihood_kind(f) === :conditional
+        @test Blocks.dependence_capabilities(c) == (sequential_only = true, approximate_conditional = true)
+        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; solver = NelderMead(), init = (κ = 1.0, σ = 5.0, ξ = 0.8)); at = 1.0)
+        r = Rain(amount = margins, copula = c)
+        @test SWGC.likelihood_kind(r) === :composite && SWGC.likelihood_kind(Rain(amount = margins, copula = f)) === :conditional
+        @test SWGC.capabilities(r) == (sequential_only = true, approximate_conditional = true)
+        @test sprint(show, r) == "Rain(amount = " * sprint(show, margins) * ", copula = ConditionalField(GneitingMatern))"
+        # the checks that run when the generator is resolved
+        @test Blocks.check_amount_dependence(c, r, cp.wd) === nothing
+        @test Blocks.check_amount_dependence(c, r, nothing) === nothing
+        @test Blocks.check_amount_dependence(ConditionalField(ties = :jitter), r, cp.wd) === nothing
+        r0 = Rain(amount = nothing, copula = c)
+        err = try Blocks.check_amount_dependence(c, r0, cp.wd) catch e e end
+        @test err isa ArgumentError && occursin("no amount", err.msg)
+        rm = Rain(amount = Mixture(Exponential, 2), copula = ConditionalField(ties = :jitter))
+        err = try Blocks.check_amount_dependence(rm.copula, rm, cp.wd) catch e e end
+        @test err isa ArgumentError && occursin("Spliced", err.msg) && occursin("Mixture", err.msg)
+        @test Blocks.check_amount_dependence(ConditionalField(), Rain(amount = Mixture(Exponential, 2), copula = c), cp.wd) === nothing
+        # coordinates or distances, in the order of the stations
+        nocoords = SWGC.WeatherData((RR = cp.R,), cp.dates; stations = 1:D)
+        err = try Blocks.check_amount_dependence(c, r, nocoords) catch e e end
+        @test err isa ArgumentError && occursin("LAT", err.msg) && occursin("LON", err.msg) && occursin("distances", err.msg)
+        @test Blocks.check_amount_dependence(ConditionalField(distances = h), r, nocoords) === nothing
+        err = try Blocks.check_amount_dependence(ConditionalField(distances = h[1:4, 1:4]), r, cp.wd) catch e e end
+        @test err isa ArgumentError && occursin("4×4", err.msg) && occursin("6 stations", err.msg)
+        # a field resolves on the engine, with a K that it does not need
+        res = Blocks._resolve_product(ProductGenerator(Regimes(K = 2); RR = r), cp.wd)
+        @test res.blocks.RR.copula == c
+        @test_throws ArgumentError Blocks._resolve_product(ProductGenerator(Regimes(K = 2); RR = r0), cp.wd)
+        @test_throws ArgumentError Blocks._resolve_product(ProductGenerator(Regimes(K = 2); RR = r), nocoords)
+        # the covariance of a structure for the Gaussian machinery
+        C = zeros(D, D)
+        @test Blocks.cov!(C, truth, nothing, h; lag = 2) === C && C == ST.covariance(truth, h, 2)
+        @test Blocks.cov!(C, truth, nothing, h) == ST.covariance(truth, h, 0)
+        θ = ST.ConditionalFieldParams(truth, h, 10)
+        @test Blocks.dependence_correlation(θ; lag = 3) == ST.covariance(truth, h, 3) && Blocks.dependence_correlation(θ) == ST.covariance(truth, h, 0)
+    end
+
+    @testset "the fitted field" begin
+        θ = ST.ConditionalFieldParams(truth, h, 10)
+        @test θ.structure === truth && θ.distances == h && θ.lag == 10 && length(θ.regressions) == 11 && isnan(θ.loglik)
+        @test θ.converged && θ.iterations == 0 && θ.npairs == (0, 0) && θ.start == [100.0, 0.8, 0.9, 0.7, 0.5, 0.6]
+        @test θ.regressions == ST._regressions(truth, h, 10)
+        θ2 = ST.ConditionalFieldParams(truth, h, 10; loglik = 12.5, converged = false, iterations = 7, npairs = (9, 24), start = fill(1.0, 6))
+        @test θ2.loglik == 12.5 && !θ2.converged && θ2.iterations == 7 && θ2.npairs == (9, 24) && θ2 != θ
+        @test θ == ST.ConditionalFieldParams(truth, copy(h), 10) && hash(θ) == hash(ST.ConditionalFieldParams(truth, copy(h), 10))
+        text = sprint(show, MIME("text/plain"), θ2)
+        @test occursin("100.0 km", text) && occursin("0.8 days", text) && occursin("9 pairs at lag 0", text) && occursin("24 at the other lags", text)
+        @test occursin("lag 10", text) && occursin("ν = 0.6", text)
+    end
+
+    @testset "levels of the amounts" begin
+        L, M = 40, 1
+        w = 1:L
+        θ = ST.ConditionalFieldParams(truth, h, 10)
+        O = hcat(cp.Ypast, Y[:, w]) |> Matrix{Bool}
+        sim(rng, noise; pd = pdry[:, w]) = Blocks.simulate_amount_levels!(rng, fill(NaN, D, L), ConditionalField(truth), θ,
+            Blocks.AmountSimData(O, M, pd, z[w], n2t[w], noise))
+        level(x, p) = (cdf(Normal(), x) - p) / (1 - p)
+        # an injected field replaces the draws and consumes nothing
+        X = randn(Xoshiro(4), D, L)
+        rng = Xoshiro(1)
+        U = sim(rng, X)
+        @test rand(rng) == rand(Xoshiro(1))
+        @test all(U[s, n] == level(X[s, n], pdry[s, n]) for s in 1:D, n in 1:L if Y[s, n])
+        @test all(isnan, U[.!Y[:, w]]) && all(isfinite, U[Y[:, w]])
+        # a generator as the noise is drawn from, in place of the stream of the block
+        Xs = ST.simulate_latent_field(Xoshiro(8), truth, h, Y[:, w], pdry[:, w]; lag = 10)
+        r1, r2 = Xoshiro(1), Xoshiro(8)
+        U1 = sim(r1, r2)
+        @test isequal(U1, sim(Xoshiro(3), Xs)) && rand(r1) == rand(Xoshiro(1))
+        # the stream of the block, when no noise is given
+        @test isequal(sim(Xoshiro(8), nothing), U1)
+        @test !isequal(sim(Xoshiro(9), nothing), U1)
+        # the levels are those of rain_amounts: the quantile at the level is the amount
+        laws = fill(Gamma(2.0, 3.0), 2, D, 366)
+        Rs = ST.rain_amounts(Xs, Y[:, w], z[w], n2t[w], pdry[:, w], laws)
+        @test all(quantile(laws[z[n], s, n2t[n]], U1[s, n]) == Rs[s, n] for s in 1:D, n in 1:L if Y[s, n])
+        # a wet site with a dry probability of 1: the level is above the clamped threshold, in (0, 1)
+        pd = copy(pdry[:, w])
+        Yw = copy(O)
+        Yw[2, M+3] = true; pd[2, 3] = 1.0
+        Xb = ST.simulate_latent_field(Xoshiro(2), truth, h, Yw[:, M+1:end], pd; lag = 10)
+        @test Xb[2, 3] ≥ 6
+        Ub = Blocks.simulate_amount_levels!(Xoshiro(1), fill(NaN, D, L), ConditionalField(truth), θ,
+            Blocks.AmountSimData(Yw, M, pd, z[w], n2t[w], Xb))
+        @test 0 ≤ Ub[2, 3] ≤ 1
+        # the shapes
+        @test_throws DimensionMismatch sim(Xoshiro(1), randn(D, L + 1))
+        @test_throws ArgumentError Blocks.simulate_amount_levels!(Xoshiro(1), fill(NaN, D, L), ConditionalField(truth), θ,
+            Blocks.AmountSimData(O, M, nothing, z[w], n2t[w], nothing))
+        @test_throws ArgumentError sim(Xoshiro(1), nothing; pd = pdry[1:4, w])
+    end
+
+    @testset "one step of the sampler is the loop" begin
+        L, lag = 25, 4
+        θ = ST.ConditionalFieldParams(truth, h, lag)
+        Yw, pw = Y[:, 1:L], pdry[:, 1:L]
+        X = ST.simulate_latent_field(Xoshiro(5), truth, h, Yw, pw; lag)
+        lower, upper = ST._truncation_bounds(Yw, pw)
+        rng = Xoshiro(5)
+        X2 = zeros(D, L)
+        for n in 1:L
+            m = min(n - 1, lag)
+            Blocks.draw!(rng, view(X2, :, n), θ, X2[:, n-1:-1:n-m]; lower = lower[:, n], upper = upper[:, n])
+        end
+        @test X2 == X
+        # more past than the lag is cut; no bounds means no truncation
+        x = zeros(D)
+        Blocks.draw!(Xoshiro(1), x, θ, X[:, 12:-1:1])
+        y = zeros(D)
+        Blocks.draw!(Xoshiro(1), y, θ, X[:, 12:-1:9])
+        @test x == y && all(isfinite, x)
+    end
+
+    @testset "a Rain block with the field: fit and simulation" begin
+        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
+            maxiters = 60, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
+        est = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5])
+        field = ConditionalField(GneitingMatern; ties = :jitter, distances = h, estimator = est)
+        b = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = field)
+        ctx(; rng = Xoshiro(7)) = Blocks.FitContext(cp.wd; name = :RR, z, K = 2, past = cp.past, solver = LBFGS(), rng)
+        θ = Blocks.fit_block(b, ctx())
+        @test θ.copula isa ST.ConditionalFieldParams && θ.amounts isa Blocks.SplicedParams
+        # the dry probabilities of the occurrence, the jittered amounts and the rebuilt field, by hand
+        O = hcat(cp.Ypast, Y) |> Matrix{Bool}
+        pd = Blocks.dry_probability(θ.occurrence.P, O, 1, z, n2t)
+        @test all(0 .≤ pd .≤ 1) && size(pd) == (D, N)
+        laws = permutedims(θ.amounts.laws, (1, 3, 2))
+        Rj = Blocks.spread_small_amounts(Xoshiro(7), cp.R; a = 0.1, b = 1.0)
+        X = ST.latent_field(Rj, Y, z, n2t, pd, laws)
+        m = ST.fit_covariance(X, quantile.(Normal(), pd), h, est.start; lower = est.lower, upper = est.upper, maxiters = 3, solver = LBFGS())
+        @test θ.copula.structure == m && θ.copula.distances == h && θ.copula.lag == 10
+        @test θ.copula.npairs == (9, 24) && θ.copula.start == est.start && θ.copula.loglik isa Float64 && isfinite(θ.copula.loglik)
+        @test θ.copula.iterations > 0
+        # without the jitter the rounded amounts are used as they are, and the rng is not read
+        bn = Rain(occurrence = Occurrence(from = :data), amount = margins,
+            copula = ConditionalField(GneitingMatern; distances = h, estimator = est))
+        θn = Blocks.fit_block(bn, ctx(rng = Xoshiro(8)))
+        Xn = ST.latent_field(cp.R, Y, z, n2t, pd, laws)
+        @test θn.copula.structure == ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower,
+            upper = est.upper, maxiters = 3, solver = LBFGS()) && θn.copula.structure != θ.copula.structure
+        # the log-likelihood of the block covers the margins and the occurrence only
+        @test SWGC.loglikelihood(b, θ) == θ.occurrence.loglik + θ.amount_loglik && Blocks.nparams(b, θ) == θ.occurrence.dof + θ.amount_dof
+
+        @testset "a given structure" begin
+            bf = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = ConditionalField(truth; ties = :jitter, distances = h))
+            θf = Blocks.fit_block(bf, ctx())
+            @test θf.copula.structure === truth && θf.copula.converged && θf.copula.iterations == 0 && θf.copula.npairs == (9, 24)
+            c = clamp.(quantile.(Normal(), pd), -6, 6)
+            @test θf.copula.loglik == ST.pairwise_loglikelihood(truth, X, c, h)
+            @test θf.amounts.tailcoef == θ.amounts.tailcoef
+        end
+
+        @testset "simulation" begin
+            w = 1:60
+            dts = cp.dates[w]
+            sim(noise) = Blocks.simulate_block_noise(b, θ; dates = dts, z = z[w], past = cp.past, noise, name = :RR, K = 2)
+            Ow = hcat(cp.Ypast, Y[:, w]) |> Matrix{Bool}
+            pw = Blocks.dry_probability(θ.occurrence.P, Ow, 1, z[w], n2t[w])
+            # an injected field, and the occurrence as noise
+            Xg = ST.simulate_latent_field(Xoshiro(11), θ.copula.structure, h, Y[:, w], pw; lag = 10)
+            out = sim((occurrence = Y[:, w], amount = Xg))
+            @test out.derived[:occurrence] == Y[:, w] && out.derived[:pdry] == pw
+            Rw = out.values.RR
+            for s in 1:D, n in w
+                @test Rw[s, n] == (Y[s, n] ? Blocks._quantile(θ.amounts.laws[z[n], n2t[n], s], (cdf(Normal(), Xg[s, n]) - pw[s, n]) / (1 - pw[s, n])) : 0.0)
+            end
+            @test count(>(0), Rw) == count(Y[:, w]) && all(isfinite, Rw)
+            # a generator as the amount noise is the sampler on that stream
+            out2 = sim((occurrence = Y[:, w], amount = Xoshiro(11)))
+            @test out2.values.RR == Rw
+            # the stream of the block draws occurrence then field
+            o3 = Blocks.simulate_block_noise(b, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2)
+            @test o3.values.RR == Blocks.simulate_block_noise(b, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2).values.RR
+            @test all(isfinite, o3.values.RR) && size(o3.derived[:pdry]) == (D, 60) && all(0 .≤ o3.derived[:pdry] .≤ 1)
+            @test all(o3.values.RR[.!o3.derived[:occurrence]] .== 0) && all(o3.values.RR[o3.derived[:occurrence]] .> 0)
+        end
+    end
+end

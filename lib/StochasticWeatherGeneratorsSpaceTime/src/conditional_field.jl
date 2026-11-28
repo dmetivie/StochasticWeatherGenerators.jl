@@ -1,0 +1,293 @@
+# The conditional latent field: a Gneiting-Matern Gaussian field that ties the amounts of a `Rain` block across sites and days,
+# conditioned on the occurrence through the dry probability, as in HMM_Spatial_codepaper.
+
+# the checks of the specs
+function _check_count(name, v, lo)
+    (v isa Integer && !(v isa Bool) && v >= lo) ||
+        throw(ArgumentError("$name must be an integer of at least $lo, got $(repr(v))"))
+    return Int(v)
+end
+
+function _check_positive(name, v)
+    (v isa Real && !(v isa Bool) && isfinite(v) && v > 0) ||
+        throw(ArgumentError("$name must be a positive number, got $(repr(v))"))
+    return Float64(v)
+end
+
+function _check_vector6(name, v)
+    (v isa AbstractVector{<:Real} && length(v) == 6 && all(isfinite, v)) ||
+        throw(ArgumentError("$name must be 6 finite numbers [c, a, α, β, δ, ν], got $(repr(v))"))
+    return Vector{Float64}(v)
+end
+
+# a matrix of distances between sites: square, finite, symmetric with a zero diagonal
+function _check_distances(h)
+    (h isa AbstractMatrix{<:Real} && size(h, 1) == size(h, 2) && size(h, 1) >= 1) || throw(ArgumentError(
+        "distances must be a square matrix of the distances between the sites, got " *
+        "$(h isa AbstractMatrix ? size(h) : typeof(h))"))
+    all(isfinite, h) || throw(ArgumentError("distances must be finite"))
+    all(iszero, diag(h)) || throw(ArgumentError("distances must have a zero diagonal"))
+    isapprox(h, h'; rtol=1e-12, atol=0) || throw(ArgumentError("distances must be symmetric"))
+    all(>=(0), h) || throw(ArgumentError("distances must be nonnegative"))
+    return Matrix{Float64}(h)
+end
+
+# ---------------------------------------------------------------- the estimator
+
+"""
+    PairwiseCensored(; maxdist = 2//3, maxlag = 10, start, lower, upper, σ² = 1.0, threshold_clamp = 6.0, maxiters = 100,
+                     nchunks = 16, solver = nothing, adtype = nothing, given = :occurrence)
+
+The estimator of a [`ConditionalField`](@ref): it maximizes the pairwise censored likelihood of the latent field.
+
+Pairs are of sites at most `maxdist` apart, a fraction of the largest distance (`2//3` is `2 max(h) / 3`; a
+`Float64` `f` is `f max(h)`), and at most `maxlag` days apart. `start`, `lower` and `upper` are `[c, a, α, β, δ, ν]`
+(the defaults are those of the codepaper), `σ²` is the fixed variance and `threshold_clamp` bounds the thresholds
+`Φ⁻¹(pdry)`. The days are summed in `nchunks` chunks, so the fit does not depend on the number of threads.
+`solver = nothing` takes the solver of the fit, `adtype = nothing` is `AutoForwardDiff()`, and `given = :occurrence` is the
+only conditioning.
+"""
+struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
+    maxdist::Union{Rational{Int},Float64}
+    maxlag::Int
+    start::Vector{Float64}
+    lower::Vector{Float64}
+    upper::Vector{Float64}
+    σ²::Float64
+    threshold_clamp::Float64
+    maxiters::Int
+    nchunks::Int
+    solver::S
+    adtype::A
+    given::Symbol
+end
+
+function PairwiseCensored(; maxdist=2 // 3, maxlag=10, start=COV_START, lower=COV_LOWER, upper=COV_UPPER, σ²=1.0,
+    threshold_clamp=6.0, maxiters=100, nchunks=16, solver=nothing, adtype=nothing, given=:occurrence)
+    (maxdist isa Real && !(maxdist isa Bool) && isfinite(maxdist) && maxdist > 0) ||
+        throw(ArgumentError("maxdist must be a positive fraction of the largest distance, got $(repr(maxdist))"))
+    maxdist = maxdist isa Union{Integer,Rational} ? Rational{Int}(maxdist) : Float64(maxdist)
+    given in (:occurrence,) ||
+        throw(ArgumentError("given must be :occurrence, got $(repr(given))"))
+    start, lower, upper = _check_vector6("start", start), _check_vector6("lower", lower), _check_vector6("upper", upper)
+    all(lower .<= upper) || throw(ArgumentError("lower must not exceed upper"))
+    all(lower .<= start .<= upper) ||
+        throw(ArgumentError("start must lie within [lower, upper]; start = $start, lower = $lower, upper = $upper"))
+    return PairwiseCensored(maxdist, _check_count("maxlag", maxlag, 0), start, lower, upper, _check_positive("σ²", σ²),
+        _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1),
+        _check_count("nchunks", nchunks, 1), solver, adtype, given)
+end
+
+# the largest distance between paired sites
+_maxdist(e::PairwiseCensored, h) =
+    e.maxdist isa Rational ? e.maxdist.num * maximum(h) / e.maxdist.den : e.maxdist * maximum(h)
+
+# ---------------------------------------------------------------- the dependence
+
+"""
+    ConditionalField(structure = GneitingMatern; lag = 10, estimator = PairwiseCensored(), threshold = :pdry,
+                     ties = :none, resolution = 0.1, clamp = 1e-6, distances = nothing)
+
+The dependence of the amounts of a [`Rain`](@ref) block through a latent Gaussian field conditioned on the occurrence.
+
+A site is wet on a day when its latent value is above `Φ⁻¹(pdry)`, `pdry` the dry probability of the occurrence given the
+previous days, and its amount is the quantile of its margin at the level the value has above that threshold. The field has
+the covariance `structure` between sites and days, and a day is drawn given its `lag` previous days. The `estimator`
+fits `structure = GneitingMatern` from the amounts; a `GneitingMatern` instance is used as it is, with `estimator =
+nothing`. `ties = :jitter` breaks the ties of rounded small amounts of a [`Spliced`](@ref) body with a jitter of step
+`resolution`, `clamp` bounds the level of an amount in `[clamp, 1 - clamp]`, and `distances` is the D×D matrix of
+distances in km in the order of the stations, by default from their coordinates.
+"""
+struct ConditionalField{S,E} <: Blocks.AbstractDependence
+    structure::S
+    lag::Int
+    estimator::E
+    threshold::Symbol
+    ties::Symbol
+    resolution::Float64
+    clamp::Float64
+    distances::Union{Nothing,Matrix{Float64}}
+end
+
+function ConditionalField(structure=GneitingMatern; lag=10, estimator=structure isa Type ? PairwiseCensored() : nothing,
+    threshold=:pdry, ties=:none, resolution=0.1, clamp=1e-6, distances=nothing)
+    if structure isa Type
+        structure === GneitingMatern ||
+            throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
+        estimator isa PairwiseCensored || throw(ArgumentError(
+            "a ConditionalField that fits its structure needs estimator = PairwiseCensored(…), got $(repr(estimator))"))
+    else
+        structure isa GneitingMatern ||
+            throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
+        _check_structure(structure)
+        estimator === nothing || throw(ArgumentError(
+            "a ConditionalField with a given structure is not fitted: its estimator must be nothing, got $(repr(estimator))"))
+    end
+    threshold === :pdry || throw(ArgumentError("threshold must be :pdry, got $(repr(threshold))"))
+    ties in (:none, :jitter) || throw(ArgumentError("ties must be :none or :jitter, got $(repr(ties))"))
+    (clamp isa Real && !(clamp isa Bool) && 0 < clamp < 0.5) ||
+        throw(ArgumentError("clamp must be in (0, 0.5), got $(repr(clamp))"))
+    distances === nothing || (distances = _check_distances(distances))
+    return ConditionalField(structure, _check_count("lag", lag, 0), estimator, threshold, ties,
+        _check_positive("resolution", resolution), Float64(clamp), distances)
+end
+
+# a given structure must be a covariance of the Gneiting class
+function _check_structure(m::GneitingMatern)
+    all(isfinite, (m.σ², m.c, m.a, m.α, m.β, m.δ, m.ν)) ||
+        throw(ArgumentError("the parameters of the GneitingMatern must be finite, got $m"))
+    (m.σ² > 0 && m.c > 0 && m.a > 0 && m.ν > 0) ||
+        throw(ArgumentError("σ², c, a and ν of the GneitingMatern must be positive, got $m"))
+    (0 <= m.α <= 1 && 0 <= m.β <= 1 && m.δ >= 0) ||
+        throw(ArgumentError("α and β of the GneitingMatern must be in [0, 1] and δ nonnegative, got $m"))
+    return m
+end
+
+# ---------------------------------------------------------------- the fitted field
+
+"""
+    ConditionalFieldParams
+
+The fitted field of a [`ConditionalField`](@ref): its `structure` at the site `distances`, the `lag` of the sampler and the
+composite loglikelihood `loglik` with the number of pairs at lag 0 and at the other lags in `npairs`.
+
+`regressions` caches the regression of a day on its past, and `start`, `converged` and `iterations` record the fit.
+"""
+struct ConditionalFieldParams{M}
+    structure::M
+    distances::Matrix{Float64}
+    lag::Int
+    regressions::Vector{Tuple{Matrix{Float64},Matrix{Float64}}}
+    loglik::Float64
+    converged::Bool
+    iterations::Int
+    npairs::NTuple{2,Int}
+    start::Vector{Float64}
+end
+
+function ConditionalFieldParams(structure, distances::AbstractMatrix, lag::Integer; loglik=NaN, converged=true, iterations=0,
+    npairs=(0, 0), start=Float64[structure.c, structure.a, structure.α, structure.β, structure.δ, structure.ν])
+    h = Matrix{Float64}(distances)
+    return ConditionalFieldParams(structure, h, Int(lag), _regressions(structure, h, lag), Float64(loglik),
+        Bool(converged), Int(iterations), (Int(npairs[1]), Int(npairs[2])), Vector{Float64}(start))
+end
+
+# ---------------------------------------------------------------- the amount-dependence protocol
+
+Blocks.amount_dependence(::ConditionalField) = true
+Blocks.needs_pdry(::ConditionalField) = true
+Blocks.dependence_likelihood_kind(c::ConditionalField) = c.structure isa Type ? :composite : :conditional
+Blocks.dependence_capabilities(::ConditionalField) = (sequential_only=true, approximate_conditional=true)
+Blocks.memory(c::ConditionalField) = c.lag
+
+# the D×D distances of a field: those of the spec, else those of the coordinates of the data
+function _field_distances(c::ConditionalField, data, D::Integer)
+    if c.distances === nothing
+        SWGC.coords(data) === nothing && throw(ArgumentError(
+            "ConditionalField needs the coordinates of the stations (the columns LAT and LON) or " *
+            "`ConditionalField(distances = …)`"))
+        h = SWGC.distances(data)
+    else
+        h = c.distances
+    end
+    size(h) == (D, D) || throw(ArgumentError(
+        "the distances of the ConditionalField have size $(size(h, 1))×$(size(h, 2)), but the data has $D stations: " *
+        "they must be the $D×$D matrix in the order of the stations"))
+    return h
+end
+
+function Blocks.check_amount_dependence(c::ConditionalField, rain, data)
+    rain.amount === nothing && throw(ArgumentError(
+        "ConditionalField ties the amounts of a Rain block, which has no amount: give it one, " *
+        "e.g. Rain(amount = Spliced(…), copula = ConditionalField())"))
+    c.ties === :jitter && !(rain.amount isa Blocks.Spliced) && throw(ArgumentError(
+        "ConditionalField(ties = :jitter) needs Rain(amount = Spliced(…)), got a $(nameof(typeof(rain.amount)))"))
+    data === nothing || _field_distances(c, data, length(SWGC.stations(data)))
+    return nothing
+end
+
+# the latent value of each wet amount from its level `U`, `NaN` where dry, with a dry probability that leaves room
+# above the threshold
+function _latent_values(U, wet, pdry, clamp)
+    too_high = wet .& (pdry .>= 1 - 1e-12)
+    pdry = copy(pdry)
+    if any(too_high)
+        @warn "ConditionalField: $(count(too_high)) wet site-days have a dry probability of 1 - 1e-12 or more; " *
+              "it is set to 1 - 1e-10 in the latent field"
+        pdry[too_high] .= 1 - 1e-10
+    end
+    X = [wet[s, n] ? quantile(Normal(), pdry[s, n] + (1 - pdry[s, n]) * Base.clamp(U[s, n], clamp, 1 - clamp)) : NaN
+         for s in axes(U, 1), n in axes(U, 2)]
+    return X, pdry
+end
+
+function Blocks.fit_amount_dependence(c::ConditionalField, ctx::Blocks.FitContext, a::Blocks.AmountFitData)
+    h = _field_distances(c, ctx.data, size(a.RR, 1))
+    est = something(c.estimator, PairwiseCensored())
+    days = a.days
+    U = Blocks.pit(a; ties=c.ties, rng=ctx.rng, resolution=c.resolution)[:, days]
+    X, pdry = _latent_values(U, a.wet[:, days], a.pdry[:, days], c.clamp)
+    threshold = quantile.(Normal(), pdry)
+    maxdist = _maxdist(est, h)
+    pairs_u0, pairs_u = _near_pairs(h, maxdist)
+    npairs = (length(pairs_u0), length(pairs_u))
+    if c.estimator === nothing
+        m = c.structure
+        loglik = pairwise_loglikelihood(m, X, clamp.(threshold, -est.threshold_clamp, est.threshold_clamp), h;
+            maxdist, maxlag=est.maxlag, nchunks=est.nchunks)
+        return ConditionalFieldParams(m, h, c.lag; loglik, converged=true, iterations=0, npairs)
+    end
+    solver = _fit_option(est.solver === nothing ? Blocks.fit_solver(ctx) : est.solver, "solver")
+    adtype = _fit_option(est.adtype === nothing ? ADTypes.AutoForwardDiff() : est.adtype, "adtype")
+    m, info = fit_covariance(X, threshold, h, est.start; lower=est.lower, upper=est.upper, maxiters=est.maxiters, maxdist,
+        maxlag=est.maxlag, σ²=est.σ², threshold_clamp=est.threshold_clamp, solver, adtype, nchunks=est.nchunks,
+        return_info=true)
+    return ConditionalFieldParams(m, h, c.lag; info.loglik, info.converged, info.iterations, npairs, start=est.start)
+end
+
+# the solver or backend of a fit, or the error of one that was not saved
+function _fit_option(x, what)
+    x isa Blocks.Unsaved && throw(ArgumentError(
+        "the $what of the PairwiseCensored estimator was not saved with the generator ($(x.code)); " *
+        "pass it again, e.g. `PairwiseCensored(; $what = $(x.code))`"))
+    return x
+end
+
+# the level of the amount of a wet site with latent value `x`: the part of the law above its threshold that `x` reaches. A
+# site wet with a dry probability of 1 has its threshold clamped to 6 in the sampler.
+function _level(x, pdry)
+    p = pdry >= 1 ? cdf(Normal(), 6.0) : pdry
+    return (cdf(Normal(), x) - p) / (1 - p)
+end
+
+function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, ::ConditionalField,
+    θ::ConditionalFieldParams, s::Blocks.AmountSimData)
+    s.pdry === nothing && throw(ArgumentError("ConditionalField needs the dry probabilities of the occurrence"))
+    Y = s.O[:, s.M+1:end]
+    if s.noise isa AbstractMatrix{<:Real}
+        size(s.noise) == size(U) ||
+            throw(DimensionMismatch("the amount noise is $(size(s.noise)) for $(size(U, 1)) stations and $(size(U, 2)) days"))
+        X = s.noise
+    else
+        X = simulate_latent_field(s.noise isa AbstractRNG ? s.noise : rng, θ.structure, θ.distances, Y, s.pdry;
+            lag=θ.lag, regressions=θ.regressions)
+    end
+    for n in axes(U, 2), i in axes(U, 1)
+        U[i, n] = Y[i, n] ? _level(X[i, n], s.pdry[i, n]) : NaN
+    end
+    return U
+end
+
+Blocks.dependence_correlation(θ::ConditionalFieldParams; lag=0, kw...) = covariance(θ.structure, θ.distances, lag)
+
+Blocks.cov!(C, m::GneitingMatern, θ, h; lag::Integer=0, vars=nothing) = copyto!(C, covariance(m, h, lag))
+
+# one step of the sampler: the day `x` given the `past` days (columns, the most recent first) within `lower` and `upper`
+function Blocks.draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, θ::ConditionalFieldParams, past::AbstractMatrix{<:Real};
+    lower=fill(-Inf, length(x)), upper=fill(Inf, length(x)))
+    m = min(size(past, 2), θ.lag)
+    W, Σ = θ.regressions[m+1]
+    μ = W * vec(past[:, 1:m])
+    x .= vec(TruncatedMVN.sample(rng, TruncatedMVNormal(μ, Σ, lower, upper), 1))
+    return x
+end

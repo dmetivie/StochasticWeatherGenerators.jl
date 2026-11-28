@@ -178,4 +178,71 @@
         @test fit == ST.fit_covariance(X, quantile.(Normal(), cp.pdry[:, days]), cp.h, ST.COV_START;
             lower = ST.COV_LOWER, upper = ST.COV_UPPER, maxiters = 5, solver = LBFGS())
     end
+
+    # ---------------------------------------------------------------- the fit of a ConditionalField on hand-made data
+    # `D` sites 0.3° apart, `N` days, wet with probability `p` (amounts of at least 0.1), all in regime 1 with Gamma margins
+    function protocol_data(D, N; seed = 1, p = 0.4, days = 1:N, wetmask = identity)
+        rng = Xoshiro(seed)
+        Y = wetmask(rand(rng, D, N) .< p)
+        R = ifelse.(Y, 0.1 .+ rand(rng, Gamma(2.0, 3.0), D, N), 0.0)
+        pdry = fill(NaN, D, N)
+        pdry[:, days] .= 1 - p
+        dts = Date(2001, 1, 1) .+ Day.(0:N-1)
+        wd = SWGC.WeatherData((RR = R,), dts; stations = collect(1:D), coords = (LAT = 47.0 .+ 0.3 .* (1:D), LON = fill(2.0, D)))
+        ctx = Blocks.FitContext(wd; name = :RR, z = ones(Int, N), K = 1, solver = LBFGS(), rng = Xoshiro(3))
+        return (; wd, ctx, Y, R, pdry, days, n2t = ctx.n2t)
+    end
+    amount_data(d; pdry = d.pdry, R = d.R, Y = d.Y, days = d.days, n2t = d.n2t) = Blocks.AmountFitData(R, BitMatrix(Y), days, pdry,
+        ones(Int, size(R, 2)), n2t, 1, 366, nothing, nothing, (laws = fill(Gamma(2.0, 3.0), 1, 366, size(R, 1)), expmix = nothing, mixtures = nothing))
+    quick = ConditionalField(GneitingMatern; estimator = PairwiseCensored(solver = LBFGS(), maxiters = 10,
+        start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]))
+    fitfield(d; kw...) = Blocks.fit_amount_dependence(quick, d.ctx, amount_data(d; kw...))
+
+    @testset "the field on a few days, one site, a site never wet" begin
+        for (D, N) in ((4, 5), (4, 1), (1, 30), (1, 5))
+            θ = fitfield(protocol_data(D, N))
+            @test θ isa ST.ConditionalFieldParams && isfinite(θ.loglik) && size(θ.distances) == (D, D)
+            @test θ.lag == 10 && length(θ.regressions) == 11
+        end
+        # a field of one site has lagged pairs of the site with itself only
+        @test fitfield(protocol_data(1, 30)).npairs == (0, 1)
+        # a site that is never wet, and days without a wet site
+        d = protocol_data(4, 40; wetmask = Y -> (Y[1, :] .= false; Y[:, 10:14] .= false; Y))
+        θ = fitfield(d)
+        @test isfinite(θ.loglik) && all(isfinite, [θ.structure.c, θ.structure.a, θ.structure.ν])
+        # nothing wet at all: no term, so no change from the start
+        θ0 = fitfield(protocol_data(4, 20; wetmask = Y -> falses(size(Y))))
+        @test θ0.loglik == 0.0 && θ0.npairs[1] > 0 && θ0.structure.c == 280.0
+    end
+
+    @testset "a window of days within the data" begin
+        d = protocol_data(4, 60; days = 11:50)
+        cut = protocol_data(4, 60)
+        @test fitfield(d).npairs == fitfield(cut).npairs
+        # the days outside the window do not enter, as when they are cut out
+        θ = fitfield(d)
+        dcut = amount_data(d; R = d.R[:, 11:50], Y = d.Y[:, 11:50], pdry = d.pdry[:, 11:50], days = 1:40, n2t = d.n2t[11:50])
+        @test θ.structure == Blocks.fit_amount_dependence(quick, d.ctx, dcut).structure
+    end
+
+    @testset "dry probabilities of 0 and 1" begin
+        d = protocol_data(4, 40; wetmask = Y -> (Y[2, 6:10] .= true; Y))
+        pd = copy(d.pdry)
+        pd[1, 1:5] .= 0.0
+        pd[2, 6:10] .= 1.0
+        # 5 wet site-days have no room above their threshold: the dry probability is lowered in the latent field
+        θ = @test_logs (:warn, r"5 wet site-days have a dry probability") match_mode = :any fitfield(d; pdry = pd)
+        @test isfinite(θ.loglik) && all(isfinite, [θ.structure.c, θ.structure.a, θ.structure.α, θ.structure.ν])
+        # the rebuild of a wet site with a dry probability within 1e-12 of 1
+        U = fill(0.5, 2, 3)
+        wet = Bool[1 0 1; 1 1 0]
+        pdry = [0.3 0.9 1.0; 1 - 1e-13 0.2 0.5]
+        X, pd2 = @test_logs (:warn, r"2 wet site-days") ST._latent_values(U, wet, pdry, 1e-6)
+        @test pd2[1, 3] == 1 - 1e-10 && pd2[2, 1] == 1 - 1e-10 && pd2[1, 2] == 0.9 && pdry[1, 3] == 1.0
+        @test X[wet] == [quantile(Normal(), pd2[i] + (1 - pd2[i]) * 0.5) for i in findall(wet)] && all(isnan, X[.!wet])
+        # elsewhere it is the arithmetic of `latent_field`
+        pdry3 = [0.3 0.9 0.4; 0.5 0.2 0.5]
+        X3, pd3 = @test_nowarn ST._latent_values(U, wet, pdry3, 1e-6)
+        @test pd3 == pdry3 && isequal(X3, ST.latent_field(fill(0.5, 2, 3), wet, ones(Int, 3), ones(Int, 3), pdry3, fill(Uniform(0, 1), 1, 2, 1)))
+    end
 end

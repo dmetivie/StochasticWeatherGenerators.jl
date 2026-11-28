@@ -7,14 +7,20 @@ It follows the rain model of the `HMM_Spatial_codepaper` repository and extends 
 
 ```julia
 using StochasticWeatherGenerators, StochasticWeatherGeneratorsSpaceTime
+using OptimizationOptimJL: LBFGS, NelderMead
+
+margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
+                                              additional_loss = CurveTarget(:κ)); at = 1.0)
+field = ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS()))
+swg = fit(data, RegimeHMM(K = 4, RR = Rain(amount = margins, copula = field)); seed = 0)
 ```
 
-- **Covariance.** `GneitingMatern(σ², c, a, α, β, δ, ν)` is the space-time covariance of the latent field, and
-  `covariance(model, distances, lag)` its matrix between sites `lag` days apart.
-- **Field.** `simulate_latent_field` draws the field given which sites are wet and their dry probabilities, and
-  `rain_amounts` and `latent_field` map the field to the amounts and back through the margins.
-- **Fit.** `pairwise_loglikelihood` is the pairwise censored likelihood of the field and `fit_covariance` maximizes it with
-  an Optimization.jl solver.
-
-The code mirrors `david_proj/gaussian_field.jl` of the codepaper repository (`gaussian_field.jl` here, with the changes marked
-`# SWG:`), and the test suite compares it with the codepaper's outputs in `test/reference/codepaper`.
+- **The dependence.** `ConditionalField` is a `copula` of a `Rain` block with a `Spliced` or `Mixture` amount. A site is wet when
+  its latent value is above `Φ⁻¹(pdry)`, `pdry` being the dry probability of the occurrence given the previous days, and a day
+  is drawn given its `lag` previous days. `ConditionalField(GneitingMatern(...))` freezes the covariance.
+- **The estimator.** `PairwiseCensored` maximizes the pairwise censored likelihood of the latent field rebuilt from the amounts,
+  with the settings of the codepaper by default. Its sums run over a fixed number of chunks, so a fit does not depend on the
+  number of threads.
+- **Building blocks.** `GneitingMatern`, `covariance`, `simulate_latent_field`, `rain_amounts`, `latent_field`,
+  `pairwise_loglikelihood` and `fit_covariance` mirror `david_proj/gaussian_field.jl` of the codepaper repository, with the
+  changes marked `# SWG:`; the test suite compares them with the codepaper's outputs in `test/reference/codepaper`.
