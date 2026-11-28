@@ -1,0 +1,38 @@
+name = "StochasticWeatherGeneratorsSpaceTime"
+uuid = "4d62a1f8-ad29-404f-b528-67ced96004ba"
+version = "0.1.0"
+authors = ["David Métivier <david.metivier@inrae.fr>"]
+
+[workspace]
+projects = ["test"]
+
+[deps]
+ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
+BesselK = "432ab697-7a72-484f-bc4a-bc531f5c819b"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+Optimization = "7f7a1694-90dd-40f0-9382-eb1efda571ba"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
+StochasticWeatherGeneratorsBlocks = "5d2e8c4a-7b13-4f6e-a9d2-3c81f0b6e7a4"
+StochasticWeatherGeneratorsCore = "f9e87b90-698c-42a8-ad50-8a90f121d9fa"
+TruncatedMVN = "502039d7-87d7-456d-8cc8-96307cceeee2"
+
+[sources]
+StochasticWeatherGeneratorsBlocks = {path = "../StochasticWeatherGeneratorsBlocks"}
+StochasticWeatherGeneratorsCore = {path = "../StochasticWeatherGeneratorsCore"}
+
+[compat]
+ADTypes = "1"
+BesselK = "0.5"
+Distributions = "0.25"
+ForwardDiff = "0.10, 1"
+LinearAlgebra = "1.11"
+Optimization = "5"
+Random = "1.11"
+SpecialFunctions = "2"
+StochasticWeatherGeneratorsBlocks = "1.1"
+StochasticWeatherGeneratorsCore = "1"
+TruncatedMVN = "1.1"
+julia = "1.12"
