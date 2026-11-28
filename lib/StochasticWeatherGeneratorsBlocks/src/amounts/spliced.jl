@@ -106,6 +106,7 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
     solver = _solver(ctx)
     a, at, tail, nw, n2t = Float64(minimum(m.body)), m.at, m.tail, _nweight(m), ctx.n2t
     init = _init_coefficients(tail)
+    _tail_solver(tail, solver)        # a missing or unsaved solver is refused before the threads start
     ntail = length(init)
     stations = SWGC.stations(ctx.data)
     wet = [Int[n for n in F if RR[s, n] >= a && RR[s, n] > 0] for s in 1:D]

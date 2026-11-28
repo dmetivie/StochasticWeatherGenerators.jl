@@ -30,8 +30,26 @@ function _encode(m::SPSM.SmoothARPeriodicHMM)
     c = _hmm_coefs(m)
     return (hmm = (a = _hmm_a(m), A = c.A, B = c.B, T = m.nT, degrees = _hmm_degrees(m)),)
 end
-_encode(::SPSM.SmoothARPeriodicHMMSpatial) =
-    throw(ArgumentError("saving external spatial regimes is not available in this version"))
+function _encode(m::SPSM.SmoothARPeriodicHMMSpatial)
+    c = _spatial_parts(m)
+    deg = _hmm_degrees(m)
+    return (hmmspatial = (a = c.a, A = c.A, B = c.B, R = c.R, T = m.nT,
+        degrees = (A = deg.A, B = deg.B, R = _hmm_degree_R(m)), h = c.h, QMC_m = c.QMC_m),)
+end
+
+# a distribution of a registered family as its tag and parameters
+function _encode(d::UnivariateDistribution)
+    tag = _family_tag(Base.typename(typeof(d)).wrapper)
+    tag === nothing && throw(ArgumentError(
+        "the distribution $(nameof(typeof(d))) cannot be saved: register its family with `register_family`"))
+    return (distribution = tag, params = collect(Float64, params(d)))
+end
+
+function _spatial_hmm_from_plain(p)
+    T = Int(p.T)
+    return _new_spatial_hmm(Float64.(p.a), p.A, p.B, p.R, T, p.h; QMC_m = Int(p.QMC_m), basis_A = _trig(T, p.degrees.A),
+        basis_B = _trig(T, p.degrees.B), basis_R = _trig(T, p.degrees.R))
+end
 
 function _hmm_from_plain(p)
     return _hmm_build(Float64.(p.a), p.A, p.B, Int(p.T); basis_A = _trig(Int(p.T), p.degrees.A),
@@ -40,6 +58,9 @@ end
 
 # the `additional_loss` field: a helper as a tagged NamedTuple; anything else cannot be saved (D32)
 _encode_loss(::Nothing) = nothing
+_encode_loss(c::CurveTarget) = (additional_loss = "CurveTarget", name = c.name, target = c.target, scale = c.scale,
+    weights = c.weights)
+_encode(c::CurveTarget) = _encode_loss(c)
 function _encode_loss(f)
     _helper_name(f) === nothing && throw(ArgumentError(
         "a user additional_loss function cannot be saved; refit after loading, " *
@@ -53,8 +74,13 @@ function _decode(nt::NamedTuple)
     ks = keys(nt)
     ks == (:family,) && return _family(nt.family)
     ks == (:hmm,) && return _hmm_from_plain(nt.hmm)
+    ks == (:hmmspatial,) && return _spatial_hmm_from_plain(nt.hmmspatial)
+    ks == (:distribution, :params) && return _family(nt.distribution)(nt.params...)
+    ks == (:unsaved,) && return Unsaved(String(nt.unsaved))
     ks == (:sliceem,) && return _make_sliceem(nt.sliceem.window, nt.sliceem.n_random, nt.sliceem.dirichlet)
     if !isempty(ks) && first(ks) === :additional_loss
+        nt.additional_loss == "CurveTarget" &&
+            return CurveTarget(nt.name; target = nt.target, scale = nt.scale, weights = nt.weights)
         name = Symbol(nt.additional_loss)
         name in LOSS_HELPERS || throw(ArgumentError("unknown additional_loss helper $(repr(nt.additional_loss))"))
         name === :RidgePenalty && return _make_helper(name, nt.λ)
@@ -69,11 +95,12 @@ decode_field(x) = _decode(x)
 
 # spec types written field by field
 const _PLAIN_SPECS = Union{Occurrence,Mixture,Rain,Variable,Difference,MultisiteGaussian,MomentMatching,Regimes,
-    TwoStage,ProductGenerator}
+    TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,Spatial}
 
 function _encode_fields(x)
     names = fieldnames(typeof(x))
-    vals = ntuple(i -> names[i] === :additional_loss ? _encode_loss(getfield(x, i)) : _encode(getfield(x, i)),
+    vals = ntuple(i -> names[i] === :additional_loss ? _encode_loss(getfield(x, i)) :
+                       names[i] in _SOLVER_FIELDS ? encode_solver(getfield(x, i)) : _encode(getfield(x, i)),
         length(names))
     return NamedTuple{names}(vals)
 end
@@ -142,16 +169,32 @@ end
 # the coefficients of the models of each station and state, as arrays; the models are rebuilt from the spec of the block
 _coefmatrix(models) = reduce(hcat, (Array{Float64}(_coef(m)) for m in models))
 
+# the coefficients of the spliced amounts; the models and the laws are rebuilt from the spec of the block
+function SWGC.to_plain(x::SplicedParams)
+    return SWGC.to_plain(x, (weight = x.weight, tailcoef = x.tailcoef, pooled = x.pooled,
+        fallback = Int[i for kt in x.fallback for i in kt]))
+end
+function SWGC.from_plain(::Type{SplicedParams}, f::NamedTuple, v::VersionNumber)
+    fb = Vector{Int}(f.fallback)
+    return SplicedParams(Array{Float64,3}(f.weight), Matrix{Any}(undef, 0, 0), Array{Float64,3}(f.tailcoef),
+        f.pooled === nothing ? nothing : Matrix{Float64}(f.pooled), zeros(0, 0, 0), Array{Any,3}(undef, 0, 0, 0),
+        Tuple{Int,Int}[(fb[i], fb[i+1]) for i in 1:2:length(fb)])
+end
+
 function SWGC.to_plain(x::RainParams)
-    coefs = x.amounts === nothing ? nothing : cat((Array{Float64}(_coef(m)) for m in x.amounts)...; dims = 2)
-    shape = x.amounts === nothing ? nothing : size(x.amounts)
+    spliced = x.amounts isa SplicedParams
+    coefs = x.amounts === nothing ? nothing : spliced ? x.amounts :
+            cat((Array{Float64}(_coef(m)) for m in x.amounts)...; dims = 2)
+    shape = x.amounts === nothing || spliced ? nothing : size(x.amounts)
     return SWGC.to_plain(x, (occurrence = x.occurrence, amounts = coefs, amounts_size = shape, expmix = nothing,
         mixtures = nothing, copula = x.copula, amount_loglik = x.amount_loglik, amount_nobs = x.amount_nobs,
         amount_dof = x.amount_dof))
 end
 function SWGC.from_plain(::Type{RainParams}, f::NamedTuple, v::VersionNumber)
-    return RainParams(f.occurrence, f.amounts === nothing ? nothing : (coefs = f.amounts, size = Tuple(Int.(f.amounts_size))),
-        nothing, nothing, f.copula, f.amount_loglik, Int(f.amount_nobs), Int(f.amount_dof))
+    amounts = f.amounts === nothing || f.amounts isa SplicedParams ? f.amounts :
+              (coefs = f.amounts, size = Tuple(Int.(f.amounts_size)))
+    return RainParams(f.occurrence, amounts, nothing, nothing, f.copula, f.amount_loglik, Int(f.amount_nobs),
+        Int(f.amount_dof))
 end
 
 function SWGC.to_plain(x::AR1Params)
@@ -178,6 +221,12 @@ _finish(b, θ) = θ
 function _finish(b::Rain, θ::RainParams)
     θ.amounts === nothing && return θ
     T = 366
+    if θ.amounts isa SplicedParams
+        sp = θ.amounts
+        tails, p, laws = _spliced_caches(b.amount, sp.weight, sp.tailcoef, T)
+        return RainParams(θ.occurrence, SplicedParams(sp.weight, tails, sp.tailcoef, sp.pooled, p, laws, sp.fallback),
+            nothing, nothing, θ.copula, θ.amount_loglik, θ.amount_nobs, θ.amount_dof)
+    end
     coefs, (D, K) = θ.amounts.coefs, θ.amounts.size
     template = _mixture_start(b.amount, T)
     amounts = Matrix{Any}(undef, D, K)
@@ -231,6 +280,12 @@ SWGC.from_plain(::Type{FittedBlock}, f::NamedTuple, v::VersionNumber) =
     FittedBlock(f.spec, _finish(f.spec, f.θ), f.loglik, Int(f.dof), Int(f.nobs))
 # the types that `save_generator` may write
 function _register_types()
+    for D in (Uniform, EGPD, Bernoulli)
+        register_family(D)
+    end
+    for T in (Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, Spatial, SplicedParams, Unsaved)
+        SWGC.register_type(T)
+    end
     for T in (Occurrence, Mixture, Rain, Variable, Difference, MultisiteGaussian, Monthly, AR1, Unstructured,
             PairwiseRank, PearsonResiduals, MomentMatching, NoRegimes, Regimes, FrozenRegimes, TwoStage, Viterbi, BIC,
             BaumWelch, ProductGenerator, ProductParams, FittedBlock, FittedRegimes, OccurrenceParams, RainParams,

@@ -144,12 +144,16 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         @test err isa ArgumentError && occursin("load package", err.msg)
     end
 
-    @testset "spatial regimes cannot be saved" begin
+    @testset "spatial regimes round-trip" begin
         rng = Random.Xoshiro(2)
         sp = SPSM.SmoothARPeriodicHMMSpatial(fill(0.5, 2), 0.5 .* randn(rng, 2, 1, 3), 0.8 .* randn(rng, 2, 3, 2, 3),
             randn(rng, 2, 3), 366, [0.0 1 2; 1 0 1; 2 1 0]; QMC_m = 5)
-        err = try B._encode(sp); nothing catch e; e end
-        @test err isa ArgumentError && occursin("spatial regimes", err.msg)
+        rt = B._decode(SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(B._encode(sp))))))
+        @test rt isa SPSM.SmoothARPeriodicHMMSpatial
+        for name in (:A, :p, :R)
+            @test isapprox(SPSM.curve(rt, name), SPSM.curve(sp, name); rtol = 1e-12)
+        end
+        @test rt.stored.QMC_m == 5 && rt.stored.h == sp.stored.h && rt.stored.a == sp.stored.a
     end
 
 end

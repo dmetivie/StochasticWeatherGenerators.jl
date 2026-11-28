@@ -33,15 +33,17 @@ function _regime_readout(f, g, name::Symbol)
 end
 
 """
-    correlation(g, v; regime = nothing, month = nothing)
+    correlation(g, v; regime = nothing, month = nothing, lag = 0)
 
 Return the station correlation matrix used for variable `v`, of regime `regime` or month `month` when the dependence is
-grouped by them.
+grouped by them, and at time `lag` for a dependence in time.
 """
-function SWGC.correlation(g::_ProductFit, v; regime = nothing, month = nothing)
+function SWGC.correlation(g::_ProductFit, v; regime = nothing, month = nothing, lag::Integer = 0)
     fb = g[v]
     cop = _dependence_of(fb.θ)
     cop === nothing && throw(ArgumentError("the block of $v has no dependence between stations"))
+    cop isa GaussianDependenceParams || return dependence_correlation(cop; regime, month, lag)
+    lag == 0 || not_available("correlation(…; lag = $lag) of a Gaussian dependence")
     idx = if cop.by === :regime
         regime === nothing && throw(ArgumentError(
             "the correlation of $v is grouped by regime: pass `regime = k` in 1:$(length(cop.used))"))
@@ -124,7 +126,8 @@ end
 Return the seasonal curve of parameter `par` of the block of `var` at `station`: a vector of length T for one `regime`,
 else a K×T matrix.
 
-Rain has `:p` (keyword `h`), `:α` and `:θ` (keyword `component`); a Variable has `:μ`, `:ρ`, `:σ`; a Difference has `:α`,
+Rain has `:p` (keyword `h`), `:α` and `:θ` (keyword `component`) of a mixture or `:splice` and the parameters of the tail
+of a spliced amount; a Variable has `:μ`, `:ρ`, `:σ`; a Difference has `:α`,
 `:θ` and `:ρ`.
 """
 function curve(g::_ProductFit, var::Symbol, par::Symbol; station, regime = :, history::Bool = false, h::Integer = 1,
@@ -154,7 +157,17 @@ function _curve_of(b::Difference, θ::DifferenceParams, par::Symbol, s, h, compo
     return Matrix{Float64}((par === :α ? θ.shape : par === :θ ? θ.scale : θ.ρ)[:, :, s])
 end
 
+# the K×T curve of a tail parameter of a spliced amount at station index `s`
+_tail_curve(sp::SplicedParams, par::Symbol, s::Int) =
+    Matrix{Float64}(reduce(vcat, [SPSM.curve(sp.tails[k, s], par) for k in axes(sp.tails, 1)]))
+
 function _curve_of(b::Rain, θ::RainParams, par::Symbol, s, h, component)
+    if b.amount isa Spliced && θ.amounts isa SplicedParams
+        tailnames = _family_names(b.amount.tail.family)
+        par in (:p, :splice, tailnames...) || _bad_parameter(b, par, (:p, :splice, tailnames...))
+        par === :splice && return Matrix{Float64}(θ.amounts.p[:, :, s])
+        par === :p || return _tail_curve(θ.amounts, par, s)
+    end
     par in (:p, :α, :θ) || _bad_parameter(b, par, (:p, :α, :θ))
     if par === :p
         P = θ.occurrence.P
@@ -162,7 +175,6 @@ function _curve_of(b::Rain, θ::RainParams, par::Symbol, s, h, component)
         return Matrix{Float64}(P[:, s, h, :])
     end
     θ.amounts === nothing && throw(ArgumentError("this Rain block has no amounts"))
-    b.amount isa Spliced && not_available("curve(…, $(repr(par))) of a Spliced amount")
     C = length(b.amount.families)
     1 <= component <= C || throw(ArgumentError("component must be in 1:$C, got $component"))
     if θ.expmix !== nothing
@@ -193,7 +205,18 @@ function _loss_blocks(g)
     return names
 end
 
+# names of the blocks whose likelihood is composite
+_composite_blocks(g) = String[string(name) for (name, fb) in pairs(SWGC.params(g).blocks) if SWGC.likelihood_kind(fb.spec) === :composite]
+
+function _check_composite(g)
+    names = _composite_blocks(g)
+    isempty(names) || throw(ArgumentError("aic/bic are not valid for the composite likelihood of block $(first(names)) " *
+                                          "(CLIC is reserved)"))
+    return nothing
+end
+
 function _check_additional_loss(g)
+    _check_composite(g)
     h = SWGC.fitinfo(g).history
     (h isa NamedTuple && get(h, :additional_loss, false) === true) || return nothing
     throw(ArgumentError("aic/bic are not available when a block or the regimes use additional_loss " *

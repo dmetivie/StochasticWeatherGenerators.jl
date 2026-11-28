@@ -111,8 +111,14 @@
         sims = SWGC.simulate(g, dts[n+1]:Day(1):dts[n+20]; nsim = 2, seed = 3, past = w[dts[n]:Day(1):dts[n]],
             given = (regime = rand(rng, 1:K, 20),))
         @test size(sims[:RO]) == (3, 20, 2) && all(x -> x in (0.0, 1.0), sims[:RO])
-        err = try SWGC.save_generator(IOBuffer(), g); nothing catch e; e end
-        @test err isa ArgumentError && occursin("spatial regimes", err.msg)
+        # the spatial HMM is saved with the generator, which simulates the same after loading
+        io = IOBuffer()
+        SWGC.save_generator(io, g)
+        g2 = SWGC.load_generator(IOBuffer(String(take!(io))))
+        given = (regime = rand(Random.Xoshiro(7), 1:K, 20),)
+        past2 = w[dts[n]:Day(1):dts[n]]
+        @test SWGC.simulate(g2, dts[n+1]:Day(1):dts[n+20]; nsim = 2, seed = 3, past = past2, given)[:RO] ==
+              SWGC.simulate(g, dts[n+1]:Day(1):dts[n+20]; nsim = 2, seed = 3, past = past2, given)[:RO]
         d = SWGC.decode(g, w; rng = Random.Xoshiro(1))
         @test length(d.regime) == n - 1 && all(in(1:K), d.regime)
         # stations in another order than the data cannot use the spatial emission

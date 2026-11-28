@@ -212,6 +212,11 @@ end
 Base.show(io::IO, R::FittedRegimes) =
     print(io, "FittedRegimes(", R.K, " regimes, ", length(R.path), " days, ", nameof(typeof(R.source)), ")")
 
+# two spatial emission HMMs are equal when their coefficients, data, initial law and period are
+_eq(a::SPSM.SmoothARPeriodicHMMSpatial, b::SPSM.SmoothARPeriodicHMMSpatial) =
+    a.nT == b.nT && _spatial_parts(a) == _spatial_parts(b) && _hmm_degrees(a) == _hmm_degrees(b) &&
+    _hmm_degree_R(a) == _hmm_degree_R(b)
+
 # two trigonometric emission HMMs are equal when their coefficients, initial law and period are
 _eq(a::SPSM.SmoothARPeriodicHMM, b::SPSM.SmoothARPeriodicHMM) =
     a.nT == b.nT && _hmm_coefs(a) == _hmm_coefs(b) && _hmm_a(a) == _hmm_a(b) && _hmm_degrees(a) == _hmm_degrees(b)

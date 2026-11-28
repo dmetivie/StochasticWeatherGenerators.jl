@@ -72,6 +72,14 @@ function _spatial_distances(sp::Spatial, data)
     return sp.distances
 end
 
+# the spatial HMM that starts the EM: the independent fit `ind` with the range `sp.R0` and a range curve of degree `dR`
+function _spatial_start(ind, K::Int, T::Int, h::AbstractMatrix, sp::Spatial, dR::Int)
+    c = _hmm_coefs(ind)
+    θR = [j == 1 ? log(sp.R0) : 0.0 for _ in 1:K, j in 1:2dR+1]
+    return _new_spatial_hmm(fill(1 / K, K), c.A, c.B, θR, T, h; QMC_m = sp.QMC_m, basis_A = ind.basis_A,
+        basis_B = ind.basis_B, basis_R = _trig(T, dR))
+end
+
 """
     fit_occurrences(rng, src::Regimes, sp::Spatial, occ::Occurrence, Y, Ypast, n2t, h, T; solver)
 
@@ -82,6 +90,7 @@ function fit_occurrences(rng::AbstractRNG, src::Regimes, sp::Spatial, occ::Occur
         Ypast::AbstractMatrix{Bool}, n2t::AbstractVector{<:Integer}, h::AbstractMatrix, T::Integer; solver)
     K, D, M = src.K, size(Y, 1), occ.memory
     dR = something(sp.season, src.season)
+    _check_saved_solver(sp.solver, "Spatial")
     ind = nothing
     if src.init isa SPSM.SmoothARPeriodicHMMSpatial
         m = src.init
@@ -94,10 +103,7 @@ function fit_occurrences(rng::AbstractRNG, src::Regimes, sp::Spatial, occ::Occur
     else
         init = _regimes_start(rng, src, K, D, T, M, occ, Y, n2t, Ypast)
         ind = _fit_hmm(init, Y; n2t, past = (; Y = Ypast), solver, src.em..., additional_loss = src.additional_loss)
-        c = _hmm_coefs(ind.model)
-        θR = [j == 1 ? log(sp.R0) : 0.0 for _ in 1:K, j in 1:2dR+1]
-        start = _new_spatial_hmm(fill(1 / K, K), c.A, c.B, θR, T, h; QMC_m = sp.QMC_m, basis_A = ind.model.basis_A,
-            basis_B = ind.model.basis_B, basis_R = _trig(T, dR))
+        start = _spatial_start(ind.model, K, T, h, sp, dR)
     end
     spatial = _fit_spatial_hmm(start, Y; n2t, past = (; Y = Ypast), solver = something(sp.solver, solver),
         maxiter = sp.maxiter, tol = sp.tol, robust = sp.robust, tdist = sp.tdist, QMC_E = sp.QMC_E,

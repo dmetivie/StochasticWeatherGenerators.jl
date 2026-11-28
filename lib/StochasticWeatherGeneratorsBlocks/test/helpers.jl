@@ -92,3 +92,39 @@ function fixture_sim()
     end
     return (dates = dts, z = z, col = col)
 end
+
+# ---------------------------------------------------------------- the codepaper fixtures (test/reference/codepaper)
+
+const CPFIX = normpath(@__DIR__, "..", "..", "..", "test", "reference", "codepaper", "fixtures")
+
+cpfix(name) = JSON.parsefile(joinpath(CPFIX, name))
+
+# an array of a fixture, `null` as NaN
+fixarray(d) = reshape(Float64[x === nothing ? NaN : x for x in d["data"]], Tuple(d["size"])...)
+
+# the synthetic data of the codepaper: 6 stations, the first day is the day before the window
+function codepaper_data()
+    f = CSV.File(joinpath(CPFIX, "data.csv"))
+    dts = sort(unique(f.DATE))
+    D = length(unique(f.STAID))
+    RR = zeros(D, length(dts))
+    z = zeros(Int, length(dts))
+    for r in f
+        j = Dates.value(r.DATE - first(dts)) + 1
+        RR[r.STAID, j] = r.RR
+        r.STAID == 1 && (z[j] = r.z)
+    end
+    days = dts[2:end]
+    wd = WeatherData((RR = RR[:, 2:end],), days; stations = collect(1:D))
+    meta = cpfix("meta.json")
+    return (wd = wd, z = z[2:end], past = (RR = RR[:, 1:1],), RR = RR[:, 2:end], Ypast = RR[:, 1:1] .> 0,
+        Y = RR[:, 2:end] .> 0, dates = days, n2t = Int[SWGC.period_index(SWGC.Leap366(), d) for d in days],
+        h = fixarray(meta["sites"]["h"]), meta = meta)
+end
+
+# the margins of the paper (§2 of the plan) with the settings of the fixtures: degree 2, 2000 iterations, 1000 pooled
+function codepaper_margins(; maxiters = 2000, pooled_maxiters = 1000, weight = SeasonalProbability(season = 2))
+    return Spliced(Uniform(0.1, 1.0),
+        Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters, pooled_maxiters,
+            additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)); at = 1.0, weight)
+end

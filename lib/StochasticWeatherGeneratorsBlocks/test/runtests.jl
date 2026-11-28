@@ -40,5 +40,8 @@ using .ToyBlocks
     include("spatial_fit.jl")
     include("amount_protocol.jl")
     include("pit.jl")
+    include("amounts_persistence.jl")
+    include("codepaper_margins.jl")
+    include("codepaper_regimes.jl")
     include("aqua.jl")
 end

@@ -177,6 +177,7 @@ end
 # the solver of the fit of `m`: its own, else the one of the fit, with the refusals of a missing or unsaved one
 function _tail_solver(m::Seasonal, fitsolver)
     _check_saved_solver(m.solver, "Seasonal($(nameof(m.family)))")
+    _check_saved_solver(m.adtype, "Seasonal($(nameof(m.family)))")
     if m.solver === nothing && derivative_free(m.family)
         throw(ArgumentError("Seasonal($(nameof(m.family))) has no derivative in its parameters: " *
                             "pass a derivative-free solver, e.g. `solver = NelderMead()`"))

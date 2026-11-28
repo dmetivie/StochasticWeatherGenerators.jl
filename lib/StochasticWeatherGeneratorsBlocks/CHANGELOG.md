@@ -39,6 +39,13 @@
 - `pit(d::AmountFitData; ties, rng, resolution)` and `pit(g, v[, data]; ties, rng, resolution)` return the probability
   integral transform of the wet amounts of a Rain block; `ties = :jitter` breaks the ties of rounded amounts of a
   `Spliced` body with `spread_small_amounts`.
+- Persistence: generators with `Spliced` amounts and with spatial regimes, learned or frozen, are saved and loaded (the
+  spatial HMM with its distances and quasi-Monte-Carlo budget). Solvers and automatic-differentiation backends of the
+  specs are saved as an `Unsaved("NelderMead()")` placeholder: a loaded generator simulates as usual and refitting it
+  throws until the solver is passed again. Distributions of `Uniform`, `EGPD` and `Bernoulli` and a `CurveTarget` are
+  saved as fields; generators saved without the regime emission load with independent stations.
+- Read-outs: `curve(g, v, :κ | :σ | :ξ | :splice; station)` for a spliced amount, `correlation(g, v; lag)` for a dependence
+  in time, and `aic`/`aicc`/`bic` refuse a block with a composite likelihood.
 
 ### Changed
 - `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.
