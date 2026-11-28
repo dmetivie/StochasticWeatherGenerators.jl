@@ -167,3 +167,18 @@ function _family_start(D::Type, c::Integer)
 end
 
 _solve_unconstrained(ℓ, u0, data; solver) = SPSM.solve_unconstrained(ℓ, u0, data; solver)
+
+# ---------------------------------------------------------------- spatial emission HMMs
+
+_new_spatial_hmm(a, θA, θB, θR, T::Integer, h; QMC_m::Integer, basis_A, basis_B, basis_R) =
+    SPSM.SmoothARPeriodicHMMSpatial(a, θA, θB, θR, T, h; QMC_m, basis_A, basis_B, basis_R)
+_is_spatial_hmm(m) = m isa SPSM.SmoothARPeriodicHMMSpatial
+# `rng` seeds the quasi-Monte-Carlo estimates of the E-steps, which makes the fit independent of the number of threads
+_fit_spatial_hmm(start, Y; n2t, past, solver, maxiter, tol, robust, tdist, QMC_E, maxiters_R, rng, additional_loss = nothing) =
+    SPSM.fit(SPSM.SeasonalFit, start, Y; n2t, past, solver, maxiter, tol, robust, tdist, QMC_E, maxiters_R, rng,
+        _aloss(additional_loss)...)
+# the trigonometric degree of the range curve of a spatial HMM
+_hmm_degree_R(m) = (SPSM.nbasis(m.basis_R) - 1) ÷ 2
+# the coefficients and the data of a spatial HMM: initial law, A, B, R, distances and quasi-Monte-Carlo budget
+_spatial_parts(m) = (a = copy(m.stored.a), A = Array{Float64}(_coef(m).A), B = Array{Float64}(_coef(m).B),
+    R = Array{Float64}(_coef(m).R), h = copy(m.stored.h), QMC_m = m.stored.QMC_m)

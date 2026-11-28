@@ -98,12 +98,20 @@ function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, ver
     cal = SWGC.calendar(data)
     n2t = Int[SWGC.period_index(cal, d) for d in dts[idx]]
     Ks = src.K isa Integer ? (src.K:src.K) : src.K
+    sp = src.emission
+    h = sp isa Spatial ? _spatial_distances(sp, data) : nothing
     fits = Any[]
+    independent = nothing
     for K in Ks
         rng = SWGC.stream(seed, :fit, "regimes/K=$K")
-        start = _regimes_start(rng, src, K, D, T, m, occ, Yfit, n2t, Ypast)
-        sf = _fit_hmm(start, Yfit; n2t, past = (; Y = Ypast), solver, maxiter = src.em.maxiter, tol = src.em.tol,
-            robust = src.em.robust, additional_loss = src.additional_loss)
+        if sp isa Spatial
+            out = fit_occurrences(rng, src, sp, occ, Yfit, Ypast, n2t, h, T; solver)
+            sf, independent = out.spatial, out.independent
+        else
+            start = _regimes_start(rng, src, K, D, T, m, occ, Yfit, n2t, Ypast)
+            sf = _fit_hmm(start, Yfit; n2t, past = (; Y = Ypast), solver, maxiter = src.em.maxiter, tol = src.em.tol,
+                robust = src.em.robust, additional_loss = src.additional_loss)
+        end
         push!(fits, (K = K, sf = sf))
     end
     nfit = size(Yfit, 2)
@@ -124,30 +132,55 @@ function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, ver
         perm = sortperm(w; rev = true)
         perm == 1:K || (model = _relabel(model, perm))
     end
-    ẑ = _viterbi(model, Yfit, Ypast; n2t)
+    ẑ = sp isa Spatial ? _viterbi(model, Yfit, Ypast; n2t, rng = SWGC.stream(seed, :fit, "regimes/viterbi")) :
+        _viterbi(model, Yfit, Ypast; n2t)
     pdates = Date.(dts[idx])
     clim, freq = _climatology(ẑ, pdates, K, T)
     hist = (converged = _converged(sf.history), iterations = _iterations(sf.history),
         loglikelihood = SWGC.loglikelihood(sf))
+    if sp isa Spatial
+        ih = independent === nothing ? nothing : (converged = _converged(independent.history),
+            iterations = _iterations(independent.history), loglikelihood = SWGC.loglikelihood(independent))
+        hist = merge(hist, (best_iteration = sf.history.best_iteration, logtots = Vector{Float64}(sf.history.logtots),
+            independent = ih))
+    end
     R = FittedRegimes(src, model, K, Array{Float64}(_hmm_A(model)), ẑ, pdates, ẑ, pdates, clim, freq,
         SWGC.loglikelihood(sf), SWGC.dof(sf), selection, occ.from === :regimes, hist)
     return R, idx
 end
 
-# relabel the regimes of an emission HMM by `perm`, re-referencing the transition coefficients (D19)
-function _relabel(model, perm::AbstractVector{<:Integer})
+# the transition coefficients `A` (K×(K-1)×nA) of the regimes relabelled by `perm`, referenced to the last new regime
+function _rereference(A::AbstractArray{<:Real,3}, perm::AbstractVector{<:Integer})
     K = length(perm)
-    c, a = _hmm_coefs(model), _hmm_a(model)
-    nA = size(c.A, 3)
+    nA = size(A, 3)
     full = zeros(K, K, nA)
-    full[:, 1:K-1, :] .= c.A
+    full[:, 1:K-1, :] .= A
     A′ = zeros(K, K - 1, nA)
     for i in 1:K, j in 1:K-1
         A′[i, j, :] = full[perm[i], perm[j], :] .- full[perm[i], perm[K], :]
     end
-    new = _hmm_build(a[perm], A′, c.B[perm, :, :, :], model.nT; basis_A = model.basis_A, basis_B = model.basis_B)
+    return A′
+end
+
+# relabel the regimes of an emission HMM by `perm`, re-referencing the transition coefficients (D19)
+function _relabel(model, perm::AbstractVector{<:Integer})
+    c, a = _hmm_coefs(model), _hmm_a(model)
+    new = _hmm_build(a[perm], _rereference(c.A, perm), c.B[perm, :, :, :], model.nT; basis_A = model.basis_A,
+        basis_B = model.basis_B)
     isapprox(_hmm_A(new), _hmm_A(model)[perm, perm, :]; rtol = 1e-10, atol = 1e-300) &&
         isapprox(_hmm_p(new), _hmm_p(model)[perm, :, :, :]; rtol = 1e-10, atol = 1e-300) ||
+        error("relabelling the regimes changed the model: this is a bug")
+    return new
+end
+
+# the same for a spatial HMM: the ranges follow their regimes
+function _relabel(model::SPSM.SmoothARPeriodicHMMSpatial, perm::AbstractVector{<:Integer})
+    c = _spatial_parts(model)
+    new = _new_spatial_hmm(c.a[perm], _rereference(c.A, perm), c.B[perm, :, :, :], c.R[perm, :], model.nT, c.h;
+        QMC_m = c.QMC_m, basis_A = model.basis_A, basis_B = model.basis_B, basis_R = model.basis_R)
+    isapprox(_hmm_A(new), _hmm_A(model)[perm, perm, :]; rtol = 1e-10, atol = 1e-300) &&
+        isapprox(_hmm_p(new), _hmm_p(model)[perm, :, :, :]; rtol = 1e-10, atol = 1e-300) &&
+        isapprox(SPSM.curve(new, :R), SPSM.curve(model, :R)[perm, :]; rtol = 1e-10, atol = 1e-300) ||
         error("relabelling the regimes changed the model: this is a bug")
     return new
 end

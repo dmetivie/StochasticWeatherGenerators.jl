@@ -57,6 +57,54 @@ function _check_distances(h)
     return Matrix{Float64}(h)
 end
 
+# the D×D distances of a spatial emission: those of the spec, else those of the coordinates of the data
+function _spatial_distances(sp::Spatial, data)
+    D = length(SWGC.stations(data))
+    if sp.distances === nothing
+        SWGC.coords(data) === nothing && throw(ArgumentError(
+            "Regimes(emission = Spatial()) needs the coordinates of the stations (the columns LAT and LON) " *
+            "or `Spatial(distances = …)`"))
+        return SWGC.distances(data)
+    end
+    size(sp.distances) == (D, D) || throw(ArgumentError(
+        "Spatial(distances = …) has size $(size(sp.distances)), but the data has $D stations: " *
+        "it must be the $D×$D matrix in the order of the stations"))
+    return sp.distances
+end
+
+"""
+    fit_occurrences(rng, src::Regimes, sp::Spatial, occ::Occurrence, Y, Ypast, n2t, h, T; solver)
+
+Return `(spatial, independent)`: the spatial HMM of the occurrences `Y` fitted by EM from the HMM with independent
+stations, and that HMM's fit (`nothing` when `src.init` is a spatial HMM).
+"""
+function fit_occurrences(rng::AbstractRNG, src::Regimes, sp::Spatial, occ::Occurrence, Y::AbstractMatrix{Bool},
+        Ypast::AbstractMatrix{Bool}, n2t::AbstractVector{<:Integer}, h::AbstractMatrix, T::Integer; solver)
+    K, D, M = src.K, size(Y, 1), occ.memory
+    dR = something(sp.season, src.season)
+    ind = nothing
+    if src.init isa SPSM.SmoothARPeriodicHMMSpatial
+        m = src.init
+        size(m)[1:3] == (K, D, T) && _hmm_memory(m) == M || throw(ArgumentError(
+            "init has $(size(m)[1]) regimes, $(size(m)[2]) stations and memory $(_hmm_memory(m)); " *
+            "Regimes(K = $K) on this data needs $K, $D and $M"))
+        c = _spatial_parts(m)
+        start = _new_spatial_hmm(c.a, c.A, c.B, c.R, T, h; QMC_m = sp.QMC_m, basis_A = m.basis_A, basis_B = m.basis_B,
+            basis_R = m.basis_R)
+    else
+        init = _regimes_start(rng, src, K, D, T, M, occ, Y, n2t, Ypast)
+        ind = _fit_hmm(init, Y; n2t, past = (; Y = Ypast), solver, src.em..., additional_loss = src.additional_loss)
+        c = _hmm_coefs(ind.model)
+        θR = [j == 1 ? log(sp.R0) : 0.0 for _ in 1:K, j in 1:2dR+1]
+        start = _new_spatial_hmm(fill(1 / K, K), c.A, c.B, θR, T, h; QMC_m = sp.QMC_m, basis_A = ind.model.basis_A,
+            basis_B = ind.model.basis_B, basis_R = _trig(T, dR))
+    end
+    spatial = _fit_spatial_hmm(start, Y; n2t, past = (; Y = Ypast), solver = something(sp.solver, solver),
+        maxiter = sp.maxiter, tol = sp.tol, robust = sp.robust, tdist = sp.tdist, QMC_E = sp.QMC_E,
+        maxiters_R = sp.maxiters_R, rng, additional_loss = src.additional_loss)
+    return (spatial = spatial, independent = ind)
+end
+
 """
     dry_probability(P, O, M, z, n2t; monthly = false)
 

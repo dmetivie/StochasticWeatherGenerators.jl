@@ -75,7 +75,9 @@ function SWGC.likelihood_kind(p::ProductGenerator)
         kind = _weakest(kind, SWGC.likelihood_kind(b))
     end
     K = _nregimes(p.regimes)
-    return K === 1 ? kind : _weakest(kind, :plugin)
+    kind = K === 1 ? kind : _weakest(kind, :plugin)
+    p.regimes isa Regimes && p.regimes.emission isa Spatial && (kind = _weakest(kind, :mc_noisy))
+    return kind
 end
 
 # the variables of the blocks and of their parents

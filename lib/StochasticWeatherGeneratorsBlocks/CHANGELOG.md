@@ -24,6 +24,13 @@
   iterations of the paper code. The functions of the paper code `rain_distributions`, `fit_egpd`, `fit_rain_margins`,
   `fit_small_rain_probability` and `MixedUniformEGPD` are in the module, not exported. `marginal` returns the cached
   `SplicedDistribution`.
+- Learned spatial regimes: `Regimes(K; emission = Spatial(…))` fits the HMM with independent stations from `init`, builds
+  the spatial HMM from it (initial range `R0`, ranges of the degree of the regimes unless `Spatial(season = …)`) and runs
+  the spatial EM with the quasi-Monte-Carlo estimates seeded from the stream of the fit, so that the result does not
+  depend on the number of threads. A `SmoothARPeriodicHMMSpatial` as `init` skips the independent stage. The regimes
+  are ordered by wetness with their ranges, decoded by the Viterbi path of the spatial HMM from the stream
+  `"regimes/viterbi"`, and reused as the spatial occurrence of the `Rain` block. `fitinfo(g).history.regimes` carries
+  `best_iteration`, `logtots` and `independent`, and `likelihood_kind` is `:mc_noisy`.
 
 ### Changed
 - `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.

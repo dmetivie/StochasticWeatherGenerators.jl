@@ -97,6 +97,8 @@ function _decode_data(g, data; rng = nothing)
         end
         model = _hmm_build(_hmm_a(R.hmm), Hc.A, B, 366; basis_A = R.hmm.basis_A, basis_B = occ.model.basis_B)
         ids = gids
+    elseif src isa Regimes
+        model, ids = R.hmm, gids      # learned spatial regimes: their HMM on the stations of the generator
     else
         (src isa FrozenRegimes && src.stations !== nothing) || throw(ArgumentError(
             "decoding with these regimes needs the stations of their HMM: pass `stations` to `Regimes(hmm, path; stations)`"))

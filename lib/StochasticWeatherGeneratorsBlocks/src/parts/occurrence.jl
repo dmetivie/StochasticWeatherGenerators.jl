@@ -88,7 +88,7 @@ function _reusable_model(R, ctx::FitContext, occ::Occurrence)
     (R === nothing || R.hmm === nothing) && return nothing
     src = R.source
     if src isa Regimes
-        return R.owns_occurrence ? (R.hmm, false) : nothing
+        return R.owns_occurrence ? (R.hmm, !_is_trig_hmm(R.hmm)) : nothing
     elseif src isa FrozenRegimes
         occ.from === :regimes || return nothing
         ids = String[string(s) for s in SWGC.stations(ctx.data)]

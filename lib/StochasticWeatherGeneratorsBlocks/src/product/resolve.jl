@@ -114,6 +114,13 @@ function _resolve_product(p::ProductGenerator, data)
              ", found $(length(rains)): $(join(rains, ", "))")))
         p.regimes.ref_station <= length(SWGC.stations(data)) || throw(ArgumentError(
             "ref_station = $(p.regimes.ref_station) but the data has $(length(SWGC.stations(data))) stations"))
+        if p.regimes.emission isa Spatial
+            _spatial_distances(p.regimes.emission, data)      # coordinates or distances of the right size
+            for name in rains
+                p.blocks[name].occurrence.season isa Integer || not_available(
+                    "Regimes(emission = Spatial()) with Occurrence(season = Monthly())")
+            end
+        end
         if K === nothing && p.regimes.additional_loss !== nothing
             throw(ArgumentError("a range of K is selected by BIC, which is not available with " *
                                 "Regimes(additional_loss = …); give one K"))
