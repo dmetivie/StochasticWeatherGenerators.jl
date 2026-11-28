@@ -35,3 +35,87 @@ Distributions.params(d::EGPD) = (d.carrier.ρ.untruncated.α, scale(d.gpd), shap
 # the parameters of the EGPD of a seasonal fit: κ and σ on the log scale, ξ on the logit scale
 SPSM.seasonal_family(::Type{EGPD}, basis) = SPSM.TimeVaryingFamily(EGPD,
     SPSM.ParamSpec(κ = basis => SPSM.LogLink(), σ = basis => SPSM.LogLink(), ξ = basis => SPSM.LogitLink()))
+
+"""
+    MixedUniformEGPD(p, tail, a, b)
+
+Return the law of a wet-day amount: uniform on `[a, b]` with probability `p`, `b + tail` otherwise.
+"""
+MixedUniformEGPD(p, tail, a, b) = SplicedDistribution(p, Uniform(a, b), tail, b)
+
+"""
+    egpd_family(T, degree)
+
+Return the `EGPD` family whose `κ`, `σ` and `ξ` are trigonometric polynomials of `degree` over a period `T`.
+"""
+egpd_family(T, degree) = SPSM.seasonal_family(EGPD, SPSM.TrigBasis(T, degree))
+
+"""
+    rain_distributions(θ, T; a, b)
+
+Return the K×D×T laws of the wet-day amount given by the coefficients `θ = (; p, κ, σ, ξ)`.
+"""
+function rain_distributions(θ, T; a, b)
+    K, D, n = size(θ.κ)
+    family = egpd_family(T, n ÷ 2)
+    design = SPSM.PeriodicDesign(family.spec, 1:T)
+    X = SPSM.design_matrix(SPSM.TrigBasis(T, n ÷ 2), 1:T)
+    tails = [SPSM.distributions(family, design, [θ.κ[k, s, :]; θ.σ[k, s, :]; θ.ξ[k, s, :]]) for k in 1:K, s in 1:D]
+    p = [logistic.(X * θ.p[k, s, :]) for k in 1:K, s in 1:D]
+    return [MixedUniformEGPD(p[k, s][t], tails[k, s][t], a, b) for k in 1:K, s in 1:D, t in 1:T]
+end
+
+"""
+    fit_small_rain_probability(r, t, T, degree; b)
+
+Return the coefficients of the probability that a wet-day amount is at most `b`, from amounts `r` seen on days `t`.
+
+It is the least squares fit of the logit of the daily proportions; days whose proportion is 0, 1 or undefined are left out.
+"""
+fit_small_rain_probability(r, t, T, degree; b) = _fit_weight(LogitLeastSquares(), r, t, T, degree; at = b)
+
+# the penalty of the paper code on κ, as a function of the linear predictor: the oracle of `CurveTarget(:κ)`
+function _κ_penalty(ηκ, Xκ, κc, w, penalty)
+    mul!(ηκ, Xκ, κc)
+    s = zero(eltype(ηκ))
+    @inbounds for t in eachindex(ηκ, w)
+        s += w[t] * (exp(ηκ[t]) - 1)^2
+    end
+    return s / penalty
+end
+
+"""
+    fit_egpd(y, t, θ0, T; maxiters, solver, penalty = 0.1)
+
+Return the coefficients `[κ; σ; ξ]` of the periodic `EGPD` fitted to the excesses `y` seen on days `t`.
+
+It minimizes the negative log-likelihood plus `Σₜ wₜ (κ(t) - 1)² / penalty`, `wₜ` the share of the excesses on day `t`,
+by the derivative-free `solver` from `θ0`.
+"""
+fit_egpd(y, t, θ0, T; maxiters, solver, penalty = 0.1) =
+    first(_fit_tail(Seasonal(EGPD; season = (length(θ0) ÷ 3 - 1) ÷ 2, solver, maxiters,
+        additional_loss = CurveTarget(:κ; target = 1.0, scale = penalty)), y, t, θ0, T; maxiters, solver))
+
+"""
+    fit_rain_margins(R, z, n2t, θ0; T, a, b, maxiters, solver)
+
+Return the coefficients `(; p, κ, σ, ξ)`, each K×D×n, of the margins fitted to the amounts `R` (D×N) in each state of `z`.
+
+A day is wet where `R ≥ a`. `θ0 = (; κ, σ, ξ)` starts the EGPD fits, and its size gives the number of states and the degree.
+"""
+function fit_rain_margins(R, z, n2t, θ0; T, a, b, maxiters, solver)
+    K, D, n = size(θ0.κ)
+    degree = n ÷ 2
+    state_idx = [findall(==(k), z) for k in 1:K]
+    θ = (p = zeros(K, D, n), κ = zeros(K, D, n), σ = zeros(K, D, n), ξ = zeros(K, D, n))
+    Threads.@threads for I in CartesianIndices((K, D))
+        k, s = Tuple(I)
+        wet = filter(i -> R[s, i] >= a, state_idx[k])
+        r, t = R[s, wet], n2t[wet]
+        θ.p[k, s, :] = fit_small_rain_probability(r, t, T, degree; b)
+        above = r .> b
+        u = fit_egpd(r[above] .- b, t[above], [θ0.κ[k, s, :]; θ0.σ[k, s, :]; θ0.ξ[k, s, :]], T; maxiters, solver)
+        θ.κ[k, s, :], θ.σ[k, s, :], θ.ξ[k, s, :] = @views u[1:n], u[n+1:2n], u[2n+1:3n]
+    end
+    return θ
+end

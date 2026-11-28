@@ -146,3 +146,93 @@ other loss is returned as it is.
 bind_loss(f, n2t, T) = f
 bind_loss(c::CurveTarget, n2t, T) = _BoundCurveTarget(c.name, c.target, c.scale,
     c.weights === :data ? length.(SPSM.group_by_time(n2t, T)) ./ max(length(n2t), 1) : fill(1 / T, T))
+
+# ---------------------------------------------------------------- fit of a seasonal family
+
+# the number of coefficients of parameter `name` of the family of `m`
+_ncoef_of(m::Seasonal, name::Symbol) = 2 * (m.season isa Integer ? m.season : m.season[name]) + 1
+
+# the value of a parameter on the scale of its link, for the coefficient that holds its mean level
+_link_start(::SPSM.LogLink, v) = log(v)
+_link_start(::SPSM.LogitLink, v) = logit(v)
+_link_start(::SPSM.IdentityLink, v) = v
+_link_start(link, v) = not_available("a Seasonal init with the link $(nameof(typeof(link)))")
+
+# the starting coefficients of a fit: constant curves from a NamedTuple, a given vector, or zeros
+function _init_coefficients(m::Seasonal)
+    spec = SPSM.seasonal_family(m.family, SPSM.ConstantBasis()).spec
+    names = SPSM.paramnames(spec)
+    total = sum(_ncoef_of(m, nm) for nm in names)
+    if m.init isa AbstractVector
+        length(m.init) == total || throw(ArgumentError(
+            "init has $(length(m.init)) coefficients, but Seasonal($(nameof(m.family)); season = $(m.season)) has $total"))
+        return Vector{Float64}(m.init)
+    elseif m.init === nothing
+        return zeros(total)
+    end
+    return Float64[c for (j, nm) in enumerate(names)
+                   for c in [_link_start(spec.links[j], m.init[nm]); zeros(_ncoef_of(m, nm) - 1)]]
+end
+
+# the solver of the fit of `m`: its own, else the one of the fit, with the refusals of a missing or unsaved one
+function _tail_solver(m::Seasonal, fitsolver)
+    _check_saved_solver(m.solver, "Seasonal($(nameof(m.family)))")
+    if m.solver === nothing && derivative_free(m.family)
+        throw(ArgumentError("Seasonal($(nameof(m.family))) has no derivative in its parameters: " *
+                            "pass a derivative-free solver, e.g. `solver = NelderMead()`"))
+    end
+    return m.solver === nothing ? fitsolver : m.solver
+end
+
+"""
+    _fit_tail(m::Seasonal, y, t, θ0, T; maxiters, solver) -> (coef, info)
+
+Fit the seasonal family of `m` by maximum likelihood to the values `y` seen at the period indices `t`, from the
+coefficients `θ0`, and return the coefficients and `(converged, iterations)`.
+
+`solver` is the one of the fit, used when `m` has none. Without values the coefficients stay at `θ0`.
+"""
+function _fit_tail(m::Seasonal, y::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, θ0::AbstractVector{<:Real},
+        T::Integer; maxiters::Integer, solver)
+    sv = _tail_solver(m, solver)
+    n = length(y)
+    n == 0 && return Vector{Float64}(θ0), (converged = true, iterations = 0)
+    m0 = SPSM.SmoothDistribution(m.family, T; K = 1, season = m.season, init = Vector{Float64}(θ0))
+    kw = merge((; maxiters), m.solve_kwargs)
+    if m.tolerance_scale === :sum
+        kw = merge(kw, (; g_abstol = get(m.solve_kwargs, :g_abstol, 1e-8) / n))
+        haskey(m.solve_kwargs, :abstol) && (kw = merge(kw, (; abstol = m.solve_kwargs.abstol / n)))
+    end
+    adtype = something(m.adtype, derivative_free(m.family) ? ADTypes.NoAutoDiff() : SPSM.default_adtype())
+    sf = SPSM.fit(SPSM.SeasonalFit, m0, y; n2t = t, solver = sv, adtype, solve_kwargs = kw,
+        _aloss(bind_loss(m.additional_loss, t, T))...)
+    coef = Vector{Float64}(SPSM.column(m0.family.spec, SPSM.coef(sf.model), 1))
+    return coef, (converged = _converged(sf.history), iterations = _iterations(sf.history))
+end
+
+"""
+    _fit_weight(estimator, r, t, T, d; at, solver) -> coefficients
+
+Return the coefficients of the trigonometric curve of degree `d` of the probability that an amount of `r`, seen at the
+period indices `t`, is at most `at`.
+"""
+function _fit_weight(::LogitLeastSquares, r::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, T::Integer, d::Integer;
+        at::Real, solver = nothing)
+    p = [count(i -> r[i] <= at, g) / length(g) for g in SPSM.group_by_time(t, T)]
+    keep = findall(x -> 0 < x < 1, p)
+    if isempty(keep)
+        @warn "no period index has amounts on both sides of $at: the probability of the body is constant"
+        return [logit(clamp(isempty(r) ? 0.5 : mean(r .<= at), 1e-6, 1 - 1e-6)); zeros(2d)]
+    end
+    return SPSM.design_matrix(SPSM.TrigBasis(T, d), keep) \ logit.(p[keep])
+end
+
+function _fit_weight(::MaximumLikelihood, r::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, T::Integer, d::Integer;
+        at::Real, solver)
+    start = _fit_weight(LogitLeastSquares(), r, t, T, d; at)
+    y = Float64.(r .<= at)
+    (all(==(1.0), y) || all(==(0.0), y)) && return start     # the maximum is at infinity
+    m0 = SPSM.SmoothDistribution(Bernoulli, T; K = 1, season = d, init = start)
+    m = _first(SPSM.fit_mle(m0, y; n2t = t, solver))
+    return Vector{Float64}(SPSM.column(m.family.spec, SPSM.coef(m), 1))
+end

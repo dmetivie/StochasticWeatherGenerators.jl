@@ -17,6 +17,13 @@
   `fit_solver`, with the data carriers `AmountFitData` and `AmountSimData`. `Rain(copula = x)` accepts any `x` with
   `amount_dependence(x) == true`.
 - `Unsaved` and `encode_solver`, the placeholder of a solver that is not saved with a generator.
+- Fit and simulation of `Spliced` amounts: one fit per station and regime, the probability of the body by
+  `LogitLeastSquares` or `MaximumLikelihood`, the tail by `Seasonal` from a pooled start (`pooled_maxiters`) or from
+  `init`, a cell with fewer than two wet amounts taking the fit of its station. `Seasonal(EGPD)` rescales the solver
+  tolerances to the sum of the log-likelihood (`tolerance_scale = :sum`), so that its Nelder-Mead fit follows the
+  iterations of the paper code. The functions of the paper code `rain_distributions`, `fit_egpd`, `fit_rain_margins`,
+  `fit_small_rain_probability` and `MixedUniformEGPD` are in the module, not exported. `marginal` returns the cached
+  `SplicedDistribution`.
 
 ### Changed
 - `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.

@@ -75,5 +75,87 @@ struct SplicedParams{M,L}
     fallback::Vector{Tuple{Int,Int}}
 end
 
-_fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange) =
-    _not_implemented("Spliced amounts", "C2")
+# the number of coefficients of the probability of the body and of the tail of `m`
+_nweight(m::Spliced) = 2m.weight.season + 1
+
+# the tail model of `m` over a period `T`, with the coefficients `coef` when given
+_tail_model(m::Spliced, T::Integer, coef = nothing) = coef === nothing ?
+    SPSM.SmoothDistribution(m.tail.family, T; K = 1, season = m.tail.season) :
+    SPSM.SmoothDistribution(m.tail.family, T; K = 1, season = m.tail.season, init = Vector{Float64}(coef))
+
+# the tail models, the probabilities of the body (K×T×D) and the laws (K×T×D) from the coefficients
+function _spliced_caches(m::Spliced, weight::Array{Float64,3}, tailcoef::Array{Float64,3}, T::Integer)
+    K, D = size(weight, 1), size(weight, 2)
+    fam = _tail_model(m, T).family
+    design = SPSM.PeriodicDesign(fam.spec, 1:T)
+    X = SPSM.design_matrix(SPSM.TrigBasis(T, m.weight.season), 1:T)
+    tails = [_tail_model(m, T, view(tailcoef, k, s, :)) for k in 1:K, s in 1:D]
+    tail_t = [SPSM.distributions(fam, design, Vector{Float64}(view(tailcoef, k, s, :))) for k in 1:K, s in 1:D]
+    p = Array{Float64}(undef, K, T, D)
+    for k in 1:K, s in 1:D
+        p[k, :, s] = logistic.(X * view(weight, k, s, :))
+    end
+    laws = [SplicedDistribution(p[k, t, s], m.body, tail_t[k, s][t], m.at) for k in 1:K, t in 1:T, s in 1:D]
+    return tails, p, laws
+end
+
+# fit of the amount part: the probability of the body and the tail of each station and regime on the wet days of `F`,
+# and the cached laws
+function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange)
+    D, K, T = size(RR, 1), ctx.K, ctx.T
+    solver = _solver(ctx)
+    a, at, tail, nw, n2t = Float64(minimum(m.body)), m.at, m.tail, _nweight(m), ctx.n2t
+    init = _init_coefficients(tail)
+    ntail = length(init)
+    stations = SWGC.stations(ctx.data)
+    wet = [Int[n for n in F if RR[s, n] >= a && RR[s, n] > 0] for s in 1:D]
+    nbelow = sum(count(n -> 0 < RR[s, n] < a, F) for s in 1:D)
+    nbelow > 0 && @warn "Rain $(ctx.name): $nbelow positive amount(s) below $a are left out of the amounts"
+    for s in 1:D
+        length(wet[s]) >= 2 || throw(ArgumentError(
+            "station $(stations[s]) has $(length(wet[s])) wet day(s): too few to fit amounts"))
+    end
+    # the tail fitted to the excesses over `at` of the amounts `r` seen at `t`, those with `above`
+    fit_tail(r, t, above, start, maxiters) =
+        first(_fit_tail(tail, r[above] .- at, t[above], start, T; maxiters, solver))
+    pooled = nothing
+    if tail.pooled_maxiters !== nothing
+        pooled = Matrix{Float64}(undef, D, ntail)
+        Threads.@threads for s in 1:D
+            r, t = RR[s, wet[s]], n2t[wet[s]]
+            pooled[s, :] = fit_tail(r, t, r .> at, init, tail.pooled_maxiters)
+        end
+    end
+    start(s) = pooled === nothing ? init : pooled[s, :]
+    cells = [Int[n for n in wet[s] if ctx.z[n] == k] for k in 1:K, s in 1:D]
+    weight, tailcoef = zeros(K, D, nw), zeros(K, D, ntail)
+    Threads.@threads for I in CartesianIndices((K, D))
+        k, s = Tuple(I)
+        length(cells[k, s]) < 2 && continue
+        r, t = RR[s, cells[k, s]], n2t[cells[k, s]]
+        weight[k, s, :] = _fit_weight(m.weight.estimator, r, t, T, m.weight.season; at, solver)
+        tailcoef[k, s, :] = fit_tail(r, t, r .> at, start(s), tail.maxiters)
+    end
+    # a cell with fewer than two wet amounts takes the fit of its station over all regimes (D10)
+    fallback = Tuple{Int,Int}[(k, s) for s in 1:D for k in 1:K if length(cells[k, s]) < 2]
+    allfit = Dict{Int,Tuple{Vector{Float64},Vector{Float64}}}()
+    for (k, s) in fallback
+        @warn "Rain $(ctx.name): regime $k has $(length(cells[k, s])) wet day(s) at station $(stations[s]); " *
+              "the amounts of all regimes are used for it"
+        if !haskey(allfit, s)
+            r, t = RR[s, wet[s]], n2t[wet[s]]
+            allfit[s] = (_fit_weight(m.weight.estimator, r, t, T, m.weight.season; at, solver),
+                pooled === nothing ? fit_tail(r, t, r .> at, init, tail.maxiters) : pooled[s, :])
+        end
+        weight[k, s, :], tailcoef[k, s, :] = allfit[s]
+    end
+    tails, p, laws = _spliced_caches(m, weight, tailcoef, T)
+    ll, nobs = 0.0, 0
+    for s in 1:D, k in 1:K
+        for n in cells[k, s]
+            ll += logpdf(laws[k, n2t[n], s], RR[s, n])
+        end
+        nobs += length(cells[k, s])
+    end
+    return SplicedParams(weight, tails, tailcoef, pooled, p, laws, fallback), ll, nobs, K * D * (nw + ntail)
+end

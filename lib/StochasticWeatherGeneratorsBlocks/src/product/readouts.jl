@@ -160,6 +160,7 @@ function _curve_of(b::Rain, θ::RainParams, par::Symbol, s, h, component)
         return Matrix{Float64}(P[:, s, h, :])
     end
     θ.amounts === nothing && throw(ArgumentError("this Rain block has no amounts"))
+    b.amount isa Spliced && not_available("curve(…, $(repr(par))) of a Spliced amount")
     C = length(b.amount.families)
     1 <= component <= C || throw(ArgumentError("component must be in 1:$C, got $component"))
     if θ.expmix !== nothing
@@ -236,6 +237,7 @@ function SWGC.bic_by(g::_ProductFit, by::Symbol; criterion::Symbol = :bic)
 end
 function marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
     θ = fb.θ
+    θ.amounts isa SplicedParams && return θ.amounts.laws[k, t, s]
     if θ.expmix !== nothing
         return MixtureModel(Exponential.(θ.expmix[2][:, t, k, s]), Categorical(θ.expmix[1][:, t, k, s]))
     end

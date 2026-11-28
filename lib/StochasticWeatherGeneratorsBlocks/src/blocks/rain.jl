@@ -74,9 +74,10 @@ function fit_block(b::Rain, ctx::FitContext)
     end
     RR = observations(ctx, ctx.name)
     amounts, ll, nobs, dof = _fit_amounts(b.amount, ctx, RR, F)
-    expmix, mixtures = _mixture_caches(amounts, b.amount.families, ctx.T)
+    expmix, mixtures = b.amount isa Mixture ? _mixture_caches(amounts, b.amount.families, ctx.T) : (nothing, nothing)
     cop = nothing
     if b.copula !== nothing
+        b.copula isa MultisiteGaussian || _not_implemented("the amount dependence $(nameof(typeof(b.copula)))", "C4")
         est = _estimator(b.copula, PairwiseRank())
         groups = _dependence_groups(b.copula.by, ctx.z, ctx.n2t, ctx.K)
         cop = _gaussian_params(b.copula, fit_dependence(b.copula, est, RR, RR .> 0, groups; rng = ctx.rng), ctx.K)
@@ -119,6 +120,11 @@ function simulate_block!(rng, out::BlockOutput, b::Rain, θ::RainParams, ctx::Bl
     return out
 end
 
+# the amount of station `s` in regime `k` at period index `t` at the level `u` of its law
+_amount_quantile(θ::RainParams, k::Int, t::Int, s::Int, u::Real) =
+    θ.expmix !== nothing ? _expmix_quantile(view(θ.expmix[1], :, t, k, s), view(θ.expmix[2], :, t, k, s), u) :
+    θ.mixtures !== nothing ? _quantile(θ.mixtures[k, t, s], u) : _quantile(θ.amounts.laws[k, t, s], u)
+
 function _simulate_amounts!(rng::AbstractRNG, RR::AbstractMatrix{Float64}, O::Matrix{Bool}, M::Int, θ::RainParams,
         ctx::BlockSimContext)
     D, L = size(RR)
@@ -137,10 +143,7 @@ function _simulate_amounts!(rng::AbstractRNG, RR::AbstractMatrix{Float64}, O::Ma
         end
         for s in 1:D
             if O[s, M+n]
-                u = cdf(Normal(), x[s])
-                RR[s, n] = θ.expmix !== nothing ?
-                    _expmix_quantile(view(θ.expmix[1], :, tn, k, s), view(θ.expmix[2], :, tn, k, s), u) :
-                    _quantile(θ.mixtures[k, tn, s], u)
+                RR[s, n] = _amount_quantile(θ, k, tn, s, cdf(Normal(), x[s]))
             else
                 RR[s, n] = 0.0
             end

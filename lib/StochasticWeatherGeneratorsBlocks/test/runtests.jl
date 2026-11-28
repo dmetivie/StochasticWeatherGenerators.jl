@@ -34,6 +34,8 @@ using .ToyBlocks
     include("openness.jl")
     include("monthly.jl")
     include("spliced.jl")
+    include("spliced_fit.jl")
+    include("spliced_rain.jl")
     include("spatial.jl")
     include("amount_protocol.jl")
     include("aqua.jl")
