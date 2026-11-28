@@ -105,19 +105,25 @@ function _reusable_model(R, ctx::FitContext, occ::Occurrence)
     return nothing
 end
 
+# the lags before the first day fitted, from the past or else the first `M` days, and the days fitted as an index range
+function _occurrence_lags(ctx::FitContext, name::Symbol, M::Int)
+    N = length(ctx.z)
+    pm = past_observations(ctx, name, M)
+    pm !== nothing && return Matrix{Bool}(pm .> 0), 1:N
+    N > M || throw(ArgumentError("the window has $N days: it needs more than the memory $M of the occurrence"))
+    return Matrix{Bool}(observations(ctx, name)[:, 1:M] .> 0), (M+1):N
+end
+
+# the part `key` of the noise given to a block, or `nothing`
+_noise_part(noise, key::Symbol) = noise === nothing ? nothing : get(noise, key, nothing)
+
 # fit of the occurrence part given the regimes in `ctx`; returns (parameters, days used as an index range)
 function _fit_occurrence(occ::Occurrence, ctx::FitContext)
     name = ctx.name
     N, K, T, M = length(ctx.z), ctx.K, ctx.T, occ.memory
     Y = Matrix{Bool}(observations(ctx, name) .> 0)
     D = size(Y, 1)
-    pm = past_observations(ctx, name, M)
-    if pm !== nothing
-        Ypast, F = Matrix{Bool}(pm .> 0), 1:N
-    else
-        N > M || throw(ArgumentError("the window has $N days: it needs more than the memory $M of the occurrence"))
-        Ypast, F = Y[:, 1:M], (M+1):N
-    end
+    Ypast, F = _occurrence_lags(ctx, name, M)
     Yf, zf, tf = Y[:, F], ctx.z[F], ctx.n2t[F]
     pwet = vec(mean(Yf; dims = 2))
     if occ.season isa Monthly
@@ -180,7 +186,7 @@ function _simulate_occurrence!(rng::AbstractRNG, O::Matrix{Bool}, occ::Occurrenc
     M = occ.memory
     L = ML - M
     z, t = ctx.z, ctx.n2t
-    noise = ctx.noise === nothing ? nothing : ctx.noise.occurrence
+    noise = _noise_part(ctx.noise, :occurrence)
     cop = θ.copula
     x = cop === nothing ? Float64[] : zeros(D)
     lag(s, n, i) = O[s, M+n-i]

@@ -246,3 +246,45 @@ function marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
     θ.mixtures === nothing && not_available("the marginal of a Rain block without amounts")
     return θ.mixtures[k, t, s]
 end
+
+# the regime path of the days of `wd` and the first day that has a regime, for the generator `g`: the training path, or
+# the decoded one for data that is given
+function _pit_regimes(g, wd, given::Bool)
+    N = length(SWGC.dates(wd))
+    SWGC.nregimes(g) === nothing && return ones(Int, N), 1
+    given || return copy(SWGC.params(g).regimes.path), 1
+    d = SWGC.decode(g, wd)
+    dts = collect(SWGC.dates(wd))
+    first_day = findfirst(==(first(d[1])), dts)
+    z = ones(Int, N)
+    z[first_day:end] = d[2]
+    return z, first_day
+end
+
+function pit(g::_ProductFit, v::Symbol, data = nothing; ties::Symbol = :none, rng::AbstractRNG = Random.default_rng(),
+        resolution::Real = 0.1)
+    fb = g[v]
+    b = fb.spec
+    (b isa Rain && b.amount !== nothing) || throw(ArgumentError("pit needs a Rain block with amounts, and $v is not one"))
+    prm = SWGC.params(g)
+    wd = data === nothing ? prm.training : _noise_past(g, data)
+    wd === nothing && throw(ArgumentError(
+        "the training data is not saved with the generator: pass the data to `pit(g, $(repr(v)), data)`"))
+    wd isa WeatherData || throw(ArgumentError("pit needs data: a WeatherData or a table, got a $(typeof(data))"))
+    gids = String[string(s) for s in SWGC.stations(g)]
+    dids = String[string(s) for s in SWGC.stations(wd)]
+    rows = Int[(i = findfirst(==(s), dids); i === nothing ? throw(ArgumentError("the data has no station $s")) : i) for s in gids]
+    X = wd[v][rows, :]
+    any(ismissing, X) && throw(ArgumentError("the data has missing values of $v: pit needs complete days"))
+    cal = SWGC.fitinfo(g).calendar
+    dts = collect(SWGC.dates(wd))
+    z, first_day = _pit_regimes(g, wd, data !== nothing)
+    θ = fb.θ
+    amounts = θ.amounts
+    RR = Matrix{Float64}(X)
+    N = length(dts)
+    d = AmountFitData(RR, BitMatrix(RR .> 0), first_day:N, fill(NaN, size(RR)), z,
+        Int[SWGC.period_index(cal, t) for t in dts], prm.regimes.K, SWGC.period(cal), b.amount, amounts,
+        (laws = amounts isa SplicedParams ? amounts.laws : nothing, expmix = θ.expmix, mixtures = θ.mixtures))
+    return (dates = dts, U = pit(d; ties, rng, resolution))
+end

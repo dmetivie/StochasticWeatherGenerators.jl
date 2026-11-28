@@ -77,12 +77,29 @@ function fit_block(b::Rain, ctx::FitContext)
     expmix, mixtures = b.amount isa Mixture ? _mixture_caches(amounts, b.amount.families, ctx.T) : (nothing, nothing)
     cop = nothing
     if b.copula !== nothing
-        b.copula isa MultisiteGaussian || _not_implemented("the amount dependence $(nameof(typeof(b.copula)))", "C4")
-        est = _estimator(b.copula, PairwiseRank())
-        groups = _dependence_groups(b.copula.by, ctx.z, ctx.n2t, ctx.K)
-        cop = _gaussian_params(b.copula, fit_dependence(b.copula, est, RR, RR .> 0, groups; rng = ctx.rng), ctx.K)
+        cop = fit_amount_dependence(b.copula, ctx, _amount_fit_data(b, ctx, RR, F, occ, amounts, expmix, mixtures))
     end
     return RainParams(occ, amounts, expmix, mixtures, cop, ll, nobs, dof)
+end
+
+# what a dependence of the amounts sees when it fits: the amounts, the days of the fit and, when it needs them, the dry
+# probabilities of the occurrence
+function _amount_fit_data(b::Rain, ctx::FitContext, RR::Matrix{Float64}, F::UnitRange{Int}, occ::OccurrenceParams, amounts,
+        expmix, mixtures)
+    D, N = size(RR)
+    pdry = fill(NaN, D, N)
+    if needs_pdry(b.copula)
+        M = b.occurrence.memory
+        any(isnan, occ.P) && throw(ArgumentError(
+            "the dependence $(nameof(typeof(b.copula))) needs the wet probabilities of the occurrence, " *
+            "which the regimes of this fit do not give"))
+        Ypast, _ = _occurrence_lags(ctx, ctx.name, M)
+        O = hcat(Ypast, Matrix{Bool}(RR[:, F] .> 0))
+        pdry[:, F] = dry_probability(occ.P, O, M, ctx.z[F], ctx.n2t[F]; monthly = occ.monthly)
+    end
+    laws = amounts isa SplicedParams ? amounts.laws : nothing
+    return AmountFitData(RR, BitMatrix(RR .> 0), F, pdry, ctx.z, ctx.n2t, ctx.K, ctx.T, b.amount, amounts,
+        (laws = laws, expmix = expmix, mixtures = mixtures))
 end
 
 SWGC.loglikelihood(::Rain, θ::RainParams) = θ.occurrence.loglik + θ.amount_loglik
@@ -103,7 +120,12 @@ function simulate_block!(rng, out::BlockOutput, b::Rain, θ::RainParams, ctx::Bl
     pm = pk === nothing ? nothing : ctx.past[pk]
     O = Matrix{Bool}(undef, D, M + L)
     _initial_lags!(rng, O, M, pm, oc.pwet)
-    if oc.delegate
+    occnoise = _noise_part(ctx.noise, :occurrence)
+    if occnoise isa AbstractMatrix{Bool}
+        size(occnoise) == (D, L) || throw(DimensionMismatch(
+            "the occurrence noise is $(size(occnoise)) for $D stations and $L days"))
+        O[:, M+1:end] = occnoise
+    elseif oc.delegate
         Ypast = O[:, 1:M]
         O[:, M+1:end] = _rand_emissions(rng, oc.model, ctx.z, ctx.n2t, Ypast)
     else
@@ -114,7 +136,20 @@ function simulate_block!(rng, out::BlockOutput, b::Rain, θ::RainParams, ctx::Bl
             Y[s, n] = O[s, M+n]
         end
     else
-        _simulate_amounts!(rng, Y, O, M, θ, ctx)
+        pdry = nothing
+        if needs_pdry(b.copula)
+            any(isnan, oc.P) && throw(ArgumentError(
+                "the dependence $(nameof(typeof(b.copula))) needs the wet probabilities of the occurrence, " *
+                "which the regimes of this generator do not give"))
+            pdry = dry_probability(oc.P, O, M, ctx.z, ctx.n2t; monthly = oc.monthly)
+            out.derived[:pdry] = pdry
+        end
+        U = fill(NaN, D, L)
+        simulate_amount_levels!(rng, U, b.copula, θ.copula,
+            AmountSimData(O, M, pdry, ctx.z, ctx.n2t, _noise_part(ctx.noise, :amount)))
+        for n in 1:L, s in 1:D
+            Y[s, n] = O[s, M+n] ? _amount_quantile(θ, ctx.z[n], ctx.n2t[n], s, U[s, n]) : 0.0
+        end
     end
     out.derived[:occurrence] = BitMatrix(O[:, M+1:end])
     return out
@@ -124,30 +159,3 @@ end
 _amount_quantile(θ::RainParams, k::Int, t::Int, s::Int, u::Real) =
     θ.expmix !== nothing ? _expmix_quantile(view(θ.expmix[1], :, t, k, s), view(θ.expmix[2], :, t, k, s), u) :
     θ.mixtures !== nothing ? _quantile(θ.mixtures[k, t, s], u) : _quantile(θ.amounts.laws[k, t, s], u)
-
-function _simulate_amounts!(rng::AbstractRNG, RR::AbstractMatrix{Float64}, O::Matrix{Bool}, M::Int, θ::RainParams,
-        ctx::BlockSimContext)
-    D, L = size(RR)
-    cop = θ.copula
-    noise = ctx.noise === nothing ? nothing : ctx.noise.amount
-    x = zeros(D)
-    for n in 1:L
-        k, tn = ctx.z[n], ctx.n2t[n]
-        any(view(O, :, M + n)) || (RR[:, n] .= 0.0; continue)
-        if noise !== nothing
-            copyto!(x, view(noise, :, n))
-        elseif cop !== nothing
-            draw!(rng, x, cop, group_index(cop, k, tn))
-        else
-            randn!(rng, x)
-        end
-        for s in 1:D
-            if O[s, M+n]
-                RR[s, n] = _amount_quantile(θ, k, tn, s, cdf(Normal(), x[s]))
-            else
-                RR[s, n] = 0.0
-            end
-        end
-    end
-    return RR
-end

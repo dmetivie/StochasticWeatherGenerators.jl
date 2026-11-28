@@ -52,11 +52,8 @@ Return the univariate marginal law of block `fb` at station index `s`, regime `k
 """
 function marginal end
 
-"""
-    pit(args...)
-
-Reserved: the probability integral transform of observations under a fitted block.
-"""
+# `pit` is defined for the amounts of a Rain block in `amounts/pit.jl` and `product/readouts.jl`; anything else is reserved
+function pit end
 pit(args...; kw...) = not_available("pit")
 
 # ---------------------------------------------------------------- distribution families

@@ -39,5 +39,6 @@ using .ToyBlocks
     include("spatial.jl")
     include("spatial_fit.jl")
     include("amount_protocol.jl")
+    include("pit.jl")
     include("aqua.jl")
 end

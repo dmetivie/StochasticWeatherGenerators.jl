@@ -131,6 +131,10 @@ function _resolve_product(p::ProductGenerator, data)
         occ.copula === nothing || K == 1 ||
             not_available("the Occurrence copula of block $name with regimes (K = $(something(K, "a range")))")
     end
+    for name in rains
+        b = p.blocks[name]
+        b.copula === nothing || check_amount_dependence(b.copula, b, data)
+    end
     blocks = map(b -> _with_independent(b, K), p.blocks)
     return ProductGenerator(p.regimes, blocks, p.estimation)
 end

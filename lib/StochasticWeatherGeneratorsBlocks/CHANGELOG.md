@@ -31,6 +31,14 @@
   are ordered by wetness with their ranges, decoded by the Viterbi path of the spatial HMM from the stream
   `"regimes/viterbi"`, and reused as the spatial occurrence of the `Rain` block. `fitinfo(g).history.regimes` carries
   `best_iteration`, `logtots` and `independent`, and `likelihood_kind` is `:mc_noisy`.
+- `Rain` fits and simulates its copula through the amount-dependence protocol; the Gaussian copula and independent
+  amounts draw as before, bit for bit. A dependence with `needs_pdry` receives the dry probabilities of the occurrence
+  (`dry_probability`, also for memory above 1 and monthly tables) in the fit and in the simulation, where they are
+  stored in `out.derived[:pdry]`. A Bool occurrence given as noise is the occurrence itself, also for a spatial one.
+  `Rain` resolves with `check_amount_dependence`.
+- `pit(d::AmountFitData; ties, rng, resolution)` and `pit(g, v[, data]; ties, rng, resolution)` return the probability
+  integral transform of the wet amounts of a Rain block; `ties = :jitter` breaks the ties of rounded amounts of a
+  `Spliced` body with `spread_small_amounts`.
 
 ### Changed
 - `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.
