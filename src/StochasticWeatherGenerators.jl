@@ -28,10 +28,11 @@ using StochasticWeatherGeneratorsCore: WeatherData, WeatherSimulation, FittedGen
     longest_spell, pmf_spell, monthly_agg, VCX3
 using StochasticWeatherGeneratorsBlocks: Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1,
     Difference, MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage,
-    ProductGenerator, expand, curve
+    ProductGenerator, expand, curve, Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood,
+    CurveTarget, EGPD, Spatial
 using StochasticWeatherGeneratorsRegimeHMM: RegimeHMM
 using StochasticWeatherGeneratorsWGEN: WGEN
-using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal
+using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
 # the `additional_loss` helpers of SmoothPeriodicStatsModels
 import SmoothPeriodicStatsModels as SPSM
@@ -62,6 +63,7 @@ export longest_spell, pmf_spell, monthly_agg, VCX3
 export Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1, Difference
 export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage
 export ProductGenerator, expand, curve
+export Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, CurveTarget, EGPD, Spatial
 
 # ## Classes
 export RegimeHMM, WGEN
@@ -70,7 +72,7 @@ export RegimeHMM, WGEN
 export read_stations, INRAE, ECA, MeteoFrance, pretrained, example_data
 
 # ## Distributions
-export Normal, Gamma, Exponential, Weibull, LogNormal
+export Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
 # ## Penalties
 @static if HAS_PENALTIES

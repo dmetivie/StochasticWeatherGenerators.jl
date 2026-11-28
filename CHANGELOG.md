@@ -32,6 +32,15 @@ version 1 is removed.
 - `read_stations(INRAE() | ECA(), ...)`, `pretrained(:france10_K4_d1_m1)` and `example_data(:france10_rr)`.
   `read_stations(MeteoFrance(), ...)` raises an error: that reader is not available.
 - Tutorials on the 2.0 API in `examples/v2/`.
+- The names of the spliced rain amounts and of the spatial emission of
+  [`StochasticWeatherGeneratorsBlocks`](lib/StochasticWeatherGeneratorsBlocks) 1.1 are exported: `Spliced`, `Seasonal`,
+  `SeasonalProbability`, `LogitLeastSquares`, `MaximumLikelihood`, `CurveTarget`, `EGPD` and `Spatial`, with `Uniform`
+  from Distributions. Requires Blocks 1.1.
+- [`StochasticWeatherGeneratorsSpaceTime`](lib/StochasticWeatherGeneratorsSpaceTime) (`ConditionalField`,
+  `PairwiseCensored`, `GneitingMatern`) is not a dependency of this package: load it next to it with
+  `using StochasticWeatherGenerators, StochasticWeatherGeneratorsSpaceTime`. It keeps the nonlinear solvers and the
+  Bessel functions out of the load time of `using StochasticWeatherGenerators`. It is in the CI and TagBot matrices, and in
+  the test and documentation environments.
 
 ### Removed
 

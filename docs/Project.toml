@@ -24,6 +24,7 @@ StochasticWeatherGenerators = "3eadb0b9-5057-49d2-9b8f-52a8c334ebf6"
 StochasticWeatherGeneratorsBlocks = "5d2e8c4a-7b13-4f6e-a9d2-3c81f0b6e7a4"
 StochasticWeatherGeneratorsCore = "f9e87b90-698c-42a8-ad50-8a90f121d9fa"
 StochasticWeatherGeneratorsRegimeHMM = "b17f4e92-3a6c-4d85-8e0b-9c2d71a5f6e3"
+StochasticWeatherGeneratorsSpaceTime = "4d62a1f8-ad29-404f-b528-67ced96004ba"
 StochasticWeatherGeneratorsWGEN = "e4a9c360-12d8-4b7f-b5e1-6f03d8a2c9b7"
 Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 
@@ -33,6 +34,7 @@ StochasticWeatherGenerators = {path = ".."}
 StochasticWeatherGeneratorsBlocks = {path = "../lib/StochasticWeatherGeneratorsBlocks"}
 StochasticWeatherGeneratorsCore = {path = "../lib/StochasticWeatherGeneratorsCore"}
 StochasticWeatherGeneratorsRegimeHMM = {path = "../lib/StochasticWeatherGeneratorsRegimeHMM"}
+StochasticWeatherGeneratorsSpaceTime = {path = "../lib/StochasticWeatherGeneratorsSpaceTime"}
 StochasticWeatherGeneratorsWGEN = {path = "../lib/StochasticWeatherGeneratorsWGEN"}
 
 [compat]

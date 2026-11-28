@@ -48,12 +48,13 @@ const EXPECTED_EXPORTS = Set([
     :Regimes, :NoRegimes, :Rain, :Occurrence, :Mixture, :Variable, :Temperature, :AR1, :Difference,
     :MultisiteGaussian, :PairwiseRank, :PearsonResiduals, :MomentMatching, :Monthly, :TwoStage,
     :ProductGenerator, :expand, :curve,
+    :Spliced, :Seasonal, :SeasonalProbability, :LogitLeastSquares, :MaximumLikelihood, :CurveTarget, :EGPD, :Spatial,
     # classes
     :RegimeHMM, :WGEN,
     # data
     :read_stations, :INRAE, :ECA, :MeteoFrance, :pretrained, :example_data,
     # Distributions
-    :Normal, :Gamma, :Exponential, :Weibull, :LogNormal,
+    :Normal, :Gamma, :Exponential, :Weibull, :LogNormal, :Uniform,
     # penalties
     :RidgePenalty, :DifferencePenalty, :CurvePenalty,
     # plots
@@ -488,6 +489,33 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test occursin("errortype", error_message(() -> errorline(1:3, rand(3, 2); errortype = :foo)))
         @test occursin("errorstyle", error_message(() -> errorline(1:3, rand(3, 2); errorstyle = :foo)))
         @test occursin("sorted", error_message(() -> errorlinehist([rand(5)]; bins = [0, 2, 1])))
+    end
+
+    @testset "codepaper names next to SpaceTime" begin
+        # the umbrella, SpaceTime, Distributions and SmoothPeriodicStatsModels loaded together: each new name has one binding
+        M = @eval module NameCheckSpaceTime
+        using StochasticWeatherGenerators, StochasticWeatherGeneratorsSpaceTime, Distributions, SmoothPeriodicStatsModels
+        end
+        ST = M.StochasticWeatherGeneratorsSpaceTime
+        blocks_names = (:Spliced, :Seasonal, :SeasonalProbability, :LogitLeastSquares, :MaximumLikelihood, :CurveTarget, :EGPD, :Spatial)
+        spacetime_names = (:ConditionalField, :PairwiseCensored, :GneitingMatern)
+
+        for n in blocks_names
+            @test Base.isexported(SWG, n)
+            @test isdefined(M, n)
+            @test getfield(M, n) === getfield(Blocks, n)
+        end
+        @test Base.isexported(SWG, :Uniform)
+        @test isdefined(M, :Uniform)
+        @test M.Uniform === Distributions.Uniform
+
+        # SpaceTime is not a dependency of the umbrella: its names are not re-exported
+        for n in spacetime_names
+            @test isdefined(M, n)
+            @test getfield(M, n) === getfield(ST, n)
+            @test !isdefined(SWG, n)
+        end
+        @test !occursin("SpaceTime", read(joinpath(pkgdir(SWG), "Project.toml"), String))
     end
 
 end

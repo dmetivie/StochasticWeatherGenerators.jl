@@ -1,6 +1,6 @@
 name = "StochasticWeatherGeneratorsRegimeHMM"
 uuid = "b17f4e92-3a6c-4d85-8e0b-9c2d71a5f6e3"
-version = "1.0.0"
+version = "1.0.1"
 authors = ["David Métivier <david.metivier@inrae.fr>"]
 
 [workspace]
