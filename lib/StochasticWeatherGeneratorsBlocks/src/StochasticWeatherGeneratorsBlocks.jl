@@ -11,8 +11,9 @@ using Distributions
 using LinearAlgebra
 using Random
 using Statistics
-using LogExpFunctions: logistic
+using LogExpFunctions: logistic, logit
 using NearestCorrelationMatrix: nearest_cor, nearest_cor!
+import ADTypes
 using StatsBase: corspearman, cov2cor
 import StatsAPI
 import SmoothPeriodicStatsModels as SPSM
@@ -22,6 +23,7 @@ using StochasticWeatherGeneratorsCore: WeatherData, dates, variables
 export Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1, Difference
 export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage
 export ProductGenerator, expand, curve
+export Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, CurveTarget, EGPD, Spatial
 
 # block protocol, engine, dependence, reserved slots and test hooks
 public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memory, scope, fit_block, simulate_block!,
@@ -33,6 +35,10 @@ public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memo
     Seasons, BIC, ICL, BaumWelch, Viterbi, Posterior, LatentAR1, latent_past, marginal, pit, register_family,
     not_available, encode_field, decode_field,
     simulate_noise, simulate_block_noise
+# spliced amounts, the amount-dependence protocol and the spatial emission
+public SplicedDistribution, SplicedParams, AmountFitData, AmountSimData, fit_amount_dependence,
+    simulate_amount_levels!, amount_dependence, check_amount_dependence, needs_pdry, dependence_likelihood_kind,
+    dependence_capabilities, dependence_correlation, dry_probability, fit_solver, bind_loss, encode_solver, Unsaved
 
 include("spsm.jl")
 include("season.jl")
@@ -48,6 +54,12 @@ include("regimes/simulate.jl")
 include("parts/occurrence.jl")
 include("parts/occurrence_monthly.jl")
 include("parts/mixture.jl")
+include("amounts/rain_margins.jl")
+include("amounts/seasonal.jl")
+include("amounts/spliced.jl")
+include("amounts/pit.jl")
+include("dependence/amount_protocol.jl")
+include("regimes/spatial.jl")
 include("blocks/rain.jl")
 include("blocks/variable.jl")
 include("blocks/difference.jl")

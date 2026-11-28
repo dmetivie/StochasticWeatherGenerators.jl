@@ -79,6 +79,7 @@ function _with_independent(dep::MultisiteGaussian, K)
     dep.independent === :last || return dep
     return MultisiteGaussian(dep.by, dep.structure, dep.estimator, _last_group(K))
 end
+_with_independent(dep, K) = dep
 _with_independent(::Nothing, K) = nothing
 _with_independent(b::AbstractBlock, K) = b
 _with_independent(b::Rain, K) = Rain(b.occurrence, b.amount, _with_independent(b.copula, K))

@@ -80,13 +80,20 @@ end
 
 SWGC.to_plain(x::_PLAIN_SPECS) = SWGC.to_plain(x, _encode_fields(x))
 
-function SWGC.from_plain(::Type{T}, fields::NamedTuple, version::VersionNumber) where {T<:_PLAIN_SPECS}
+function _spec_from_fields(::Type{T}, fields::NamedTuple, version::VersionNumber) where {T}
     names = fieldnames(T)
     absent = [n for n in names if !haskey(fields, n)]
     isempty(absent) || throw(ArgumentError(
         "the saved $(nameof(T)) (v$version) lacks fields $(join(absent, ", ")); update its package or refit"))
     return T((_decode(fields[n]) for n in names)...)
 end
+
+SWGC.from_plain(::Type{T}, fields::NamedTuple, version::VersionNumber) where {T<:_PLAIN_SPECS} =
+    _spec_from_fields(T, fields, version)
+
+# generators saved before the emission of the regimes existed have independent stations
+SWGC.from_plain(::Type{Regimes}, fields::NamedTuple, version::VersionNumber) =
+    _spec_from_fields(Regimes, haskey(fields, :emission) ? fields : merge(fields, (emission = nothing,)), version)
 
 # ---------------------------------------------------------------- fitted parameters
 

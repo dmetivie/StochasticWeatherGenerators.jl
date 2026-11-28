@@ -1,12 +1,13 @@
 name = "StochasticWeatherGeneratorsBlocks"
 uuid = "5d2e8c4a-7b13-4f6e-a9d2-3c81f0b6e7a4"
-version = "1.0.0"
+version = "1.1.0"
 authors = ["David Métivier <david.metivier@inrae.fr>"]
 
 [workspace]
 projects = ["test"]
 
 [deps]
+ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -24,6 +25,7 @@ SmoothPeriodicStatsModels = {path = "../../../SmoothPeriodicStatsModels"}
 StochasticWeatherGeneratorsCore = {path = "../StochasticWeatherGeneratorsCore"}
 
 [compat]
+ADTypes = "1"
 Dates = "1.11"
 Distributions = "0.25"
 LinearAlgebra = "1.11"

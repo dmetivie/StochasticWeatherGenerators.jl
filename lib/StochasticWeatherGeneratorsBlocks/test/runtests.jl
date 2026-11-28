@@ -33,5 +33,8 @@ using .ToyBlocks
     include("edge_cases_fit.jl")
     include("openness.jl")
     include("monthly.jl")
+    include("spliced.jl")
+    include("spatial.jl")
+    include("amount_protocol.jl")
     include("aqua.jl")
 end

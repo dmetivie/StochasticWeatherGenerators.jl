@@ -92,3 +92,51 @@ function _family(tag::AbstractString)
         "unknown distribution family $(repr(tag)) in the generator file; register it with `register_family`"))
     return F
 end
+
+# ---------------------------------------------------------------- solvers that are not saved
+
+"""
+    Unsaved(code)
+
+Stand for a solver or an automatic-differentiation backend that was not saved with a generator, written `code`.
+
+A generator that holds one simulates as usual, and refitting it throws until the solver is passed again.
+"""
+struct Unsaved
+    code::String
+end
+
+Base.show(io::IO, u::Unsaved) = print(io, "Unsaved(", repr(u.code), ")")
+Base.:(==)(a::Unsaved, b::Unsaved) = a.code == b.code
+Base.hash(a::Unsaved, h::UInt) = hash(a.code, hash(:Unsaved, h))
+
+# whether `s` is the default instance of its type, as `NelderMead()`
+_default_instance(s) = try
+    repr(s) == repr(Base.typename(typeof(s)).wrapper())
+catch
+    false
+end
+
+# the call that stands for solver `s`: `Name()` for a default instance, else `Name(…)`
+function _solver_code(s)
+    s isa Unsaved && return s.code
+    name = string(nameof(typeof(s)))
+    return _default_instance(s) ? name * "()" : name * "(…)"
+end
+
+"""
+    encode_solver(x)
+
+Return the plain form of a solver or an automatic-differentiation backend `x`: a placeholder that only names it.
+"""
+encode_solver(x) = x === nothing ? nothing : (unsaved = _solver_code(x),)
+
+# solvers have no `==` that sees through their line search: they are compared by type and printed form
+_same_solver(a, b) = a === b || (a !== nothing && b !== nothing && typeof(a) === typeof(b) && repr(a) == repr(b))
+
+# the solver `s` of a part, or the error of a solver that was not saved
+function _check_saved_solver(s, what)
+    s isa Unsaved && throw(ArgumentError(
+        "the solver of $what was not saved with the generator ($(s.code)); pass it again, e.g. `Seasonal(…; solver = $(s.code))`"))
+    return s
+end

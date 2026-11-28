@@ -1,28 +1,31 @@
-# Rain: occurrence and amounts of precipitation given the regimes, with a Gaussian copula between stations for the amounts.
+# Rain: occurrence and amounts of precipitation given the regimes, with a dependence between stations for the amounts.
 
 """
     Rain(; occurrence = Occurrence(), amount = Mixture(Exponential, 2), copula = MultisiteGaussian(...))
 
-The block of a rain variable: wet/dry [`Occurrence`](@ref), wet-day amounts from a [`Mixture`](@ref) and a multisite
-Gaussian `copula` on the amounts.
+The block of a rain variable: wet/dry [`Occurrence`](@ref), wet-day amounts from a [`Mixture`](@ref) or a
+[`Spliced`](@ref) law and a `copula` between the stations for the amounts.
 
+The `copula` is a [`MultisiteGaussian`](@ref) or any dependence `x` of the amounts with `amount_dependence(x) == true`.
 With `amount = nothing` the block simulates the occurrence only, as the variable `:RO`, and `copula` is not used.
 """
 struct Rain{O<:Occurrence,A,C} <: AbstractBlock
     occurrence::O
-    amount::A     # Union{Nothing,Mixture}
-    copula::C     # Union{Nothing,MultisiteGaussian}
+    amount::A     # Union{Nothing,Mixture,Spliced}
+    copula::C     # Union{Nothing,MultisiteGaussian, a dependence of the amounts}
 end
 
 function Rain(; occurrence = Occurrence(), amount = Mixture(Exponential, 2),
         copula = MultisiteGaussian(by = :regime, estimator = PairwiseRank(), independent = :last))
     occurrence isa Occurrence || throw(ArgumentError("occurrence must be an Occurrence, got a $(typeof(occurrence))"))
-    (amount === nothing || amount isa Mixture) ||
-        throw(ArgumentError("amount must be a Mixture or nothing, got a $(typeof(amount))"))
+    amount isa Seasonal && not_available(
+        "a Seasonal as the amount of a Rain block; wrap it as Spliced(body, Seasonal(…); at = …)")
+    (amount === nothing || amount isa Mixture || amount isa Spliced) ||
+        throw(ArgumentError("amount must be a Mixture, a Spliced or nothing, got a $(typeof(amount))"))
     if copula !== nothing
-        copula isa MultisiteGaussian ||
-            throw(ArgumentError("copula must be a MultisiteGaussian or nothing, got a $(typeof(copula))"))
-        copula.estimator === nothing || copula.estimator isa PairwiseRank ||
+        amount_dependence(copula) || throw(ArgumentError(
+            "copula must be a MultisiteGaussian, a dependence of the amounts or nothing, got a $(typeof(copula))"))
+        copula isa MultisiteGaussian && !(copula.estimator === nothing || copula.estimator isa PairwiseRank) &&
             not_available("a Rain copula with the estimator $(nameof(typeof(copula.estimator)))")
     end
     return Rain(occurrence, amount, copula)
@@ -30,7 +33,8 @@ end
 
 outputs(r::Rain, name::Symbol) = r.amount === nothing ? (:RO,) : (name,)
 memory(r::Rain) = r.occurrence.memory
-SWGC.likelihood_kind(::Rain) = :conditional
+SWGC.likelihood_kind(r::Rain) = _weakest(:conditional, dependence_likelihood_kind(r.copula))
+SWGC.capabilities(r::Rain) = dependence_capabilities(r.copula)
 derived_quantities(::Rain) = (:occurrence, :pdry)   # :pdry is reserved
 has_additional_loss(r::Rain) =
     has_additional_loss(r.occurrence) || (r.amount !== nothing && has_additional_loss(r.amount))
@@ -42,10 +46,10 @@ The fitted parameters of a [`Rain`](@ref) block.
 """
 struct RainParams{A}
     occurrence::OccurrenceParams
-    amounts::A                 # Matrix{SmoothSeasonalMixture} D×K, or nothing
+    amounts::A                 # Matrix{SmoothSeasonalMixture} D×K, SplicedParams, or nothing
     expmix::Union{Nothing,NTuple{2,Array{Float64,4}}}   # (weights C×T×K×D, scales C×T×K×D) for exponential mixtures
     mixtures::Union{Nothing,Array{MixtureModel,3}}      # K×T×D, heterogeneous only
-    copula::Union{Nothing,GaussianDependenceParams}
+    copula::Any                # GaussianDependenceParams, the parameters of another dependence, or nothing
     amount_loglik::Float64
     amount_nobs::Int
     amount_dof::Int

@@ -2,10 +2,10 @@
 
 # the spec types, compared and printed field by field
 const _SPECS = Union{Occurrence,Mixture,Rain,Variable,Difference,MultisiteGaussian,MomentMatching,Regimes,
-    FrozenRegimes,TwoStage,ProductGenerator}
+    FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial}
 
 const _SINGLETONS = Union{Monthly,AR1,Unstructured,PairwiseRank,PearsonResiduals,NoRegimes,BIC,ICL,BaumWelch,Viterbi,
-    Posterior}
+    Posterior,LogitLeastSquares,MaximumLikelihood}
 
 # equality and hashing of field values (SPSM's `SliceEM` holds a vector, so `===` would not do)
 _eq(a, b) = a == b
@@ -17,13 +17,24 @@ _hash(x, h::UInt) = hash(x, h)
 _hash(x::SPSM.SliceEM, h::UInt) = hash(x.dirichlet, hash(x.n_random, hash(collect(x.window), h)))
 _hash(::_SPSMHMM, h::UInt) = h
 
-Base.:(==)(a::_SPECS, b::_SPECS) = Base.typename(typeof(a)) === Base.typename(typeof(b)) &&
-    all(_eq(getfield(a, i), getfield(b, i)) for i in 1:fieldcount(typeof(a)))
+# the fields that hold a solver or an AD backend
+const _SOLVER_FIELDS = (:solver, :adtype)
+
+function Base.:(==)(a::_SPECS, b::_SPECS)
+    Base.typename(typeof(a)) === Base.typename(typeof(b)) || return false
+    for i in 1:fieldcount(typeof(a))
+        same = fieldname(typeof(a), i) in _SOLVER_FIELDS ? _same_solver(getfield(a, i), getfield(b, i)) :
+               _eq(getfield(a, i), getfield(b, i))
+        same || return false
+    end
+    return true
+end
 
 function Base.hash(a::_SPECS, h::UInt)
     h = hash(nameof(typeof(a)), h)
     for i in 1:fieldcount(typeof(a))
-        h = _hash(getfield(a, i), h)
+        x = getfield(a, i)
+        h = fieldname(typeof(a), i) in _SOLVER_FIELDS ? hash(x === nothing ? nothing : repr(x), h) : _hash(x, h)
     end
     return h
 end
@@ -46,9 +57,22 @@ function _show_value(io::IO, t::Tuple)
     print(io, length(t) == 1 ? ",)" : ")")
 end
 _show_value(io::IO, s::SPSM.SliceEM) = print(io, "SliceEM(", collect(s.window), ", ", s.n_random, ", ", s.dirichlet, ")")
+_show_value(io::IO, d::Uniform) = print(io, "Uniform(", d.a, ", ", d.b, ")")
+_show_value(io::IO, d::Truncated) =
+    print(io, "truncated(", sprint(_show_value, d.untruncated), ", ", d.lower, ", ", d.upper, ")")
+_show_value(io::IO, d::UnivariateDistribution) = print(io, nameof(typeof(d)), "(", join(params(d), ", "), ")")
 
 function _show_loss(io::IO, f)
+    f isa CurveTarget && return show(io, f)
     _helper_name(f) === nothing ? print(io, "#= user function =# nothing") : print(io, _helper_code(f))
+end
+
+# a solver as `Name()` when it is the default instance of its type, else as a comment that stands for `nothing`
+function _show_solver(io::IO, s)
+    s === nothing && return print(io, "nothing")
+    s isa Unsaved && return show(io, s)
+    return _default_instance(s) ? print(io, nameof(typeof(s)), "()") :
+           print(io, "#= ", nameof(typeof(s)), "(…) =# nothing")
 end
 
 function _show_call(io::IO, name, args, kws)
@@ -64,7 +88,7 @@ function _show_call(io::IO, name, args, kws)
         for (i, (k, v)) in enumerate(kws)
             i > 1 && print(io, ", ")
             print(io, k, " = ")
-            k === :additional_loss ? _show_loss(io, v) : _show_value(io, v)
+            k === :additional_loss ? _show_loss(io, v) : k in _SOLVER_FIELDS ? _show_solver(io, v) : _show_value(io, v)
         end
     end
     for n in notes
@@ -122,10 +146,30 @@ Base.show(io::IO, x::MomentMatching) = _show_call(io, "MomentMatching", (),
 
 Base.show(io::IO, x::TwoStage) = _show_call(io, "TwoStage", (), _changed(x, TwoStage(), (:decode,)))
 
+Base.show(io::IO, x::Seasonal) = _show_call(io, "Seasonal", (x.family,), _changed(x, Seasonal(x.family),
+    (:season, :init, :solver, :adtype, :maxiters, :pooled_maxiters, :tolerance_scale, :solve_kwargs, :additional_loss)))
+
+Base.show(io::IO, x::SeasonalProbability) = _show_call(io, "SeasonalProbability", (),
+    _changed(x, SeasonalProbability(), (:season, :estimator)))
+
+function Base.show(io::IO, x::Spliced)
+    kws = Pair{Symbol,Any}[:at => x.at]
+    auto = SeasonalProbability(season = x.tail.season isa Int ? x.tail.season : 1)
+    x.weight == SeasonalProbability() && x.weight == auto || push!(kws, :weight => x.weight)
+    _show_call(io, "Spliced", (x.body, x.tail), kws)
+end
+
+Base.show(io::IO, x::CurveTarget) = _show_call(io, "CurveTarget", (x.name,),
+    _changed(x, CurveTarget(x.name), (:target, :scale, :weights)))
+
+Base.show(io::IO, x::Spatial) = _show_call(io, "Spatial", (),
+    _changed(x, Spatial(), (:R0, :QMC_m, :tdist, :maxiter, :maxiters_R, :tol, :QMC_E, :robust, :season, :distances, :solver)))
+
 function Base.show(io::IO, x::Regimes)
-    kws = _changed(x, Regimes(), (:K, :season, :init, :em, :order_by, :criterion, :estimator, :ref_station, :additional_loss))
+    kws = _changed(x, Regimes(), (:K, :season, :init, :em, :order_by, :criterion, :estimator, :ref_station,
+        :additional_loss, :emission))
     kws = [kw.first === :init && !_is_sliceem(kw.second) ?
-           (:init => _Comment(", init = SmoothARPeriodicHMM(K = $(_hmm_K(kw.second)))")) : kw for kw in kws]
+           (:init => _Comment(", init = $(nameof(typeof(kw.second)))(K = $(_hmm_K(kw.second)))")) : kw for kw in kws]
     _show_call(io, "Regimes", (), kws)
 end
 

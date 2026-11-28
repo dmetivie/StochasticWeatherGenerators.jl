@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.1.0] - Unreleased
+
+### Added
+- Spliced amounts for `Rain`: `Spliced(body, tail; at, weight)` is a body on `[a, at]` with a seasonal probability and a
+  seasonal tail above `at`; `Seasonal(F; …)` is a distribution family with trigonometric parameters fitted by maximum
+  likelihood, `SeasonalProbability` with the estimators `LogitLeastSquares` and `MaximumLikelihood` is the probability of
+  the body, and `CurveTarget(name; target, scale, weights)` is an `additional_loss` that pulls a seasonal parameter
+  towards a target. `EGPD` and `SplicedDistribution` are the laws.
+- `Spatial(; R0, QMC_m, tdist, maxiter, maxiters_R, tol, QMC_E, robust, season, distances, solver)`, the emission of
+  `Regimes(emission = Spatial())` that ties the stations by a latent Gaussian field; `Regimes` takes a
+  `SmoothARPeriodicHMMSpatial` as `init` with it.
+- The amount-dependence protocol, so that a package can supply the dependence between the amounts of the stations of a
+  `Rain` block: `amount_dependence`, `needs_pdry`, `check_amount_dependence`, `fit_amount_dependence`,
+  `simulate_amount_levels!`, `dependence_likelihood_kind`, `dependence_capabilities`, `dependence_correlation`,
+  `fit_solver`, with the data carriers `AmountFitData` and `AmountSimData`. `Rain(copula = x)` accepts any `x` with
+  `amount_dependence(x) == true`.
+- `Unsaved` and `encode_solver`, the placeholder of a solver that is not saved with a generator.
+
+### Changed
+- `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.
+
 ## [1.0.0] - Unreleased
 
 ### Added
