@@ -7,6 +7,7 @@ _same_solver(a, b) = a === b || (a !== nothing && b !== nothing && typeof(a) ===
 const _ESTIMATOR_FIELDS = fieldnames(PairwiseCensored)
 const _FIELD_FIELDS = fieldnames(ConditionalField)
 const _PARAMS_FIELDS = (:structure, :distances, :lag, :loglik, :converged, :iterations, :npairs, :start)
+const _MGM_FIELDS = fieldnames(MultivariateGneitingMatern)
 
 function _same_fields(a, b, fields)
     for f in fields
@@ -32,6 +33,8 @@ Base.:(==)(a::ConditionalField, b::ConditionalField) = _same_fields(a, b, _FIELD
 Base.hash(a::ConditionalField, h::UInt) = _hash_fields(a, _FIELD_FIELDS, h)
 Base.:(==)(a::ConditionalFieldParams, b::ConditionalFieldParams) = _same_fields(a, b, _PARAMS_FIELDS)
 Base.hash(a::ConditionalFieldParams, h::UInt) = _hash_fields(a, _PARAMS_FIELDS, h)
+Base.:(==)(a::MultivariateGneitingMatern, b::MultivariateGneitingMatern) = _same_fields(a, b, _MGM_FIELDS)
+Base.hash(a::MultivariateGneitingMatern, h::UInt) = _hash_fields(a, _MGM_FIELDS, h)
 
 # whether `s` is the default instance of its type, as `LBFGS()`
 _default_instance(s) = try
@@ -109,3 +112,21 @@ function Base.show(io::IO, θ::ConditionalFieldParams)
     print(io, "ConditionalFieldParams(", θ.structure, ", lag = ", θ.lag, ")")
 end
 
+
+# the pair designs, with the keywords that differ from the defaults
+Base.show(io::IO, p::AllPairs) = print(io, "AllPairs(", p == AllPairs() ? "" : "maxdist = $(repr(p.maxdist))", ")")
+function Base.show(io::IO, p::SampledPairs)
+    d = SampledPairs()
+    changed = [string(f, " = ", repr(getfield(p, f))) for f in fieldnames(SampledPairs) if getfield(p, f) != getfield(d, f)]
+    print(io, "SampledPairs(", join(changed, ", "), ")")
+end
+
+# the parameters of the covariance, with five digits
+function Base.show(io::IO, ::MIME"text/plain", m::MultivariateGneitingMatern)
+    r(x) = round(x; sigdigits=5)
+    p = nvariables(m)
+    println(io, "MultivariateGneitingMatern of ", p, p == 1 ? " variable" : " variables")
+    println(io, "  ", join((string(n, " = ", r(getfield(m, n))) for n in _TEMPORAL_NAMES), ", "))
+    println(io, "  ", join((string(n, " = ", r.(getfield(m, n))) for n in _VARIABLE_NAMES), ", "))
+    print(io, "  R¹ = ", r.(m.R¹), ", R² = ", r.(m.R²))
+end

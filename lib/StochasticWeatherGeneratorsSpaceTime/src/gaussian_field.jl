@@ -36,10 +36,14 @@ function covariance(m::GneitingMatern, h, u)
 end
 
 # SWG: the regression of a day on its m previous days, most recent first, and its residual covariance, for m = 0:lag
-# (the `map(0:lag)` block of `simulate_latent_field`, taken out so that a fitted field caches it).
-function _regressions(model, distances, lag)::Vector{Tuple{Matrix{Float64},Matrix{Float64}}}
-    D = size(distances, 1)
-    C = [covariance(model, distances, u) for u in 0:lag]
+# (the `map(0:lag)` block of `simulate_latent_field`, taken out so that a fitted field caches it), from the lag
+# covariances `C = [C(0), …, C(lag)]`.
+_regressions(model, distances, lag) = _regressions([covariance(model, distances, u) for u in 0:lag])
+
+function _regressions(C::Vector{<:AbstractMatrix})::Vector{Tuple{Matrix{Float64},Matrix{Float64}}}
+    isempty(C) && return Tuple{Matrix{Float64},Matrix{Float64}}[]
+    D = size(C[1], 1)
+    lag = length(C) - 1
     return map(0:lag) do m
         m == 0 && return zeros(D, 0), Matrix(Symmetric(C[1]))
         past = zeros(m * D, m * D)
@@ -104,19 +108,11 @@ function simulate_latent_field_gibbs(rng::AbstractRNG, model, distances, Y, pdry
     regressions=_regressions(model, distances, lag))   # SWG: `rng`, `regressions` of the forward draw
     _check_count("sweeps", sweeps, 0)   # SWG
     X = simulate_latent_field(rng, model, distances, Y, pdry; lag, regressions)   # SWG: `rng`, `regressions`
-    D, N = size(Y)
+    N = size(Y, 2)
     C = [covariance(model, distances, u) for u in 0:2lag]
     lower, upper = _truncation_bounds(Y, pdry)   # SWG
-    # the regression of a day on its p days before and f days after, and its residual covariance
     neighbor_regressions = Dict{Tuple{Int,Int},Tuple{Matrix{eltype(C[1])},Matrix{eltype(C[1])}}}()   # SWG: renamed from `regressions`
-    regression(p, f) = get!(neighbor_regressions, (p, f)) do
-        offsets = [-1:-1:-p; 1:f]
-        isempty(offsets) && return zeros(eltype(C[1]), D, 0), Matrix(Symmetric(C[1]))
-        neighbors = reduce(vcat, [reduce(hcat, [C[abs(i - j)+1] for j in offsets]) for i in offsets])
-        cross = reduce(hcat, [C[abs(j)+1] for j in offsets])
-        W = cross / neighbors
-        return W, Matrix(Symmetric(C[1] - W * cross'))
-    end
+    regression(p, f) = get!(() -> _two_sided_regression(C, p, f), neighbor_regressions, (p, f))   # SWG: the body taken out
     for _ in 1:sweeps, n in 1:N
         p, f = min(n - 1, lag), min(N - n, lag)
         W, Σ = regression(p, f)
@@ -128,14 +124,45 @@ end
 simulate_latent_field_gibbs(model, distances, Y, pdry; kw...) =
     simulate_latent_field_gibbs(Random.default_rng(), model, distances, Y, pdry; kw...)   # SWG
 
+# the regression of a day on its p days before and f days after, and its residual covariance, from the lag covariances
+# `C = [C(0), C(1), …]` (SWG: taken out of `simulate_latent_field_gibbs`)
+function _two_sided_regression(C, p, f)
+    D = size(C[1], 1)
+    offsets = [-1:-1:-p; 1:f]
+    isempty(offsets) && return zeros(eltype(C[1]), D, 0), Matrix(Symmetric(C[1]))
+    neighbors = reduce(vcat, [reduce(hcat, [C[abs(i - j)+1] for j in offsets]) for i in offsets])
+    cross = reduce(hcat, [C[abs(j)+1] for j in offsets])
+    W = cross / neighbors
+    return W, Matrix(Symmetric(C[1] - W * cross'))
+end
+
+"""
+    censored_latent(u, p₀; clamp = 1e-6)
+
+Return the latent standard normal value `Φ⁻¹(p₀ + (1 - p₀) u)` of a value at level `u` of its margin above an atom `p₀`.
+
+`u` is clamped to `[clamp, 1 - clamp]`; the latent value is then above the threshold `Φ⁻¹(p₀)`. [`censored_level`](@ref)
+is the inverse.
+"""
+censored_latent(u, p₀; clamp=1e-6) = quantile(Normal(), p₀ + (1 - p₀) * Base.clamp(u, clamp, 1 - clamp))
+
+"""
+    censored_level(z, p₀)
+
+Return the level `(Φ(z) - p₀) / (1 - p₀)` that the latent value `z` has above the threshold `Φ⁻¹(p₀)`.
+
+It is the inverse of [`censored_latent`](@ref).
+"""
+censored_level(z, p₀) = (cdf(Normal(), z) - p₀) / (1 - p₀)
+
 """
     rain_amounts(X, Y, z, n2t, pdry, margins) -> Matrix
 
 Amount of the margin `margins[z[n], s, n2t[n]]` at the level of `X[s, n]` above its threshold, `0` where dry.
 """
 rain_amounts(X, Y, z, n2t, pdry, margins) =
-    [Y[s, n] ? quantile(margins[z[n], s, n2t[n]], (cdf(Normal(), X[s, n]) - pdry[s, n]) / (1 - pdry[s, n])) : 0.0
-     for s in axes(Y, 1), n in axes(Y, 2)]
+    [Y[s, n] ? quantile(margins[z[n], s, n2t[n]], censored_level(X[s, n], pdry[s, n])) : 0.0
+     for s in axes(Y, 1), n in axes(Y, 2)]   # SWG: `censored_level`
 
 """
     latent_field(R, Y, z, n2t, pdry, margins) -> Matrix
@@ -145,8 +172,8 @@ The inverse of [`rain_amounts`](@ref): the latent value of each wet amount, `NaN
 The level of the amount in its margin is clamped to `[1e-6, 1 - 1e-6]`.
 """
 latent_field(R, Y, z, n2t, pdry, margins) =
-    [Y[s, n] ? quantile(Normal(), pdry[s, n] + (1 - pdry[s, n]) * clamp(cdf(margins[z[n], s, n2t[n]], R[s, n]), 1e-6, 1 - 1e-6)) : NaN
-     for s in axes(Y, 1), n in axes(Y, 2)]
+    [Y[s, n] ? censored_latent(cdf(margins[z[n], s, n2t[n]], R[s, n]), pdry[s, n]) : NaN
+     for s in axes(Y, 1), n in axes(Y, 2)]   # SWG: `censored_latent`
 
 function _near_pairs(distances, maxdist)
     D = size(distances, 1)
@@ -280,39 +307,58 @@ end
 
 function _pairwise_loglikelihood_precomputed(model::GneitingMatern, X, c, Φc, erf_c, pairs_u0, pairs_u; maxlag=10, active_indices=nothing, nchunks=16)   # SWG: `nchunks`
     nchunks ≥ 1 || throw(ArgumentError("nchunks must be at least 1, got $nchunks"))   # SWG
-    N = size(X, 2)
     scale = 2^(1 - model.ν) / gamma(model.ν)
     params_u0 = _lag_pair_params(model, pairs_u0, 0, scale)
     params_u = [_lag_pair_params(model, pairs_u, u, scale) for u in 1:maxlag]
-    # SWG: a fixed number of chunks (DP: `4Threads.nthreads()`), so that the sum does not depend on the thread count
+    return _chunked_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, nchunks, zero(scale); active_indices)   # SWG
+end
+
+# SWG: the sum over the days in a fixed number of chunks (DP: `4Threads.nthreads()`), so that it does not depend on the thread
+# count, taken out of `_pairwise_loglikelihood_precomputed`. `kernel` is the loglikelihood of a pair, `group[n]` the index of
+# the pair parameters of day `n` in `params_u0` and each `params_u[u]` (`nothing`: one set), and `keep(n₁, n₂)` (a function,
+# or a vector of the days kept, `nothing` for all) says whether the pairs of days `n₁ ≤ n₂` are summed.
+function _chunked_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, nchunks, ℓ0; active_indices=nothing,
+    kernel=pair_loglikelihood_both, group=nothing, keep=nothing)
+    N = size(X, 2)
     chunks = Iterators.partition(1:N, max(1, cld(N, nchunks)))
     if active_indices === nothing
         tasks = map(chunks) do days
-            Threads.@spawn _pairwise_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, days, zero(scale))
+            Threads.@spawn _pairwise_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, days, ℓ0, kernel, group, keep)
         end
     else
         active0, active_u = active_indices
         tasks = map(chunks) do days
             Threads.@spawn _pairwise_loglikelihood_active(
-                params_u0, params_u, X, c, Φc, erf_c, days, active0, active_u, zero(scale))
+                params_u0, params_u, X, c, Φc, erf_c, days, active0, active_u, ℓ0, kernel, group, keep)
         end
     end
-    return sum(fetch, tasks; init=zero(scale))   # SWG: `init`, for N = 0
+    return sum(fetch, tasks; init=ℓ0)   # SWG: `init`, for N = 0
 end
 
-function _pairwise_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, days, ℓ0)
+# SWG: the pair parameters of day `n`, and whether the pairs of days `n₁` and `n₂` are summed
+_day_params(params, ::Nothing, n) = params
+_day_params(params, group, n) = params[group[n]]
+_kept(::Nothing, n₁, n₂) = true
+_kept(keep::AbstractVector{Bool}, n₁, n₂) = keep[n₁] & keep[n₂]
+_kept(keep, n₁, n₂) = keep(n₁, n₂)::Bool
+
+function _pairwise_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, days, ℓ0, kernel::K=pair_loglikelihood_both,
+    group=nothing, keep=nothing) where {K}   # SWG: `kernel`, `group`, `keep`
     N = size(X, 2)
     maxlag = length(params_u)
     ℓ = ℓ0
     @inbounds for n₁ in days
-        for (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) in params_u0
-            ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₁], c[i, n₁], c[j, n₁], Φc[i, n₁], Φc[j, n₁],
-                erf_c[i, n₁], erf_c[j, n₁], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+        if _kept(keep, n₁, n₁)   # SWG
+            for (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) in _day_params(params_u0, group, n₁)
+                ℓ += kernel(X[i, n₁], X[j, n₁], c[i, n₁], c[j, n₁], Φc[i, n₁], Φc[j, n₁],
+                    erf_c[i, n₁], erf_c[j, n₁], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+            end
         end
         for u in 1:min(maxlag, N - n₁)
             n₂ = n₁ + u
-            for (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) in params_u[u]
-                ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₂], c[i, n₁], c[j, n₂], Φc[i, n₁], Φc[j, n₂],
+            _kept(keep, n₁, n₂) || continue   # SWG
+            for (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) in _day_params(params_u[u], group, n₂)
+                ℓ += kernel(X[i, n₁], X[j, n₂], c[i, n₁], c[j, n₂], Φc[i, n₁], Φc[j, n₂],
                     erf_c[i, n₁], erf_c[j, n₂], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
             end
         end
@@ -320,21 +366,25 @@ function _pairwise_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, days, �
     return ℓ
 end
 
-function _pairwise_loglikelihood_active(params_u0, params_u, X, c, Φc, erf_c, days, active0, active_u, ℓ0)
+function _pairwise_loglikelihood_active(params_u0, params_u, X, c, Φc, erf_c, days, active0, active_u, ℓ0,
+    kernel::K=pair_loglikelihood_both, group=nothing, keep=nothing) where {K}   # SWG: `kernel`, `group`, `keep`
     N = size(X, 2)
     maxlag = length(params_u)
     ℓ = ℓ0
     @inbounds for n₁ in days
-        for k in active0[n₁]
-            (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) = params_u0[k]
-            ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₁], c[i, n₁], c[j, n₁], Φc[i, n₁], Φc[j, n₁],
-                erf_c[i, n₁], erf_c[j, n₁], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+        if _kept(keep, n₁, n₁)   # SWG
+            for k in active0[n₁]
+                (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) = _day_params(params_u0, group, n₁)[k]
+                ℓ += kernel(X[i, n₁], X[j, n₁], c[i, n₁], c[j, n₁], Φc[i, n₁], Φc[j, n₁],
+                    erf_c[i, n₁], erf_c[j, n₁], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+            end
         end
         for u in 1:min(maxlag, N - n₁)
             n₂ = n₁ + u
+            _kept(keep, n₁, n₂) || continue   # SWG
             for k in active_u[u][n₁]
-                (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) = params_u[u][k]
-                ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₂], c[i, n₁], c[j, n₂], Φc[i, n₁], Φc[j, n₂],
+                (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) = _day_params(params_u[u], group, n₂)[k]
+                ℓ += kernel(X[i, n₁], X[j, n₂], c[i, n₁], c[j, n₂], Φc[i, n₁], Φc[j, n₂],
                     erf_c[i, n₁], erf_c[j, n₂], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
             end
         end
@@ -383,15 +433,16 @@ end
 
 Fit the `GneitingMatern` correlation, `σ² = 1`, by maximizing [`pairwise_loglikelihood`](@ref) with `solver` within the bounds.
 
-`θ0`, `lower` and `upper` are `[c, a, α, β, δ, ν]`, and `reltol` is the relative tolerance of the solver on the
-loglikelihood (`nothing` for the solver's own). The codepaper's solver is `LBFGS(linesearch = BackTracking())`. The
-thresholds are clamped to `±threshold_clamp`, so that a dry probability of 0 or 1 leaves the likelihood finite. With
-`return_info = true`, return `(model, (loglik, converged, iterations))`.
+`θ0`, `lower` and `upper` are `[c, a, α, β, δ, ν]` (`nothing` for the codepaper's), and `reltol` is the relative tolerance
+of the solver on the loglikelihood (`nothing` for the solver's own). The codepaper's solver is
+`LBFGS(linesearch = BackTracking())`. The thresholds are clamped to `±threshold_clamp`, so that a dry probability of 0 or
+1 leaves the likelihood finite. With `return_info = true`, return `(model, (loglik, converged, iterations))`.
 """
 function fit_covariance(X, threshold, distances, θ0; lower, upper, maxiters, maxdist=2maximum(distances) / 3,
     maxlag=10, σ²=1.0, threshold_clamp=6.0, solver, reltol=1e-12, adtype=ADTypes.AutoForwardDiff(), nchunks=16,
     return_info=false)   # SWG: `solver` (DP: LBFGS(linesearch=BackTracking())), `reltol`, `adtype`, `nchunks`, `return_info`, and the settings made keywords
     _check_field_sizes(X, threshold, distances)   # SWG
+    θ0, lower, upper = something(θ0, copy(COV_START)), something(lower, copy(COV_LOWER)), something(upper, copy(COV_UPPER))   # SWG
     all(==(6), (length(θ0), length(lower), length(upper))) ||
         throw(ArgumentError("θ0, lower and upper must have 6 entries [c, a, α, β, δ, ν]"))   # SWG
     c = clamp.(threshold, -threshold_clamp, threshold_clamp)

@@ -18,16 +18,33 @@ _decode_maxdist(x::NamedTuple) = x.rational[1] // x.rational[2]
 _decode_maxdist(x) = x
 
 function SWGC.to_plain(x::PairwiseCensored)
-    return SWGC.to_plain(x, (maxdist=_encode_maxdist(x.maxdist), maxlag=x.maxlag, start=x.start, lower=x.lower, upper=x.upper,
-        σ²=x.σ², threshold_clamp=x.threshold_clamp, maxiters=x.maxiters, reltol=x.reltol, nchunks=x.nchunks,
+    return SWGC.to_plain(x, (maxdist=_encode_maxdist(x.maxdist), pairs=x.pairs, maxlag=x.maxlag, start=x.start, lower=x.lower,
+        upper=x.upper, σ²=x.σ², threshold_clamp=x.threshold_clamp, maxiters=x.maxiters, reltol=x.reltol, nchunks=x.nchunks,
         solver=Blocks.encode_solver(x.solver), adtype=Blocks.encode_solver(x.adtype), given=x.given))
 end
 
 function SWGC.from_plain(::Type{PairwiseCensored}, fields::NamedTuple, version::VersionNumber)
-    f = _saved_fields(PairwiseCensored, fields, version; added=(reltol=nothing,))
-    return PairwiseCensored(; maxdist=_decode_maxdist(f.maxdist), maxlag=f.maxlag, start=f.start, lower=f.lower, upper=f.upper,
-        σ²=f.σ², threshold_clamp=f.threshold_clamp, maxiters=f.maxiters, reltol=f.reltol, nchunks=f.nchunks,
-        solver=Blocks.decode_field(f.solver), adtype=Blocks.decode_field(f.adtype), given=f.given)
+    f = _saved_fields(PairwiseCensored, fields, version; added=(reltol=nothing, pairs=nothing))
+    if !haskey(fields, :pairs)
+        # a file written before `pairs`, when the defaults of the settings were the codepaper's values and not `nothing`
+        f = merge(f, (start=_unless(f.start, COV_START), lower=_unless(f.lower, COV_LOWER), upper=_unless(f.upper, COV_UPPER),
+            given=_unless(f.given, :occurrence)))
+    end
+    return PairwiseCensored(; maxdist=_decode_maxdist(f.maxdist), pairs=f.pairs, maxlag=f.maxlag, start=f.start,
+        lower=f.lower, upper=f.upper, σ²=f.σ², threshold_clamp=f.threshold_clamp, maxiters=f.maxiters, reltol=f.reltol,
+        nchunks=f.nchunks, solver=Blocks.decode_field(f.solver), adtype=Blocks.decode_field(f.adtype), given=f.given)
+end
+
+# `nothing` for a value equal to the default
+_unless(x, default) = x == default ? nothing : x
+
+SWGC.to_plain(x::AllPairs) = SWGC.to_plain(x, (maxdist=_encode_maxdist(x.maxdist),))
+SWGC.from_plain(::Type{AllPairs}, fields::NamedTuple, version::VersionNumber) =
+    AllPairs(; maxdist=_decode_maxdist(_saved_fields(AllPairs, fields, version).maxdist))
+
+function SWGC.from_plain(::Type{SampledPairs}, fields::NamedTuple, version::VersionNumber)
+    f = _saved_fields(SampledPairs, fields, version)
+    return SampledPairs(; ncenters=f.ncenters, npartners=f.npartners, scale=f.scale)
 end
 
 function SWGC.to_plain(x::ConditionalField)
@@ -55,9 +72,11 @@ function SWGC.from_plain(::Type{ConditionalFieldParams}, fields::NamedTuple, ver
 end
 
 function _register_types()
-    for T in (GneitingMatern, PairwiseCensored, ForwardSampler, GibbsSampler, ConditionalField, ConditionalFieldParams)
+    for T in (GneitingMatern, PairwiseCensored, ForwardSampler, GibbsSampler, ConditionalField, ConditionalFieldParams,
+        MultivariateGneitingMatern, AllPairs, SampledPairs)
         SWGC.register_type(T)
     end
     Blocks.register_family(GneitingMatern)
+    Blocks.register_family(MultivariateGneitingMatern)
     return nothing
 end

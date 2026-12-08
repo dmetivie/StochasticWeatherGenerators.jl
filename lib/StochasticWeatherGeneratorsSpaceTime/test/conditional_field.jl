@@ -7,7 +7,7 @@
     @testset "PairwiseCensored" begin
         e = PairwiseCensored()
         @test e.maxdist === 2 // 3 && e.maxlag == 10 && e.σ² == 1.0 && e.threshold_clamp == 6.0 && e.maxiters == 100
-        @test e.nchunks == 16 && e.solver === nothing && e.adtype === nothing && e.given === :occurrence && e.reltol === 1e-12
+        @test e.nchunks == 16 && e.solver === nothing && e.adtype === nothing && e.given === nothing && e.reltol === 1e-12
         @test PairwiseCensored(reltol = nothing).reltol === nothing && PairwiseCensored(reltol = 1).reltol === 1.0
         @test PairwiseCensored(reltol = 1f-6).reltol === Float64(1f-6)
         # the codepaper's solver, or the error that asks for OptimizationOptimJL
@@ -15,11 +15,12 @@
         @test s isa LBFGS && s.linesearch! isa LineSearches.BackTracking && s == ST.default_covariance_solver()
         err = try ST._default_covariance_solver(nothing) catch ex ex end
         @test err isa ArgumentError && occursin("OptimizationOptimJL", err.msg)
-        @test e.start == [280.0, 2 / 3, 1.0, 0.5, 0.1, 0.5] && e.lower == [200.0, 0.1, 0.0, 0.0, 0.0, 0.1]
-        @test e.upper == [1000.0, 10.0, 1.0, 1.0, 10.0, 10.0]
+        @test e.start === e.lower === e.upper === nothing
+        @test ST._gneiting_settings(e) == ([280.0, 2 / 3, 1.0, 0.5, 0.1, 0.5], [200.0, 0.1, 0.0, 0.0, 0.0, 0.1],
+            [1000.0, 10.0, 1.0, 1.0, 10.0, 10.0])
         # the defaults are copies
-        e.start[1] = 1.0
-        @test ST.COV_START[1] == 280.0 && PairwiseCensored().start[1] == 280.0
+        ST._gneiting_settings(e)[1][1] = 1.0
+        @test ST.COV_START[1] == 280.0 && ST._gneiting_settings(PairwiseCensored())[1][1] == 280.0
         # a fraction of the largest distance: exact for a rational, a product for a float
         @test PairwiseCensored(maxdist = 1).maxdist === 1 // 1 && PairwiseCensored(maxdist = 0.5).maxdist === 0.5
         @test ST._maxdist(PairwiseCensored(), h) === 2maximum(h) / 3

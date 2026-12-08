@@ -35,25 +35,29 @@ end
 # ---------------------------------------------------------------- the estimator
 
 """
-    PairwiseCensored(; maxdist = 2//3, maxlag = 10, start, lower, upper, σ² = 1.0, threshold_clamp = 6.0, maxiters = 100,
-                     reltol = 1e-12, nchunks = 16, solver = nothing, adtype = nothing, given = :occurrence)
+    PairwiseCensored(; maxdist = 2//3, pairs = nothing, maxlag = 10, start = nothing, lower = nothing, upper = nothing,
+                     σ² = 1.0, threshold_clamp = 6.0, maxiters = 100, reltol = 1e-12, nchunks = 16, solver = nothing,
+                     adtype = nothing, given = nothing)
 
-The estimator of a [`ConditionalField`](@ref): it maximizes the pairwise censored likelihood of the latent field.
+The estimator of a latent Gaussian field: it maximizes the pairwise censored likelihood of the field.
 
-Pairs are of sites at most `maxdist` apart, a fraction of the largest distance (`2//3` is `2 max(h) / 3`; a
-`Float64` `f` is `f max(h)`), and at most `maxlag` days apart. `start`, `lower` and `upper` are `[c, a, α, β, δ, ν]`
-(the defaults are those of the codepaper), `σ²` is the fixed variance and `threshold_clamp` bounds the thresholds
-`Φ⁻¹(pdry)`. `reltol` is the relative tolerance of the solver on the loglikelihood (`nothing` for the solver's own). The
-days are summed in `nchunks` chunks. `solver = nothing` is the codepaper's `LBFGS(linesearch = BackTracking())`, which
-needs OptimizationOptimJL loaded; `adtype = nothing` is `AutoForwardDiff()`, and `given = :occurrence` is the only
-conditioning.
+`pairs` is the pair design, [`AllPairs`](@ref) or [`SampledPairs`](@ref); `nothing` is `AllPairs(; maxdist)`, the sites at
+most `maxdist` apart, a fraction of the largest distance (`2//3` is `2 max(h) / 3`; a `Float64` `f` is `f max(h)`). Pairs
+are at most `maxlag` days apart. `start`, `lower` and `upper` are the start and bounds of the fit, `nothing` for those of the
+structure ([`default_start`](@ref)); a [`ConditionalField`](@ref) takes `[c, a, α, β, δ, ν]` or a NamedTuple of some of
+them. `σ²` is the fixed variance and `threshold_clamp` bounds the thresholds. `reltol` is the relative tolerance of the
+solver on the loglikelihood (`nothing` for the solver's own). The days are summed in `nchunks` chunks. `solver = nothing` is
+the codepaper's `LBFGS(linesearch = BackTracking())`, which needs OptimizationOptimJL loaded; `adtype = nothing` is
+`AutoForwardDiff()`. `given` is what the likelihood is conditioned on: `:occurrence` (the censoring pattern) or `:none`;
+`nothing` is the conditioning of the model, `:occurrence` for a `ConditionalField`.
 """
 struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     maxdist::Union{Rational{Int},Float64}
+    pairs::Union{Nothing,AllPairs,SampledPairs}
     maxlag::Int
-    start::Vector{Float64}
-    lower::Vector{Float64}
-    upper::Vector{Float64}
+    start::Union{Nothing,Vector{Float64},NamedTuple}
+    lower::Union{Nothing,Vector{Float64},NamedTuple}
+    upper::Union{Nothing,Vector{Float64},NamedTuple}
     σ²::Float64
     threshold_clamp::Float64
     maxiters::Int
@@ -61,24 +65,64 @@ struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     nchunks::Int
     solver::S
     adtype::A
-    given::Symbol
+    given::Union{Nothing,Symbol}
 end
 
-function PairwiseCensored(; maxdist=2 // 3, maxlag=10, start=COV_START, lower=COV_LOWER, upper=COV_UPPER, σ²=1.0,
-    threshold_clamp=6.0, maxiters=100, reltol=1e-12, nchunks=16, solver=nothing, adtype=nothing, given=:occurrence)
-    (maxdist isa Real && !(maxdist isa Bool) && isfinite(maxdist) && maxdist > 0) ||
-        throw(ArgumentError("maxdist must be a positive fraction of the largest distance, got $(repr(maxdist))"))
-    maxdist = maxdist isa Union{Integer,Rational} ? Rational{Int}(maxdist) : Float64(maxdist)
-    given in (:occurrence,) ||
-        throw(ArgumentError("given must be :occurrence, got $(repr(given))"))
-    start, lower, upper = _check_vector6("start", start), _check_vector6("lower", lower), _check_vector6("upper", upper)
+function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=nothing, lower=nothing, upper=nothing, σ²=1.0,
+    threshold_clamp=6.0, maxiters=100, reltol=1e-12, nchunks=16, solver=nothing, adtype=nothing, given=nothing)
+    maxdist = _check_maxdist(maxdist)
+    pairs === nothing || pairs isa _PairDesign ||
+        throw(ArgumentError("pairs must be nothing, AllPairs(…) or SampledPairs(…), got $(repr(pairs))"))
+    pairs === nothing || maxdist == 2 // 3 || throw(ArgumentError(
+        "give the largest distance of the pairs either as maxdist or in pairs = AllPairs(maxdist = …), not both"))
+    given === nothing || given in (:occurrence, :none) ||
+        throw(ArgumentError("given must be nothing, :occurrence or :none, got $(repr(given))"))
+    start, lower, upper = _check_settings("start", start), _check_settings("lower", lower), _check_settings("upper", upper)
+    if !any(x -> x isa NamedTuple, (start, lower, upper))
+        _check_box(something(start, COV_START), something(lower, COV_LOWER), something(upper, COV_UPPER))
+    end
+    reltol === nothing || (reltol = _check_positive("reltol", reltol))
+    return PairwiseCensored(maxdist, pairs, _check_count("maxlag", maxlag, 0), start, lower, upper, _check_positive("σ²", σ²),
+        _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1), reltol,
+        _check_count("nchunks", nchunks, 1), solver, adtype, given)
+end
+
+# a start or a bound of the fit: `nothing`, 6 numbers `[c, a, α, β, δ, ν]`, or finite numbers by name
+function _check_settings(name, v)
+    v === nothing && return nothing
+    if v isa NamedTuple
+        all(x -> x isa Real && !(x isa Bool) && isfinite(x), values(v)) ||
+            throw(ArgumentError("$name must be finite numbers by name, got $(repr(v))"))
+        return map(Float64, v)
+    end
+    return _check_vector6(name, v)
+end
+
+function _check_box(start, lower, upper)
     all(lower .<= upper) || throw(ArgumentError("lower must not exceed upper"))
     all(lower .<= start .<= upper) ||
         throw(ArgumentError("start must lie within [lower, upper]; start = $start, lower = $lower, upper = $upper"))
-    reltol === nothing || (reltol = _check_positive("reltol", reltol))
-    return PairwiseCensored(maxdist, _check_count("maxlag", maxlag, 0), start, lower, upper, _check_positive("σ²", σ²),
-        _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1), reltol,
-        _check_count("nchunks", nchunks, 1), solver, adtype, given)
+    return nothing
+end
+
+# the pair design of an estimator
+_pair_design(e::PairwiseCensored) = something(e.pairs, AllPairs(e.maxdist))
+
+# the start and bounds `[c, a, α, β, δ, ν]` of the fit of a `GneitingMatern`: those of the estimator, else the codepaper's
+function _gneiting_settings(e::PairwiseCensored)
+    start, lower, upper = _gneiting_vector(e.start, COV_START), _gneiting_vector(e.lower, COV_LOWER),
+    _gneiting_vector(e.upper, COV_UPPER)
+    _check_box(start, lower, upper)
+    return start, lower, upper
+end
+
+_gneiting_vector(::Nothing, default) = copy(default)
+_gneiting_vector(v::Vector{Float64}, _) = copy(v)
+function _gneiting_vector(v::NamedTuple, default)
+    names = keys(default_start(GneitingMatern))
+    issubset(keys(v), names) || throw(ArgumentError(
+        "the parameters of a GneitingMatern are $(join(names, ", ")); got $(join(keys(v), ", "))"))
+    return [get(v, n, default[k]) for (k, n) in enumerate(names)]
 end
 
 """
@@ -96,8 +140,7 @@ _default_covariance_solver(_) = throw(ArgumentError(
     "(`using OptimizationOptimJL`) or StochasticWeatherGenerators, or pass `solver =`"))
 
 # the largest distance between paired sites
-_maxdist(e::PairwiseCensored, h) =
-    e.maxdist isa Rational ? e.maxdist.num * maximum(h) / e.maxdist.den : e.maxdist * maximum(h)
+_maxdist(e::PairwiseCensored, h) = _maxdist(_pair_design(e), h)
 
 # ---------------------------------------------------------------- the samplers
 
@@ -162,6 +205,7 @@ function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampl
             throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
         estimator isa PairwiseCensored || throw(ArgumentError(
             "a ConditionalField that fits its structure needs estimator = PairwiseCensored(…), got $(repr(estimator))"))
+        _check_estimator(estimator)
     else
         structure isa GneitingMatern ||
             throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
@@ -178,6 +222,19 @@ function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampl
     distances === nothing || (distances = _check_distances(distances))
     return ConditionalField(structure, _check_count("lag", lag, 0), sampler, estimator, threshold, ties,
         _check_positive("resolution", resolution), Float64(clamp), distances)
+end
+
+# the estimator of a ConditionalField: the likelihood given the occurrence, on all the pairs within a distance, and the
+# start and bounds of a GneitingMatern
+function _check_estimator(e::PairwiseCensored)
+    e.given === :none && throw(ArgumentError(
+        "a ConditionalField is conditioned on the occurrence of the rain block: its estimator needs given = :occurrence " *
+        "(or nothing), got given = :none"))
+    e.pairs === nothing || e.pairs isa AllPairs || throw(ArgumentError(
+        "a ConditionalField scores all the pairs within a distance: its estimator needs pairs = AllPairs(…) (or nothing), " *
+        "got $(repr(e.pairs))"))
+    _gneiting_settings(e)
+    return e
 end
 
 # a given structure must be a covariance of the Gneiting class
@@ -264,8 +321,7 @@ function _latent_values(U, wet, pdry, clamp)
               "it is set to 1 - 1e-10 in the latent field"
         pdry[too_high] .= 1 - 1e-10
     end
-    X = [wet[s, n] ? quantile(Normal(), pdry[s, n] + (1 - pdry[s, n]) * Base.clamp(U[s, n], clamp, 1 - clamp)) : NaN
-         for s in axes(U, 1), n in axes(U, 2)]
+    X = [wet[s, n] ? censored_latent(U[s, n], pdry[s, n]; clamp) : NaN for s in axes(U, 1), n in axes(U, 2)]
     return X, pdry
 end
 
@@ -287,10 +343,10 @@ function Blocks.fit_amount_dependence(c::ConditionalField, ctx::Blocks.FitContex
     end
     solver = _fit_option(est.solver === nothing ? default_covariance_solver() : est.solver, "solver")
     adtype = _fit_option(est.adtype === nothing ? ADTypes.AutoForwardDiff() : est.adtype, "adtype")
-    m, info = fit_covariance(X, threshold, h, est.start; lower=est.lower, upper=est.upper, maxiters=est.maxiters, maxdist,
-        maxlag=est.maxlag, σ²=est.σ², threshold_clamp=est.threshold_clamp, solver, reltol=est.reltol, adtype,
-        nchunks=est.nchunks, return_info=true)
-    return ConditionalFieldParams(m, h, c.lag; info.loglik, info.converged, info.iterations, npairs, start=est.start)
+    start, lower, upper = _gneiting_settings(est)
+    m, info = fit_covariance(X, threshold, h, start; lower, upper, maxiters=est.maxiters, maxdist, maxlag=est.maxlag, σ²=est.σ²,
+        threshold_clamp=est.threshold_clamp, solver, reltol=est.reltol, adtype, nchunks=est.nchunks, return_info=true)
+    return ConditionalFieldParams(m, h, c.lag; info.loglik, info.converged, info.iterations, npairs, start)
 end
 
 # the solver or backend of a fit, or the error of one that was not saved
@@ -304,8 +360,7 @@ end
 # the level of the amount of a wet site with latent value `x`: the part of the law above its threshold that `x` reaches. A
 # site wet with a dry probability of 1 has its threshold clamped to 6 in the sampler.
 function _level(x, pdry)
-    p = pdry >= 1 ? cdf(Normal(), 6.0) : pdry
-    return (cdf(Normal(), x) - p) / (1 - p)
+    return censored_level(x, pdry >= 1 ? cdf(Normal(), 6.0) : pdry)
 end
 
 # the latent field of the occurrence `Y` drawn by the sampler
