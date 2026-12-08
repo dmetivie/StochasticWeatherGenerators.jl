@@ -81,7 +81,7 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         @test cdf1(MST._cell_quantile(T, 1, F[1] / 2)) ≈ F[1] / 2
         # with a negative value there is no floor
         @test one_table([v; -0.5]).floor[1] == -Inf
-        # without Censored, zeros are values: an atom at the bottom of the table, and the inverse below it is 0
+        # without ZeroInflated, zeros are values: an atom at the bottom of the table, and the inverse below it is 0
         w = [zeros(100); v[1:100]]
         T = one_table(w)
         x, F = cells(T, 1)
@@ -95,7 +95,7 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         N = length(dts)
         y = [rand(rng) < 0.3 ? 0.0 : rand(rng, Gamma(0.7, 6)) for _ in 1:N]
         lab = MST.labels(nothing, dts)
-        m = MST.fit_margin(Censored(Empirical()), reshape(y, 1, :), lab; season = 0)
+        m = MST.fit_margin(ZeroInflated(Empirical()), reshape(y, 1, :), lab; season = 0)
         p0 = count(==(0), y) / N
         @test all(==(p0), m.p0) && all(≈(quantile(Normal(), p0)), m.threshold) && m.lower == 0
         T = m.body
@@ -132,7 +132,7 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         npos(s) = count(>(0), X[s, :])
         @test npos(1) < 50 && 1 - npos(1) / N >= 0.8
         dist = [0 3 2 1; 3 0 1 2; 2 1 0 3; 1 2 3 0.0]
-        m = MST.fit_margin(Censored(Empirical()), X, lab; season = 0, distances = dist)
+        m = MST.fit_margin(ZeroInflated(Empirical()), X, lab; season = 0, distances = dist)
         T = m.body
         @test T.npooled == [2, 1, 1, 1]
         @test cells(T, 1)[1] == sort([filter(>(0), X[1, :]); filter(>(0), X[4, :])])  # the nearest site is 4
@@ -142,22 +142,22 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         # sites are added until there are 50 values above lower
         X3 = permutedims(hcat(wet(0.03), wet(0.03), wet(0.03), wet(0.6)))
         @test sum(count(>(0), X3[s, :]) for s in 1:3) < 50
-        T3 = MST.fit_margin(Censored(Empirical()), X3, lab; season = 0, distances = [abs(i - j) * 1.0 for i in 1:4, j in 1:4]).body
+        T3 = MST.fit_margin(ZeroInflated(Empirical()), X3, lab; season = 0, distances = [abs(i - j) * 1.0 for i in 1:4, j in 1:4]).body
         @test T3.npooled[1] == 4 && length(cells(T3, 1)[1]) >= 50
         # no pooling with 50 values above lower, or fewer than 80 % at or below it
         rng = Xoshiro(8)
         long = days_of(2001:2004)
         Xl = permutedims(hcat([rand(rng) < 0.15 ? 1.0 + rand(rng) : 0.0 for _ in long], ones(length(long))))
         @test count(>(0), Xl[1, :]) >= 50
-        @test MST.fit_margin(Censored(Empirical()), Xl, MST.labels(nothing, long); season = 0,
+        @test MST.fit_margin(ZeroInflated(Empirical()), Xl, MST.labels(nothing, long); season = 0,
             distances = [0 1; 1 0.0]).body.npooled == [1, 1]
         Xs = [zeros(1, 7) ones(1, 13) .+ (1:13)'; ones(1, 20)]
         short = dts[1:20]
-        @test MST.fit_margin(Censored(Empirical()), Xs, MST.labels(nothing, short); season = 0,
+        @test MST.fit_margin(ZeroInflated(Empirical()), Xs, MST.labels(nothing, short); season = 0,
             distances = [0 1; 1 0.0]).body.npooled == [1, 1]
         # pooling needs the distances; one site never pools
-        @test occursin("distances", message(() -> MST.fit_margin(Censored(Empirical()), X, lab; season = 0)))
-        @test MST.fit_margin(Censored(Empirical()), X[1:1, :], lab; season = 0).body.npooled == [1]
+        @test occursin("distances", message(() -> MST.fit_margin(ZeroInflated(Empirical()), X, lab; season = 0)))
+        @test MST.fit_margin(ZeroInflated(Empirical()), X[1:1, :], lab; season = 0).body.npooled == [1]
     end
 
     @testset "degenerate cells" begin
@@ -172,7 +172,7 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         @test all(==(3.0), inverse(m, Z))
         # censored without any value at lower: no atom
         y = rand(Xoshiro(9), Gamma(2, 1), N)
-        m = MST.fit_margin(Censored(Empirical()), reshape(y, 1, :), lab; season = 0)
+        m = MST.fit_margin(ZeroInflated(Empirical()), reshape(y, 1, :), lab; season = 0)
         @test all(==(0), m.p0) && all(==(-Inf), m.threshold)
         Zy, _ = MST.latent_field((V = m,), (V = reshape(y, 1, :),), lab)
         @test all(isfinite, Zy) && MST.from_latent((V = m,), Zy, lab.z, lab.n2t).V ≈ reshape(y, 1, :)
@@ -180,7 +180,7 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         y = zeros(N)
         y[[d for d in eachindex(dts) if month(dts[d]) == 4][1]] = 2.0             # one value in spring
         y[[d for d in eachindex(dts) if month(dts[d]) in (7, 8)][[3, 40]]] .= [1.0, 4.0]  # two in summer
-        m = MST.fit_margin(Censored(Empirical()), reshape(y, 1, :), lab; season = FOUR)
+        m = MST.fit_margin(ZeroInflated(Empirical()), reshape(y, 1, :), lab; season = FOUR)
         T = m.body
         @test [length(cells(T, c)[1]) for c in 1:4] == [0, 1, 2, 0]
         winter, spring, summer = 15, 100, 200
@@ -205,7 +205,7 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         @test cells(T, MST._cell(T, 3, 1, 1))[1] == sort(y[(z .== 1) .& (month.(dts) .∈ Ref(6:8))])
         # the censored atom likewise
         w = [z[n] == 2 && isodd(n) ? 0.0 : 1.0 + rand(Xoshiro(n)) for n in eachindex(dts)]
-        m = MST.fit_margin(Censored(Empirical()), reshape(w, 1, :), lab; season = FOUR)
+        m = MST.fit_margin(ZeroInflated(Empirical()), reshape(w, 1, :), lab; season = FOUR)
         @test m.p0[2, 200, 1] ≈ count(==(0), w[z .== 2]) / count(==(2), z)
         @test m.p0[1, 200, 1] == 0
         # a smooth season has no levels

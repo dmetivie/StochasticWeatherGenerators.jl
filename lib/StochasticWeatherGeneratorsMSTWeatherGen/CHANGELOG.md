@@ -6,7 +6,7 @@
 - `MSTWeatherGen(; regimes, season, variables, transitions, order, nodes)`, the specification of the multisite space-time
   weather generator of the R package MSTWeatherGen: given weather types (`regimes`, a date and label table or `nothing`),
   the model season (`Seasons`, `Monthly()`, an integer degree or a basis), a margin per variable and the estimator of the
-  transitions. `Empirical(; standardize)`, `Parametric(F; season)`, `Censored(margin; lower, season)` and `Window(L)`.
+  transitions. `Empirical(; standardize)`, `Parametric(F; season)`, `ZeroInflated(margin; lower, season)` and `Window(L)`.
   Runnable `show`, `==`/`hash` field by field, and errors that name the problem and the fix. `Seasons` and `Monthly` are
   re-exported from `StochasticWeatherGeneratorsBlocks`.
 - `labels`: the weather type and the period index of each data day (Leap366 calendar), with errors naming the days
@@ -20,7 +20,7 @@
   between the data and logistic tails beyond them, fitted by maximum likelihood; nonnegative data and censored variables
   have a floor. `Empirical(standardize = d)` standardizes by a seasonal Normal (`fit_standardization`, `Standardization`).
   `Parametric(F)` fits a SmoothPeriodicStatsModels `SmoothDistribution` given the weather types (`ParametricCurves`).
-  `Censored` adds the atom at `lower`, its probability in closed form per level or by a seasonal Bernoulli, and a cell
+  `ZeroInflated` adds the atom at `lower`, its probability in closed form per level or by a seasonal Bernoulli, and a cell
   with at least 80 % of its values at `lower` pools its nearest sites until it has 50 values above it.
 - `latent_field`, `from_latent!` and `from_latent`: the (p·D)×N latent Gaussian values of the data, NaN at a censored
   `lower`, with their thresholds Φ⁻¹(p₀), and the inverse, which allocates nothing per day.

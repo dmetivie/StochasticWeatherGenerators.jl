@@ -67,7 +67,7 @@ using StochasticWeatherGenerators, StochasticWeatherGeneratorsMSTWeatherGen
 model = MSTWeatherGen(
     regimes     = weather_types,       # table (DATE, z), labels 1..K; nothing = one label
     season      = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11),  # default season of every part (§3)
-    variables   = (RR = Censored(Empirical()),          # R's transform, zeros below the threshold
+    variables   = (RR = ZeroInflated(Empirical()),          # R's transform, zeros below the threshold
                    FF = Empirical(),
                    TX = Parametric(Normal; season = 2)), # or any family, smooth daily
     transitions = Window(30),          # the paper's window counts, or a season value
@@ -77,7 +77,7 @@ model = MSTWeatherGen(
 swg  = fit(obs, model; seed = 0)       # obs: table with DATE, STAID, coordinates and the variables
 sims = simulate(swg, Date(1990):Date(2050, 12, 31); nsim = 10, seed = 1)
 ```
-- **No hard-coded variable.** Any variable can be zero-inflated through `Censored(...)`. Names are free, and there is
+- **No hard-coded variable.** Any variable can be zero-inflated through `ZeroInflated(...)`. Names are free, and there is
   no "first variable" rule.
 - **Labels are global.** A label is the same weather type all year. R-style types per season are labels that only
   occur in their season: with `Seasons`, their other cells are never visited.
@@ -142,14 +142,14 @@ estimated. The word is not a type name any more.
 |---|---|---|
 | `Empirical(; standardize = nothing)` | R's nonparametric transform | `standardize = d` first removes a smooth daily mean and sd per site, fitted by SPSM `SmoothDistribution(Normal, 366; season = d)` over all labels; this replaces R's ±5-day moving averages. Non-censored variables only. |
 | `Parametric(F; season = nothing)` | any family with an SPSM `seasonal_family` (Normal, Gamma, Weibull, LogNormal, EGPD, …) | `season = nothing` takes the model's season |
-| `Censored(margin; lower = 0.0, season = nothing)` | atom p₀ = P(Y ≤ lower) plus `margin` on Y > lower | Z = Φ⁻¹(p₀ + (1 − p₀)F(y)), the shared `censored_latent`; the field is censored at T = Φ⁻¹(p₀) |
+| `ZeroInflated(margin; lower = 0.0, season = nothing)` | atom p₀ = P(Y ≤ lower) plus `margin` on Y > lower | Z = Φ⁻¹(p₀ + (1 − p₀)F(y)), the shared `censored_latent`; the field is censored at T = Φ⁻¹(p₀) |
 
 `Empirical` fits, per cell (paper eq. 12–16):
 - the latent value is Φ⁻¹(f₀ + (1 − f₀)(r − ½)/n), with linear interpolation inside the data range;
 - the logistic tails are fitted by a 2-parameter IRLS and extrapolated **with the same f₀ rescaling** as the
   interior;
-- under `Censored`, cells with ≥ 80 % zeros pool their nearest sites until ≥ 50 positive values (R's rule);
-- without `Censored`, zeros are ordinary values.
+- under `ZeroInflated`, cells with ≥ 80 % zeros pool their nearest sites until ≥ 50 positive values (R's rule);
+- without `ZeroInflated`, zeros are ordinary values.
 
 ---
 
@@ -200,7 +200,7 @@ equivalence tests and the d025421 fixtures must pass unchanged.
 
 ## 6. The MSTWeatherGen library
 
-Files: `types.jl`, `labels.jl`, `transitions.jl`, `margins.jl` (Empirical, Parametric, Censored), `standardize.jl`,
+Files: `types.jl`, `labels.jl`, `transitions.jl`, `margins.jl` (Empirical, Parametric, ZeroInflated), `standardize.jl`,
 `covariance_fit.jl`, `fit.jl`, `simulate.jl`, `persistence.jl`, `show.jl`.
 
 **Fit** (`fit_generator`):
@@ -229,7 +229,7 @@ Files: `types.jl`, `labels.jl`, `transitions.jl`, `margins.jl` (Empirical, Param
 3. Then Z(t) = Σ_m B_{k,ν(t),m} Z(t − m) + L_{k,ν(t)} ε, where ν(t) is the node of the day. B and L come from
    `_regressions(lag_covariances(...))` per (label, node), built once and cached (read-only, thread-safe). The latent
    state continues across label and season changes, with no repeated day.
-4. Apply ψ per (label, variable, site, t): 0 at or below T under `Censored`. Undo the standardization.
+4. Apply ψ per (label, variable, site, t): 0 at or below T under `ZeroInflated`. Undo the standardization.
 
 **Persistence.** Register every type and save the parameters, the margins (compact typed arrays) and the
 transitions. The VAR factors are rebuilt on load.
@@ -287,7 +287,7 @@ codepaper, with its documented bias. A later correction such as CHANGES.md §8.2
 | Transitions are looked up by exact training date; any other date uses the last training date (`Weather_types.R:297-305`) | by period index |
 | At each season change, the first M days repeat the previous season's last latent days, reversed when M ≥ 2 (`Simulation_helper_functions.R:144-146`, `MSTWeatherGen.R:317`) | continuous VAR |
 | `by_season = FALSE` cannot simulate: `parm$wt` is NULL (`MSTWeatherGen.R:147-150`) | `season = 0` is ordinary |
-| Exact zeros of **every** variable are dropped from the transform and the likelihood (`Transformation.R:107-114,412`; `Covariance_and_loglikelihood.R:551-554`); the vignette data has 52 site-days with TX = 0.0 °C | zeros special only under `Censored` |
+| Exact zeros of **every** variable are dropped from the transform and the likelihood (`Transformation.R:107-114,412`; `Covariance_and_loglikelihood.R:551-554`); the vignette data has 52 site-days with TX = 0.0 °C | zeros special only under `ZeroInflated` |
 | Tail extrapolation lacks the f₀ rescaling of the interior (`Transformation.R:193-215,243-258` vs `:33`) | same rescaling |
 | Unit variance not enforced: `nearPD(cr − ax)` may change the diagonal, and nothing bounds β1_ii ≤ 1 − C_i² (`Covariance_and_loglikelihood.R:219`) | by parametrization |
 | ρ⁽²⁾ moment-matched to correlations pooled over all types, with zeros as 0 (`GRF_helper_functions.R:679-683,699`) | R² by pairwise likelihood per label |
@@ -385,7 +385,7 @@ First copy this plan to `SWG/docs/design/11-mstweathergen-plan.md`. All WPs wait
     - the tails are continuous and monotone at the ends of the data range;
     - P(Y = 0) = f₀, and beyond the maximum P(Y > y) = (1 − f₀)(1 − F(y));
     - pooling works;
-    - constant data and a `Censored` variable without zeros are handled.
+    - constant data and a `ZeroInflated` variable without zeros are handled.
   - `Parametric`:
     - the PIT is uniform on data simulated from known curves;
     - p₀ is recovered.

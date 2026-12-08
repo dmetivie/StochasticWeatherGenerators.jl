@@ -11,14 +11,14 @@ using StochasticWeatherGeneratorsMSTWeatherGen
 using Distributions: Gamma, Normal
 
 model = MSTWeatherGen(regimes = (DATE = dates, z = weather_types),
-                      variables = (TX = Empirical(), RR = Censored(Empirical()), WS = Parametric(Gamma; season = 2)))
+                      variables = (TX = Empirical(), RR = ZeroInflated(Empirical()), WS = Parametric(Gamma; season = 2)))
 ```
 
 This release holds the specification and the fits that do not involve the latent field; fitting and simulating the
 generator come next.
 
 - **The specification.** `MSTWeatherGen(; regimes, season, variables, transitions, order, nodes)` with the margins
-  `Empirical(; standardize)`, `Parametric(F; season)` and `Censored(margin; lower, season)`, and `Window(L)` for the
+  `Empirical(; standardize)`, `Parametric(F; season)` and `ZeroInflated(margin; lower, season)`, and `Window(L)` for the
   transitions. The specs print as the code that builds them, compare field by field, and their errors say what to
   change.
 - **The labels.** `labels(model, data)` gives the weather type of each data day on the 366-day calendar, from a given
@@ -30,7 +30,7 @@ generator come next.
 - **The margins.** `fit_margins` fits each variable per site, weather type and season level. `Empirical` is the
   truncated ordered quantile normalization of the R package, with logistic tails beyond the data; `Empirical(standardize = d)`
   first removes a smooth daily mean and standard deviation. `Parametric(F)` is a seasonal law of SmoothPeriodicStatsModels.
-  `Censored` adds an atom at `lower` (dry days), with a latent threshold Φ⁻¹(p₀); a dry site pools the values of its
+  `ZeroInflated` adds an atom at `lower` (dry days), with a latent threshold Φ⁻¹(p₀); a dry site pools the values of its
   nearest sites as in the R package.
 - **The latent field.** `latent_field` maps the data to the (p·D)×N latent Gaussian values, NaN on censored values, with
   their thresholds; `from_latent!` maps latent values back to the data scale without allocating.

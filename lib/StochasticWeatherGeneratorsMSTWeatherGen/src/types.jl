@@ -4,7 +4,7 @@
     AbstractMargin
 
 Supertype of the margins of the variables of an [`MSTWeatherGen`](@ref): [`Empirical`](@ref), [`Parametric`](@ref)
-and [`Censored`](@ref).
+and [`ZeroInflated`](@ref).
 """
 abstract type AbstractMargin end
 
@@ -79,7 +79,7 @@ struct Parametric{F,S} <: AbstractMargin
     function Parametric{F,S}(family::F, season::S) where {F,S}
         (family isa Type && family <: ContinuousUnivariateDistribution) || throw(ArgumentError(
             "Parametric takes a continuous family such as Normal or Gamma, got $(repr(family)); for an atom at a " *
-            "bound, wrap the margin in Censored(…)"))
+            "bound, wrap the margin in ZeroInflated(…)"))
         names = _family_names(family, "Parametric($(nameof(family)))")
         season === nothing || _season_value(season, "Parametric($(nameof(family)))"; names)
         return new{F,S}(family, season)
@@ -94,7 +94,7 @@ function Parametric(family; season = nothing)
 end
 
 """
-    Censored(margin; lower = 0.0, season = nothing)
+    ZeroInflated(margin; lower = 0.0, season = nothing)
 
 The variable is `lower` with probability p₀ and follows `margin` above it, as rain amounts: its latent value is
 censored below the threshold Φ⁻¹(p₀).
@@ -102,15 +102,16 @@ censored below the threshold Φ⁻¹(p₀).
 `margin` is `Empirical()` or a `Parametric` of a family on the positive reals, the law of `y - lower` given
 `y > lower`. `season` is the season of p₀; `nothing` takes the model's.
 """
-struct Censored{M<:AbstractMargin,S} <: AbstractMargin
+struct ZeroInflated{M<:AbstractMargin,S} <: AbstractMargin
     margin::M
     lower::Float64
     season::S
-    function Censored{M,S}(margin::M, lower::Float64, season::S) where {M<:AbstractMargin,S}
-        margin isa Censored && throw(ArgumentError("Censored takes Empirical() or Parametric(F), not another Censored"))
+    function ZeroInflated{M,S}(margin::M, lower::Float64, season::S) where {M<:AbstractMargin,S}
+        margin isa ZeroInflated && throw(ArgumentError(
+            "ZeroInflated takes Empirical() or Parametric(F), not another ZeroInflated"))
         margin isa Empirical && margin.standardize !== nothing && throw(ArgumentError(
-            "standardize is for variables that are not censored: use Censored(Empirical()), or Empirical(standardize = " *
-            "$(repr(margin.standardize))) without Censored"))
+            "standardize is for variables that are not censored: use ZeroInflated(Empirical()), or Empirical(standardize = " *
+            "$(repr(margin.standardize))) without ZeroInflated"))
         if margin isa Parametric
             lo = try
                 minimum(margin.family())
@@ -118,20 +119,20 @@ struct Censored{M<:AbstractMargin,S} <: AbstractMargin
                 0.0
             end
             lo >= 0 || throw(ArgumentError(
-                "Censored(Parametric($(nameof(margin.family)))) models y - lower above lower, so it needs a family on the " *
+                "ZeroInflated(Parametric($(nameof(margin.family)))) models y - lower above lower, so it needs a family on the " *
                 "positive reals, such as Gamma, Weibull, LogNormal or Exponential"))
         end
         isfinite(lower) || throw(ArgumentError("lower must be finite, got $lower"))
-        season === nothing || _season_value(season, "Censored")
+        season === nothing || _season_value(season, "ZeroInflated")
         return new{M,S}(margin, lower + 0.0, season)    # + 0.0 turns -0.0 into 0.0, so that hash agrees with ==
     end
 end
-Censored(margin::M, lower::Real, season::S) where {M<:AbstractMargin,S} = Censored{M,S}(margin, Float64(lower), season)
-function Censored(margin; lower = 0.0, season = nothing)
+ZeroInflated(margin::M, lower::Real, season::S) where {M<:AbstractMargin,S} = ZeroInflated{M,S}(margin, Float64(lower), season)
+function ZeroInflated(margin; lower = 0.0, season = nothing)
     margin isa AbstractMargin || throw(ArgumentError(
-        "Censored takes a margin, Empirical() or Parametric(F), got $(repr(margin))"))
+        "ZeroInflated takes a margin, Empirical() or Parametric(F), got $(repr(margin))"))
     (lower isa Real && !(lower isa Bool)) || throw(ArgumentError("lower must be a real number, got $(repr(lower))"))
-    return Censored(margin, lower, season === nothing ? nothing : _season_value(season, "Censored"))
+    return ZeroInflated(margin, lower, season === nothing ? nothing : _season_value(season, "ZeroInflated"))
 end
 
 """
@@ -203,7 +204,7 @@ field over the variables and sites with a Gneiting-Matérn covariance per label,
 - `regimes` is the label path, a table with a date and a `z` column or `(dates, z)`, labels 1 to K; `nothing` is one
   label.
 - `season` is the default season of every part: `0`, `Seasons(...)`, `Monthly()`, a degree or a basis.
-- `variables` is a NamedTuple of margins, such as `(RR = Censored(Empirical()), TX = Parametric(Normal; season = 2))`.
+- `variables` is a NamedTuple of margins, such as `(RR = ZeroInflated(Empirical()), TX = Parametric(Normal; season = 2))`.
 - `transitions` is `Window(L)` or a season value.
 - `order` is the order of the vector autoregression of the latent field, and `nodes` the number of period indices
   where smooth covariances are built for simulation.
@@ -228,9 +229,9 @@ struct MSTWeatherGen{R,S,V<:NamedTuple,T} <: SWGC.AbstractGenerator
 end
 function MSTWeatherGen(regimes, season, variables, transitions, order, nodes)
     variables === nothing && throw(ArgumentError(
-        "MSTWeatherGen needs `variables`, a NamedTuple of margins such as (RR = Censored(Empirical()), TX = Empirical())"))
+        "MSTWeatherGen needs `variables`, a NamedTuple of margins such as (RR = ZeroInflated(Empirical()), TX = Empirical())"))
     variables isa NamedTuple || throw(ArgumentError(
-        "variables must be a NamedTuple of margins such as (RR = Censored(Empirical()), TX = Empirical()), got a " *
+        "variables must be a NamedTuple of margins such as (RR = ZeroInflated(Empirical()), TX = Empirical()), got a " *
         "$(typeof(variables))"))
     path = _label_path(regimes)
     s = _season_value(season, "the model"; names = :any)
@@ -265,16 +266,16 @@ _levels(b) = nothing
 _is_smooth(b::NamedTuple) = any(_is_smooth, values(b))
 _is_smooth(b) = !(b isa SPSM.ConstantBasis || b isa SPSM.IndicatorBasis)
 
-# the margin inside a Censored
-_inner(m::Censored) = m.margin
+# the margin inside a ZeroInflated
+_inner(m::ZeroInflated) = m.margin
 _inner(m::AbstractMargin) = m
 
 function _check_variables(variables::NamedTuple, season)
     isempty(variables) && throw(ArgumentError(
-        "variables is empty; give at least one margin, such as (RR = Censored(Empirical()),)"))
+        "variables is empty; give at least one margin, such as (RR = ZeroInflated(Empirical()),)"))
     for (v, m) in pairs(variables)
         m isa AbstractMargin || throw(ArgumentError(
-            "the margin of $v must be Empirical(), Parametric(F) or Censored(…), got $(repr(m))"))
+            "the margin of $v must be Empirical(), Parametric(F) or ZeroInflated(…), got $(repr(m))"))
         _inner(m) isa Empirical && _check_empirical_season(v, m, season)
         if season isa NamedTuple
             for (part, s) in _own_seasons(m)
@@ -290,12 +291,12 @@ end
 # the parts of a margin that take the model's season by default, with their own season
 _own_seasons(m::Empirical) = ()
 _own_seasons(m::Parametric) = (("parameters", m.season),)
-_own_seasons(m::Censored) = (("atom p₀", m.season), _own_seasons(m.margin)...)
+_own_seasons(m::ZeroInflated) = (("atom p₀", m.season), _own_seasons(m.margin)...)
 
 function _check_empirical_season(v, m, season)
     lv = season isa NamedTuple ? nothing : _levels(season_basis(season))
     lv === nothing || return nothing
-    fix = m isa Censored ? "use an indicator season (Seasons(…) or Monthly()) or 0, or Censored(Parametric(Gamma))" :
+    fix = m isa ZeroInflated ? "use an indicator season (Seasons(…) or Monthly()) or 0, or ZeroInflated(Parametric(Gamma))" :
           "use Empirical(standardize = $(season isa NamedTuple ? 1 : repr(season))) with season = 0"
     throw(ArgumentError("$v = $(repr(m)) has one table per season level, so it needs an indicator or constant season " *
                         "(Seasons(…), Monthly() or 0), but the model season is $(repr(season)); $fix"))

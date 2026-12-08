@@ -63,7 +63,7 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         p(k, t) = 1 / (1 + exp(0.5k - 0.8cos(2π * t / 366)))
         rng = Xoshiro(15)
         Y = [rand(rng) < p(z[n], t[n]) ? 0.0 : rand(rng, Gamma(0.8, 5)) for s in 1:2, n in 1:N]
-        m = MST.fit_margin(Censored(Parametric(Gamma)), Y, lab; season = FOUR, solver = LBFGS())
+        m = MST.fit_margin(ZeroInflated(Parametric(Gamma)), Y, lab; season = FOUR, solver = LBFGS())
         lev = [Blocks.season_of_index(FOUR, τ) for τ in t]
         for s in 1:2, k in 1:2, τ in (10, 100, 200, 300)
             sel = (z .== k) .& (lev .== Blocks.season_of_index(FOUR, τ))
@@ -71,13 +71,13 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
             @test m.threshold[k, τ, s] == quantile(Normal(), m.p0[k, τ, s])
         end
         # a seasonal Bernoulli
-        m = MST.fit_margin(Censored(Parametric(Gamma); season = 1), Y, lab; season = 0, solver = LBFGS())
+        m = MST.fit_margin(ZeroInflated(Parametric(Gamma); season = 1), Y, lab; season = 0, solver = LBFGS())
         @test maximum(abs(m.p0[k, τ, s] - p(k, τ)) for k in 1:2, τ in 1:366, s in 1:2) < 0.04
         @test m.p0[1, 1, 1] ≈ m.p0[1, 366, 1] atol = 0.01
         # a lower above 0: the values at or below it are the atom, the body is the law of y - lower
         rng = Xoshiro(16)
         y = [rand(rng) < 0.3 ? 0.2 : 0.5 + rand(rng, Gamma(1.2, 3)) for _ in 1:N]
-        m = MST.fit_margin(Censored(Parametric(Gamma); lower = 0.5), reshape(y, 1, :), lab; season = 0, solver = LBFGS())
+        m = MST.fit_margin(ZeroInflated(Parametric(Gamma); lower = 0.5), reshape(y, 1, :), lab; season = 0, solver = LBFGS())
         @test m.lower == 0.5 && m.body.shift == 0.5
         @test all(m.p0[k, 1, 1] == count(==(0.2), y[z .== k]) / count(==(k), z) for k in 1:2)
         d = m.body.dists[1, 1, 1]
@@ -123,7 +123,7 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         TX = [10 + 3z[n] + 2randn(rng) for s in 1:D, n in 1:N]
         RR = [rand(rng) < 0.4 ? 0.0 : rand(rng, Gamma(0.8, 5)) for s in 1:D, n in 1:N]
         Y = (TX = TX, RR = RR)
-        model = MSTWeatherGen(regimes = (dts, z), variables = (TX = Parametric(Normal), RR = Censored(Empirical())))
+        model = MSTWeatherGen(regimes = (dts, z), variables = (TX = Parametric(Normal), RR = ZeroInflated(Empirical())))
         ms = MST.fit_margins(model, Y, lab; solver = LBFGS())
         @test keys(ms) == (:TX, :RR) && all(m -> m isa MST.FittedMargin, ms)
         Z, T = MST.latent_field(ms, Y, lab)
@@ -170,7 +170,7 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         rng = Xoshiro(23)
         TX = [5 + 2s + randn(rng) for s in 1:D, n in 1:N]
         RR = [rand(rng) < (s == 1 ? 0.02 : 0.5) ? rand(rng, Gamma(0.8, 5)) : 0.0 for s in 1:D, n in 1:N]
-        model = MSTWeatherGen(season = 0, variables = (TX = Parametric(Normal), RR = Censored(Empirical())))
+        model = MSTWeatherGen(season = 0, variables = (TX = Parametric(Normal), RR = ZeroInflated(Empirical())))
         data = SWGC.WeatherData((TX = TX, RR = RR), dts; coords = line_coords(D))
         lab = MST.labels(model, data)
         @test lab.K == 1 && lab.dates == dts
@@ -184,7 +184,7 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         # errors name what is missing
         nocoords = SWGC.WeatherData((TX = TX, RR = RR), dts)
         @test occursin("LAT and LON", message(() -> MST.fit_margins(model, nocoords, lab; solver = LBFGS())))
-        other = MSTWeatherGen(season = 0, variables = (TX = Parametric(Normal), PR = Censored(Empirical())))
+        other = MSTWeatherGen(season = 0, variables = (TX = Parametric(Normal), PR = ZeroInflated(Empirical())))
         @test occursin("no variable PR", message(() -> MST.fit_margins(other, data, lab)))
         TXm = convert(Matrix{Union{Missing,Float64}}, TX)
         TXm[1, 1] = missing

@@ -18,7 +18,7 @@ import StochasticWeatherGeneratorsBlocks as Blocks
 import StochasticWeatherGeneratorsCore as SWGC
 using StochasticWeatherGeneratorsBlocks: Monthly, Seasons, season_basis
 
-export MSTWeatherGen, Empirical, Parametric, Censored, Window, Seasons, Monthly
+export MSTWeatherGen, Empirical, Parametric, ZeroInflated, Window, Seasons, Monthly
 
 public AbstractMargin, LabelPath, Labels, labels, smooth_parts, WeatherTypes, transition_counts, fit_transitions,
     fitted_regimes, FittedMargin, EmpiricalTables, empirical_tables, ParametricCurves, Standardization, fit_margins,

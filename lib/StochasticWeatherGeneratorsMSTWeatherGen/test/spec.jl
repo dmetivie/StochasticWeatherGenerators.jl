@@ -8,7 +8,7 @@ using SmoothPeriodicStatsModels: ConstantBasis, FourierBasis, CyclicBSplineBasis
 end
 
 @testset "spec" begin
-    vars = (RR = Censored(Empirical()), FF = Empirical(), TX = Parametric(Normal; season = 2))
+    vars = (RR = ZeroInflated(Empirical()), FF = Empirical(), TX = Parametric(Normal; season = 2))
 
     @testset "defaults" begin
         m = MSTWeatherGen(variables = vars)
@@ -19,20 +19,20 @@ end
         @test Empirical(standardize = Int8(2)).standardize === 2
         @test Parametric(Normal).season === nothing && Parametric(Normal).family === Normal
         @test Parametric(Normal{Float64}) == Parametric(Normal)        # the family, not one of its types
-        @test Censored(Empirical()).lower === 0.0 && Censored(Empirical()).season === nothing
+        @test ZeroInflated(Empirical()).lower === 0.0 && ZeroInflated(Empirical()).season === nothing
         @test Window(0).L == 0 && Window(Int8(5)) == Window(5)
         @test MSTWeatherGen(variables = vars, order = 0x02, nodes = Int16(4)).order === 2
         # the seasons of the vocabulary of Blocks are accepted everywhere
         for s in (0, 3, FOUR, Monthly(), SPSM.CyclicBSplineBasis(366, 6), SPSM.TrigBasis(366, 2))
             @test MSTWeatherGen(variables = (TX = Parametric(Normal),), season = s).season == s
             @test MSTWeatherGen(variables = (TX = Parametric(Normal),), transitions = s).transitions == s
-            @test Parametric(Gamma; season = s).season == s && Censored(Empirical(); season = s).season == s
+            @test Parametric(Gamma; season = s).season == s && ZeroInflated(Empirical(); season = s).season == s
         end
         @test Parametric(Gamma; season = (α = 0, θ = Monthly())).season == (α = 0, θ = Monthly())
         @test Empirical(standardize = (σ = 1, μ = 2)).standardize == (σ = 1, μ = 2)
         # an IndicatorBasis with a user function is accepted for fitting
         b = SPSM.IndicatorBasis(t -> t <= 183 ? 1 : 2, 1:2)
-        @test MSTWeatherGen(variables = (RR = Censored(Empirical()),), season = b).season === b
+        @test MSTWeatherGen(variables = (RR = ZeroInflated(Empirical()),), season = b).season === b
         # a model season per covariance parameter, with parts that have their own season
         m = MSTWeatherGen(variables = (TX = Parametric(Normal; season = 1),), season = (a = 1, c = 0))
         @test m.season == (a = 1, c = 0)
@@ -45,28 +45,28 @@ end
         @test a == b && hash(a) == hash(b)
         for c in (MSTWeatherGen(regimes = (p[1], [1, 2, 1, 1]), variables = vars, transitions = 1),
             MSTWeatherGen(variables = vars, transitions = 1), MSTWeatherGen(regimes = p, variables = vars),
-            MSTWeatherGen(regimes = p, variables = (RR = Censored(Empirical()),), transitions = 1),
+            MSTWeatherGen(regimes = p, variables = (RR = ZeroInflated(Empirical()),), transitions = 1),
             MSTWeatherGen(regimes = p, variables = vars, transitions = 1, order = 2))
             @test a != c
         end
-        @test Censored(Empirical(); lower = -0.0) == Censored(Empirical(); lower = 0.0)
-        @test hash(Censored(Empirical(); lower = -0.0)) == hash(Censored(Empirical(); lower = 0.0))
+        @test ZeroInflated(Empirical(); lower = -0.0) == ZeroInflated(Empirical(); lower = 0.0)
+        @test hash(ZeroInflated(Empirical(); lower = -0.0)) == hash(ZeroInflated(Empirical(); lower = 0.0))
         @test Empirical() != Empirical(standardize = 1) && Parametric(Normal) != Parametric(Gamma)
         @test Parametric(Normal; season = 1) != Parametric(Normal) && Window(3) != Window(4)
-        @test Censored(Empirical()) != Censored(Parametric(Gamma)) && Censored(Empirical()) != Empirical()
+        @test ZeroInflated(Empirical()) != ZeroInflated(Parametric(Gamma)) && ZeroInflated(Empirical()) != Empirical()
         @test hash(Empirical(standardize = 2)) == hash(Empirical(standardize = 2))
         @test MST.LabelPath(collect(p[1]), p[2]) == MST.LabelPath(collect(p[1]), copy(p[2]))
     end
 
     @testset "show prints runnable Julia" begin
         @test repr(Empirical()) == "Empirical()"
-        @test repr(Censored(Parametric(Gamma); lower = 0.1, season = Monthly())) ==
-              "Censored(Parametric(Gamma); lower = 0.1, season = Monthly())"
+        @test repr(ZeroInflated(Parametric(Gamma); lower = 0.1, season = Monthly())) ==
+              "ZeroInflated(Parametric(Gamma); lower = 0.1, season = Monthly())"
         @test repr(MSTWeatherGen(variables = (TX = Empirical(),))) == "MSTWeatherGen(variables = (TX = Empirical(),))"
         specs = [Empirical(), Empirical(standardize = 2), Empirical(standardize = (μ = 2, σ = 1)), Parametric(Normal),
             Parametric(Weibull; season = Monthly()), Parametric(Gamma; season = (α = 0, θ = 2)),
-            Parametric(LogNormal; season = SPSM.CyclicBSplineBasis(366, 5)), Censored(Empirical()),
-            Censored(Parametric(Exponential); lower = 0.5, season = 1), Window(0), Window(15),
+            Parametric(LogNormal; season = SPSM.CyclicBSplineBasis(366, 5)), ZeroInflated(Empirical()),
+            ZeroInflated(Parametric(Exponential); lower = 0.5, season = 1), Window(0), Window(15),
             MSTWeatherGen(variables = vars), MSTWeatherGen(variables = (TX = Empirical(),), season = Monthly(),
                 transitions = 0, order = 3, nodes = 5),
             MSTWeatherGen(variables = (TX = Parametric(Normal),), season = SPSM.TrigBasis(366, 2), transitions = Window(7)),
@@ -95,14 +95,14 @@ end
         # an Empirical table needs an indicator or constant season; the fix depends on the censoring
         msg = message(() -> MSTWeatherGen(variables = (TX = Empirical(),), season = 1))
         @test occursin("TX = Empirical()", msg) && occursin("Empirical(standardize = 1) with season = 0", msg)
-        msg = message(() -> MSTWeatherGen(variables = (RR = Censored(Empirical()),), season = 2))
-        @test occursin("Censored(Parametric(Gamma))", msg)
+        msg = message(() -> MSTWeatherGen(variables = (RR = ZeroInflated(Empirical()),), season = 2))
+        @test occursin("ZeroInflated(Parametric(Gamma))", msg)
         @test_throws ArgumentError MSTWeatherGen(variables = (TX = Empirical(standardize = 2),),
             season = SPSM.CyclicBSplineBasis(366, 6))
         # a model season per covariance parameter: the parts need their own
         msg = message(() -> MSTWeatherGen(variables = (TX = Parametric(Normal),), season = (a = 1,)))
         @test occursin("needs its own season", msg) && occursin("parameters of TX", msg)
-        msg = message(() -> MSTWeatherGen(variables = (RR = Censored(Parametric(Gamma; season = 1)),), season = (a = 1,)))
+        msg = message(() -> MSTWeatherGen(variables = (RR = ZeroInflated(Parametric(Gamma; season = 1)),), season = (a = 1,)))
         @test occursin("atom p₀ of RR", msg)
         @test_throws ArgumentError MSTWeatherGen(variables = (TX = Empirical(),), season = (a = 0,))
         # transitions, order, nodes
@@ -125,19 +125,19 @@ end
         @test occursin("seasonal_family", message(() -> Parametric(Distributions.Cauchy)))
         @test occursin("must name exactly :μ, :σ", message(() -> Parametric(Normal; season = (μ = 1,))))
         @test_throws ArgumentError Parametric(Normal; season = -2)
-        @test occursin("not another Censored", message(() -> Censored(Censored(Empirical()))))
-        @test occursin("not censored", message(() -> Censored(Empirical(standardize = 2))))
-        @test occursin("positive reals", message(() -> Censored(Parametric(Normal))))
-        @test occursin("finite", message(() -> Censored(Empirical(); lower = Inf)))
-        @test occursin("real number", message(() -> Censored(Empirical(); lower = true)))
-        @test occursin("is one value", message(() -> Censored(Empirical(); season = (p = 1,))))
-        @test occursin("takes a margin", message(() -> Censored(Gamma)))
+        @test occursin("not another ZeroInflated", message(() -> ZeroInflated(ZeroInflated(Empirical()))))
+        @test occursin("not censored", message(() -> ZeroInflated(Empirical(standardize = 2))))
+        @test occursin("positive reals", message(() -> ZeroInflated(Parametric(Normal))))
+        @test occursin("finite", message(() -> ZeroInflated(Empirical(); lower = Inf)))
+        @test occursin("real number", message(() -> ZeroInflated(Empirical(); lower = true)))
+        @test occursin("is one value", message(() -> ZeroInflated(Empirical(); season = (p = 1,))))
+        @test occursin("takes a margin", message(() -> ZeroInflated(Gamma)))
         # the positional constructors validate as well
         @test_throws ArgumentError MSTWeatherGen(nothing, 1, (TX = Empirical(),), Window(30), 1, 12)
         @test_throws ArgumentError MSTWeatherGen(nothing, FOUR, (TX = Empirical(),), Window(30), 0, 12)
         @test_throws ArgumentError Empirical(-3)
         @test_throws ArgumentError Parametric(Bernoulli, nothing)
-        @test_throws ArgumentError Censored(Empirical(), Inf, nothing)
+        @test_throws ArgumentError ZeroInflated(Empirical(), Inf, nothing)
     end
 
     @testset "regimes path" begin
@@ -161,14 +161,14 @@ end
     end
 
     @testset "smooth parts" begin
-        @test isempty(MST.smooth_parts(MSTWeatherGen(variables = (RR = Censored(Empirical()),), transitions = Monthly())))
+        @test isempty(MST.smooth_parts(MSTWeatherGen(variables = (RR = ZeroInflated(Empirical()),), transitions = Monthly())))
         @test MST.smooth_parts(MSTWeatherGen(variables = (TX = Parametric(Normal),), season = 1)) ==
               ["season = 1", "TX = Parametric(Normal)"]
         @test MST.smooth_parts(MSTWeatherGen(variables = vars)) == ["TX = Parametric(Normal; season = 2)"]
         @test MST.smooth_parts(MSTWeatherGen(variables = (FF = Empirical(standardize = 3),), transitions = 2)) ==
               ["transitions = 2"]
-        @test MST.smooth_parts(MSTWeatherGen(variables = (RR = Censored(Empirical(); season = 1),), season = 0)) ==
-              ["RR = Censored(Empirical(); season = 1)"]
+        @test MST.smooth_parts(MSTWeatherGen(variables = (RR = ZeroInflated(Empirical(); season = 1),), season = 0)) ==
+              ["RR = ZeroInflated(Empirical(); season = 1)"]
         @test isempty(MST.smooth_parts(MSTWeatherGen(variables = (TX = Parametric(Normal; season = 0),), season = 0)))
     end
 end

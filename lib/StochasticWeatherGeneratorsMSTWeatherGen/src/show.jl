@@ -1,6 +1,6 @@
 # Printing: the spec types print runnable Julia with the keywords that differ from the defaults; ==, hash.
 
-const _SPECS = Union{Empirical,Parametric,Censored,Window,LabelPath,MSTWeatherGen,WeatherTypes}
+const _SPECS = Union{Empirical,Parametric,ZeroInflated,Window,LabelPath,MSTWeatherGen,WeatherTypes}
 
 function Base.:(==)(a::_SPECS, b::_SPECS)
     Base.typename(typeof(a)) === Base.typename(typeof(b)) || return false
@@ -57,11 +57,11 @@ Base.show(io::IO, x::Empirical) =
 Base.show(io::IO, x::Parametric) =
     _show_call(io, "Parametric", (x.family,), x.season === nothing ? () : (:season => x.season,))
 
-function Base.show(io::IO, x::Censored)
+function Base.show(io::IO, x::ZeroInflated)
     kws = Pair{Symbol,Any}[]
     x.lower == 0 || push!(kws, :lower => x.lower)
     x.season === nothing || push!(kws, :season => x.season)
-    _show_call(io, "Censored", (x.margin,), kws)
+    _show_call(io, "ZeroInflated", (x.margin,), kws)
 end
 
 Base.show(io::IO, x::Window) = print(io, "Window(", x.L, ")")

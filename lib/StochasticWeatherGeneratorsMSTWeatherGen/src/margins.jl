@@ -26,7 +26,7 @@ end
 
 The fitted margin of one variable at D sites, for label `k`, period index `t` and site `s`: the probability
 `p0[k, t, s]` of the atom at `lower` and its latent threshold `threshold[k, t, s]` = Φ⁻¹(p₀) (0 and -Inf, with
-`lower = -Inf`, for a variable that is not [`Censored`](@ref)), the `body` above it (an [`EmpiricalTables`](@ref) or a
+`lower = -Inf`, for a variable that is not [`ZeroInflated`](@ref)), the `body` above it (an [`EmpiricalTables`](@ref) or a
 [`ParametricCurves`](@ref)), the `scale` of a standardized variable or `nothing`, and the `spec`.
 """
 struct FittedMargin{S<:AbstractMargin,B,Z}
@@ -103,7 +103,7 @@ function fit_margin(p::Parametric, Y::AbstractMatrix, lab::Labels; season, dista
     return FittedMargin(p, -Inf, zeros(lab.K, 366, D), fill(-Inf, lab.K, 366, D), body, nothing)
 end
 
-function fit_margin(c::Censored, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
+function fit_margin(c::ZeroInflated, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
     _check_size(Y, lab)
     X = Matrix{Float64}(Y)
     p0 = _atom(X, lab, c.lower, something(c.season, season); solver)
