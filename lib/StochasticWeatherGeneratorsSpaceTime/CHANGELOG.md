@@ -30,6 +30,28 @@
 - The sampler clamps the threshold of a site to ±6 when its occurrence disagrees with a dry probability of 0 or 1, where the
   codepaper code throws. The rebuild of the latent field lowers a dry probability within 1e-12 of 1 at a wet site to 1 - 1e-10
   and warns.
+- `MultivariateGneitingMatern`, the space-time cross-covariance of several variables of MSTWeatherGen (R package,
+  `R/Covariance_and_loglikelihood.R`) with unit variances: 15 temporal parameters, `c, ν, A, B, C, w` per variable and the
+  correlation matrices `R¹`, `R²`, built from their canonical partial correlations (C-vine) by
+  `MultivariateGneitingMatern(θ::NamedTuple)`, of which `params(m)` is the inverse. `default_start` and `default_bounds` give
+  the names, the starts of the R code and the bounds of the parameter space; `nvariables`, `covariance(m, h, u, i, j)` and
+  `lag_covariances(m, distances, M)` (variable-major rows) read it out, and have `GneitingMatern` methods. It is generic in its
+  number type, for ForwardDiff.
+- `pairwise_loglikelihood(::MultivariateGneitingMatern, X, threshold, distances; ...)`: the pairwise censored likelihood of a
+  multivariate field, with a threshold per value and day, one structure per group of days (`group`), a selection of days
+  (`keep`), and `given = :none` (unconditional, with the symmetrized bivariate normal cdf of `norm_cdf_2d_vfast`) or
+  `given = :occurrence` (the kernel of `PairwiseCensored`). It is summed by the chunked accumulator of the codepaper's
+  likelihood, now general in its kernel, groups and selection, and does not depend on the number of threads.
+- The pair designs `AllPairs(; maxdist = 2//3)`, the codepaper's, and `SampledPairs(; ncenters = 15, npartners = 15,
+  scale = 100.0)`, MSTWeatherGen's (centres by k-means of the site coordinates, partners drawn with the weight
+  `1 / ((h / scale)² + 1)`); `site_pairs` draws the site pairs of a design, and `item_pairs` expands them to pairs of
+  (variable, site) items.
+- `PairwiseCensored` takes `pairs = AllPairs(…)` in place of `maxdist`; `start`, `lower` and `upper` default to `nothing`,
+  the structure's (the codepaper's for `GneitingMatern`), and also take a NamedTuple of some of the parameters; `given`
+  defaults to `nothing`, the conditioning of the model (`:occurrence` for `ConditionalField`, which refuses `:none` and
+  `SampledPairs`). A spec written before these settings loads with its behaviour, its codepaper values as `nothing`.
+- `censored_latent(u, p₀)` and `censored_level(z, p₀)`, the latent value of a level of a margin with an atom `p₀` and its
+  inverse, as used by `latent_field` and `rain_amounts`.
 
 ### Verified against the codepaper
 The tests compare with the fixtures of `test/reference/codepaper`, produced by `david_proj` of `HMM_Spatial_codepaper`
