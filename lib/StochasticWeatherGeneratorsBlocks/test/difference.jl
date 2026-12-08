@@ -17,7 +17,7 @@
     @testset "reserved values" begin
         for f in (() -> Difference(:TX; coupling = :innovation), () -> Difference(:TX; copula = MultisiteGaussian()),
                   () -> Difference(:TX, Normal), () -> Difference(:TX, Exponential), () -> Difference(:TX; season = Monthly()),
-                  () -> Difference(:TX; season = B.Seasons(1:3)))
+                  () -> Difference(:TX; season = B.Seasons(A = 1:6, B = 7:12)))
             err = try f(); nothing catch e; e end
             @test err isa ArgumentError
             @test occursin("not available", err.msg)

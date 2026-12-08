@@ -1,4 +1,4 @@
-# Seasonality choices of the blocks: trigonometric degrees, month tables, and the reserved node-based seasons.
+# Seasonality choices: trigonometric degrees, month tables, groups of months, and their time-varying-parameters bases.
 
 """
     Monthly()
@@ -8,12 +8,25 @@ The `season` value of an [`Occurrence`](@ref) that uses one closed-form table pe
 struct Monthly end
 
 """
-    Seasons(groups)
+    Seasons(; groups...)
+    Seasons(groups::NamedTuple)
 
-Reserved: seasons defined by groups of period indices; using it raises "not available".
+Seasons made of groups of calendar months, as in `Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)`.
+
+A group is a month or a tuple, vector or range of months, and may wrap the year. Each month 1 to 12 is in exactly one
+group. [`season_of_index`](@ref) gives the group of a period index and [`season_basis`](@ref) the basis.
 """
 struct Seasons
-    groups::Any
+    names::Tuple{Vararg{Symbol}}
+    level::NTuple{12,Int}          # the group (1 to length(names)) of each month
+
+    function Seasons(names::Tuple{Vararg{Symbol}}, level::NTuple{12,Int})
+        ok = !isempty(names) && allunique(names) && all(in(1:length(names)), level) &&
+             all(g -> g in level, 1:length(names))
+        ok || throw(ArgumentError("a Seasons needs distinct group names and, for each of the 12 months, a group " *
+                                  "among them, with no empty group"))
+        return new(names, level)
+    end
 end
 
 const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335]
@@ -24,6 +37,99 @@ const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335]
 Return the month (1 to 12) of period index `t` on the 366-day index.
 """
 month_of_index(t::Integer) = searchsortedlast(MONTH_STARTS, t - 1)
+
+# ---------------------------------------------------------------- Seasons
+
+# the months of one group as Ints in 1:12
+function _months(name::Symbol, value)
+    ms = value isa Union{Tuple,AbstractVector} ? collect(value) : [value]
+    all(m -> m isa Integer && !(m isa Bool), ms) || throw(ArgumentError(
+        "the group $(repr(name)) of Seasons must be a month or a tuple, vector or range of months, got $(repr(value))"))
+    isempty(ms) && throw(ArgumentError("the group $(repr(name)) of Seasons has no months"))
+    bad = [m for m in ms if !(1 <= m <= 12)]
+    isempty(bad) || throw(ArgumentError(
+        "the months of the group $(repr(name)) of Seasons must be in 1:12, got $(join(bad, ", "))"))
+    return Int.(ms)
+end
+
+function Seasons(groups::NamedTuple)
+    isempty(groups) && throw(ArgumentError(
+        "Seasons needs at least one group, as in Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)"))
+    owners = [Int[] for _ in 1:12]        # the groups that hold each month
+    for (g, (name, value)) in enumerate(pairs(groups)), m in _months(name, value)
+        push!(owners[m], g)
+    end
+    absent = [m for m in 1:12 if isempty(owners[m])]
+    repeated = [m for m in 1:12 if length(owners[m]) > 1]
+    if !isempty(absent) || !isempty(repeated)
+        problems = String[]
+        isempty(absent) || push!(problems,
+            length(absent) == 1 ? "month $(only(absent)) is in no group" : "months $(join(absent, ", ")) are in no group")
+        for m in repeated
+            gs = [repr(keys(groups)[g]) for g in unique(owners[m])]
+            push!(problems, length(gs) == 1 ? "month $m is repeated in the group $(only(gs))" :
+                            "month $m is in the groups $(join(gs, ", ", " and "))")
+        end
+        throw(ArgumentError("the groups of Seasons must hold each month 1 to 12 exactly once: " * join(problems, "; ")))
+    end
+    return Seasons(keys(groups), ntuple(m -> only(owners[m]), 12))
+end
+Seasons(; groups...) = Seasons(NamedTuple(groups))
+Seasons(groups) = throw(ArgumentError(
+    "Seasons takes named groups of months, as in Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11), " *
+    "got $(repr(groups))"))
+
+Base.keys(s::Seasons) = s.names
+Base.length(s::Seasons) = length(s.names)
+Base.broadcastable(s::Seasons) = Ref(s)
+
+"""
+    season_of_index(s::Seasons, t)
+
+Return the group number (1 to `length(s)`, in the order given) of the period index `t` of the 366-day index.
+"""
+function season_of_index(s::Seasons, t::Integer)
+    1 <= t <= 366 || throw(ArgumentError("the period index must be in 1:366, got $t"))
+    return s.level[month_of_index(t)]
+end
+
+# the function `t -> season_of_index(s, t)`, as a struct so that the bases compare and print
+struct SeasonIndex
+    seasons::Seasons
+end
+(f::SeasonIndex)(t) = season_of_index(f.seasons, t)
+Base.show(io::IO, f::SeasonIndex) = print(io, "SeasonIndex(", f.seasons, ")")
+
+# ---------------------------------------------------------------- season_basis
+
+function _check_366(season, T::Integer)
+    T == 366 || throw(ArgumentError(
+        "$(nameof(typeof(season))) is defined on the 366-day period index, so T must be 366, got $T"))
+    return nothing
+end
+
+"""
+    season_basis(season, T = 366)
+
+Return the time-varying-parameters basis of a `season` value over the period indices `1:T`.
+
+`season` is an integer degree (the trigonometric basis, `0` the constant), a [`Seasons`](@ref) or `Monthly()` (one
+indicator per group or month, `T = 366` only), a basis (returned as is) or a `NamedTuple` of these.
+"""
+season_basis(season::Integer, T::Integer = 366) = _trig(T, _check_degree(season, "season"))
+function season_basis(season::Seasons, T::Integer = 366)
+    _check_366(season, T)
+    return _indicator(SeasonIndex(season), 1:length(season))
+end
+function season_basis(season::Monthly, T::Integer = 366)
+    _check_366(season, T)
+    return _indicator(month_of_index, 1:12)
+end
+season_basis(season::_Basis, T::Integer = 366) = season
+season_basis(season::NamedTuple, T::Integer = 366) = map(s -> season_basis(s, T), season)
+season_basis(season, T::Integer = 366) = throw(ArgumentError(
+    "season must be an integer degree, Seasons(...), Monthly(), a time-varying-parameters basis or a NamedTuple of " *
+    "these, got $(repr(season))"))
 
 # `season` as an Int degree, or a NamedTuple of Int degrees (one per name), or `Monthly()` where allowed
 function _check_degree(d, what)

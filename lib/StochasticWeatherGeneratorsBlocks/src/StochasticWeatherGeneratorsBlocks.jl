@@ -32,8 +32,8 @@ public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memo
     AbstractProductClass, product, with_regimes, FittedBlock, ProductParams, FittedRegimes, FrozenRegimes,
     AbstractDependence, AbstractStructure, Unstructured, AbstractDependenceEstimator, cov!, draw!, fit_dependence,
     GaussianDependenceParams, factor, FactorCache,
-    Seasons, BIC, ICL, BaumWelch, Viterbi, Posterior, LatentAR1, latent_past, marginal, pit, register_family,
-    not_available, encode_field, decode_field,
+    Seasons, season_basis, season_of_index, BIC, ICL, BaumWelch, Viterbi, Posterior, LatentAR1, latent_past, marginal,
+    pit, register_family, not_available, encode_field, decode_field,
     simulate_noise, simulate_block_noise
 # spliced amounts, the amount-dependence protocol and the spatial emission
 public SplicedDistribution, SplicedParams, AmountFitData, AmountSimData, fit_amount_dependence,

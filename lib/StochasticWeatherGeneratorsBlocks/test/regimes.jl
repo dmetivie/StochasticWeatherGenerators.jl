@@ -51,7 +51,7 @@
     @testset "reserved values raise not_available" begin
         for f in (() -> Regimes(criterion = B.ICL()), () -> Regimes(estimator = B.Viterbi()),
                   () -> Regimes(season = Monthly()), () -> Regimes(season = (A = 1, B = 1)),
-                  () -> Regimes(season = B.Seasons(1:3)), () -> TwoStage(decode = B.Posterior()))
+                  () -> Regimes(season = B.Seasons(A = 1:6, B = 7:12)), () -> TwoStage(decode = B.Posterior()))
             err = try f(); nothing catch e; e end
             @test err isa ArgumentError
             @test occursin("is not available in this version of StochasticWeatherGeneratorsBlocks", err.msg)

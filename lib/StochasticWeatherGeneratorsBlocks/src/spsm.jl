@@ -6,6 +6,8 @@ import SmoothPeriodicStatsModels: curve
 const _SPSMHMM = Union{SPSM.SmoothARPeriodicHMM,SPSM.SmoothARPeriodicHMMSpatial}
 
 _trig(T::Integer, d::Integer) = SPSM.TrigBasis(T, d)
+_indicator(split_by, levels) = SPSM.IndicatorBasis(split_by, levels)
+const _Basis = SPSM.AbstractBasis                       # the abstract type of the bases of time-varying parameters
 _onehot(z::AbstractVector{<:Integer}, K::Integer) = SPSM.OneHot(z, K)
 _coef(m) = SPSM.coef(m)
 

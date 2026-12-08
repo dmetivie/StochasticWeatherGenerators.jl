@@ -288,7 +288,8 @@ function _register_types()
     for D in (Uniform, EGPD, Bernoulli)
         register_family(D)
     end
-    for T in (Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, Spatial, SplicedParams, Unsaved)
+    for T in (Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, Spatial, SplicedParams, Unsaved,
+            Seasons)
         SWGC.register_type(T)
     end
     for T in (Occurrence, Mixture, Rain, Variable, Difference, MultisiteGaussian, Monthly, AR1, Unstructured,

@@ -63,6 +63,9 @@ Regimes
 NoRegimes
 TwoStage
 Monthly
+Seasons
+season_basis
+season_of_index
 BIC
 BaumWelch
 Viterbi
@@ -182,7 +185,6 @@ pit
 These names are reserved: a model that needs them is added by a later release, and using one now raises "not available in this version". See the [deferred models](../models/rain.md#Deferred-models).
 
 ```@docs
-Seasons
 ICL
 Posterior
 LatentAR1

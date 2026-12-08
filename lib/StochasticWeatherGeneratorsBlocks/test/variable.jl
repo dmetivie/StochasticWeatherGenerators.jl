@@ -23,7 +23,7 @@
                   () -> Temperature(dynamics = Regimes()), () -> B.LatentAR1(), () -> B.LatentAR1(1),
                   () -> Temperature(clip = "a"), () -> Temperature(clip = (0.0, 1.0)),
                   () -> Temperature(copula = MultisiteGaussian(estimator = PairwiseRank())),
-                  () -> Temperature(season = B.Seasons(1:3)))
+                  () -> Temperature(season = B.Seasons(A = 1:6, B = 7:12)))
             err = try f(); nothing catch e; e end
             @test err isa ArgumentError
             @test occursin("not available", err.msg)

@@ -3,6 +3,12 @@
 ## [1.1.0] - Unreleased
 
 ### Added
+- `Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)`, groups of calendar months that may wrap the year, with
+  validation (each month in exactly one group), `season_of_index(s, t)`, the group of a period index of the 366-day
+  index, runnable `show`, `==`, `hash` and persistence. The blocks still refuse it with "not available".
+- `season_basis(season, T = 366)` (public), the time-varying-parameters basis of a season value: an integer degree is the
+  trigonometric basis (`0` the constant), `Seasons(…)` and `Monthly()` are the indicator of the group or month of the
+  period index (`T = 366` only), a basis is returned as is and a `NamedTuple` maps over its values.
 - Spliced amounts for `Rain`: `Spliced(body, tail; at, weight)` is a body on `[a, at]` with a seasonal probability and a
   seasonal tail above `at`; `Seasonal(F; …)` is a distribution family with trigonometric parameters fitted by maximum
   likelihood, `SeasonalProbability` with the estimators `LogitLeastSquares` and `MaximumLikelihood` is the probability of

@@ -98,7 +98,7 @@ struct BareBlock <: B.AbstractBlock end
         @test keys(B._bases(2, (:μ, :ρ, :σ), 366)) == (:μ, :ρ, :σ)
         @test keys(B._bases((σ = 1, μ = 2, ρ = 1), (:μ, :ρ, :σ), 366)) == (:μ, :ρ, :σ)
         @test_throws ArgumentError B._bases((μ = 1, ρ = 1), (:μ, :ρ, :σ), 366)
-        @test_throws ArgumentError B._bases(B.Seasons([1:100]), (:μ,), 366)
+        @test_throws ArgumentError B._bases(B.Seasons(A = 1:6, B = 7:12), (:μ,), 366)
         @test_throws ArgumentError B._bases(Monthly(), (:μ,), 366)
     end
 

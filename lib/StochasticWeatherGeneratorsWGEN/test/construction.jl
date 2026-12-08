@@ -27,7 +27,7 @@
         for bad in (0, -1, 1.5, true, "2", nothing)
             @test_throws ArgumentError WGEN(order = bad)
         end
-        for season in (1, (a = 1,), B.Seasons([1:100]), :monthly)
+        for season in (1, (a = 1,), B.Seasons(A = 1:6, B = 7:12), :monthly)
             err = try WGEN(season = season); nothing catch e; e end
             @test err isa ArgumentError && occursin("not available", err.msg)
         end

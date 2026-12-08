@@ -2,7 +2,7 @@
 
 # the spec types, compared and printed field by field
 const _SPECS = Union{Occurrence,Mixture,Rain,Variable,Difference,MultisiteGaussian,MomentMatching,Regimes,
-    FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial}
+    FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial,Seasons}
 
 const _SINGLETONS = Union{Monthly,AR1,Unstructured,PairwiseRank,PearsonResiduals,NoRegimes,BIC,ICL,BaumWelch,Viterbi,
     Posterior,LogitLeastSquares,MaximumLikelihood}
@@ -162,6 +162,25 @@ end
 
 Base.show(io::IO, x::CurveTarget) = _show_call(io, "CurveTarget", (x.name,),
     _changed(x, CurveTarget(x.name), (:target, :scale, :weights)))
+
+# the months of group `g` in calendar order, from the month after the last month outside it: DJF is (12, 1, 2)
+function _group_months(s::Seasons, g::Integer)
+    ms = [m for m in 1:12 if s.level[m] == g]
+    last_out = findlast(!=(g), collect(s.level))
+    return last_out === nothing ? ms : sort(ms; by = m -> mod(m - last_out - 1, 12))
+end
+
+# a month, a range of consecutive months, or a tuple of months
+function _group_value(s::Seasons, g::Integer)
+    ms = _group_months(s, g)
+    length(ms) == 1 && return only(ms)
+    return ms == first(ms):last(ms) ? (first(ms):last(ms)) : Tuple(ms)
+end
+
+function Base.show(io::IO, x::Seasons)
+    groups = NamedTuple{x.names}(Tuple(_group_value(x, g) for g in 1:length(x)))
+    print(io, "Seasons", length(x) == 1 ? chop(repr(groups); tail = 2) * ")" : repr(groups))
+end
 
 Base.show(io::IO, x::Spatial) = _show_call(io, "Spatial", (),
     _changed(x, Spatial(), (:R0, :QMC_m, :tdist, :maxiter, :maxiters_R, :tol, :QMC_E, :robust, :season, :distances, :solver)))
