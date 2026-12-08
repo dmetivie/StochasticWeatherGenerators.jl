@@ -1,0 +1,21 @@
+using StochasticWeatherGeneratorsMSTWeatherGen
+using Test, Dates, Random, Statistics, LinearAlgebra
+using Distributions: Distributions, Bernoulli, Exponential, Gamma, LogNormal, Normal, Poisson, Weibull, cdf, quantile
+using OptimizationOptimJL: LBFGS
+import Aqua
+import Optimization                       # with OptimizationOptimJL, the default solver of the seasonal fits
+import SmoothPeriodicStatsModels as SPSM
+import StochasticWeatherGeneratorsBlocks as Blocks
+import StochasticWeatherGeneratorsCore as SWGC
+import StochasticWeatherGeneratorsMSTWeatherGen as MST
+
+include("helpers.jl")
+
+@testset "StochasticWeatherGeneratorsMSTWeatherGen" begin
+    include("spec.jl")
+    include("labels.jl")
+    include("transitions.jl")
+    include("empirical.jl")
+    include("margins.jl")
+    include("aqua.jl")
+end

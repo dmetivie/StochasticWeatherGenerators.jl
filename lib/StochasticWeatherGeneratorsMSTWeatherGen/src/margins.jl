@@ -1,0 +1,316 @@
+# The margins of the variables and the latent Gaussian field: forward from the data, inverse for simulation.
+
+# ---------------------------------------------------------------- latent transform
+
+# The latent value of the level `u` of a margin above an atom p₀, and the level of a latent value `z`: the arithmetic
+# of SpaceTime's `censored_latent` and `censored_level`, which replace these two once SpaceTime 0.2 is a dependency.
+censored_latent(u, p₀) = quantile(Normal(), p₀ + (1 - p₀) * clamp(u, 1e-6, 1 - 1e-6))
+censored_level(z, p₀) = (cdf(Normal(), z) - p₀) / (1 - p₀)
+
+# ---------------------------------------------------------------- fitted margins
+
+"""
+    ParametricCurves
+
+The fitted `Parametric` margin of a variable: `dists[k, t, s]` is the law of `y - shift` for label `k`, period index
+`t` and site `s`, and `models[s]` the seasonal distribution fitted at site `s`.
+"""
+struct ParametricCurves{D,M}
+    dists::Array{D,3}
+    shift::Float64
+    models::Vector{M}
+end
+
+"""
+    FittedMargin
+
+The fitted margin of one variable at D sites, for label `k`, period index `t` and site `s`: the probability
+`p0[k, t, s]` of the atom at `lower` and its latent threshold `threshold[k, t, s]` = Φ⁻¹(p₀) (0 and -Inf, with
+`lower = -Inf`, for a variable that is not [`Censored`](@ref)), the `body` above it (an [`EmpiricalTables`](@ref) or a
+[`ParametricCurves`](@ref)), the `scale` of a standardized variable or `nothing`, and the `spec`.
+"""
+struct FittedMargin{S<:AbstractMargin,B,Z}
+    spec::S
+    lower::Float64
+    p0::Array{Float64,3}
+    threshold::Array{Float64,3}
+    body::B
+    scale::Z
+end
+
+@inline _cdf(T::EmpiricalTables, y, k, t, s) = _cell_cdf(T, _cell(T, T.level[t], k, s), y)
+@inline _quantile(T::EmpiricalTables, u, k, t, s) = _cell_quantile(T, _cell(T, T.level[t], k, s), u)
+@inline _cdf(P::ParametricCurves, y, k, t, s) = cdf(P.dists[k, t, s], y - P.shift)
+@inline _quantile(P::ParametricCurves, u, k, t, s) = P.shift + quantile(P.dists[k, t, s], u)
+
+@inline _censored(m::FittedMargin) = m.lower > -Inf
+
+# the latent value of y: NaN at or below `lower` for a censored variable
+@inline function _latent(m::FittedMargin, y::Float64, k, t, s)
+    _censored(m) && y <= m.lower && return NaN
+    return censored_latent(_cdf(m.body, _scaled(m.scale, y, t, s), k, t, s), m.p0[k, t, s])
+end
+
+# the value of the latent value z: `lower` at or below the threshold (or NaN) for a censored variable
+@inline function _value(m::FittedMargin, z::Float64, k, t, s)
+    _censored(m) && (isnan(z) || z <= m.threshold[k, t, s]) && return m.lower
+    u = clamp(censored_level(z, m.p0[k, t, s]), floatmin(Float64), prevfloat(1.0))
+    return _unscaled(m.scale, _quantile(m.body, u, k, t, s), t, s)
+end
+
+# ---------------------------------------------------------------- fit
+
+"""
+    fit_margins(model::MSTWeatherGen, data::WeatherData, lab::Labels; solver = nothing) -> NamedTuple
+    fit_margins(model::MSTWeatherGen, Y::NamedTuple, lab::Labels; distances = nothing, solver = nothing)
+
+Return the [`FittedMargin`](@ref) of each variable of `model`, fitted to its D×N values given the labels `lab`.
+
+`distances` (D×D, in km; from the coordinates of `data`) orders the sites that a censored `Empirical` cell with few
+values pools, and `solver` fits the seasonal curves (`nothing` is `default_solver()`).
+"""
+function fit_margins(model::MSTWeatherGen, data::SWGC.WeatherData, lab::Labels; solver = nothing)
+    distances = SWGC.coords(data) === nothing ? nothing : SWGC.distances(data)
+    return fit_margins(model, _value_matrices(data, keys(model.variables)), lab; distances, solver)
+end
+
+function fit_margins(model::MSTWeatherGen, Y::NamedTuple, lab::Labels; distances = nothing, solver = nothing)
+    names = keys(model.variables)
+    _ordered(Y, model.variables)
+    return NamedTuple{names}(map(v -> fit_margin(model.variables[v], Y[v], lab; season = model.season, distances,
+        solver), names))
+end
+
+"""
+    fit_margin(spec::AbstractMargin, Y, lab::Labels; season, distances = nothing, solver = nothing) -> FittedMargin
+
+Fit the margin `spec` to the D×N values `Y` of one variable given the labels `lab`; `season` is the model's season,
+which the parts of `spec` without their own take.
+"""
+function fit_margin(e::Empirical, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
+    _check_size(Y, lab)
+    scale = e.standardize === nothing ? nothing : fit_standardization(Y, lab.n2t, e.standardize; solver)
+    X = scale === nothing ? Matrix{Float64}(Y) : _standardized(scale, Y, lab.n2t)
+    D = size(Y, 1)
+    return FittedMargin(e, -Inf, zeros(lab.K, 366, D), fill(-Inf, lab.K, 366, D),
+        empirical_tables(X, lab, _table_levels(season)...), scale)
+end
+
+function fit_margin(p::Parametric, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
+    _check_size(Y, lab)
+    D = size(Y, 1)
+    body = _parametric_curves(p.family, Matrix{Float64}(Y), lab, something(p.season, season), -Inf, 0.0; solver)
+    return FittedMargin(p, -Inf, zeros(lab.K, 366, D), fill(-Inf, lab.K, 366, D), body, nothing)
+end
+
+function fit_margin(c::Censored, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
+    _check_size(Y, lab)
+    X = Matrix{Float64}(Y)
+    p0 = _atom(X, lab, c.lower, something(c.season, season); solver)
+    body = if c.margin isa Empirical
+        empirical_tables(X, lab, _table_levels(season)...; lower = c.lower, distances)
+    else
+        _parametric_curves(c.margin.family, X, lab, something(c.margin.season, season), c.lower, c.lower; solver)
+    end
+    return FittedMargin(c, c.lower, p0, quantile.(Normal(), p0), body, nothing)
+end
+
+function _check_size(Y::AbstractMatrix, lab::Labels)
+    size(Y, 2) == length(lab.z) || throw(DimensionMismatch(
+        "the values cover $(size(Y, 2)) days and the labels $(length(lab.z))"))
+    all(isfinite, Y) || throw(ArgumentError("the values must be finite; MSTWeatherGen needs complete data"))
+    return nothing
+end
+
+# the levels of an indicator or constant season, for the tables of an Empirical margin
+function _table_levels(season)
+    lv = season isa NamedTuple ? nothing : _levels(season_basis(season))
+    lv === nothing && throw(ArgumentError(
+        "an Empirical margin has one table per season level, so it needs an indicator or constant season " *
+        "(Seasons(…), Monthly() or 0), got $(repr(season)); use Empirical(standardize = d) with season = 0"))
+    return lv
+end
+
+# p₀[k, t, s], the probability of a value at or below `lower`: closed-form frequencies per (label, level) for an
+# indicator or constant season (the label's frequency over the year for a level without its days), a seasonal
+# Bernoulli per site given the labels otherwise
+function _atom(X::Matrix{Float64}, lab::Labels, lower::Float64, season; solver)
+    D, N = size(X)
+    K = lab.K
+    p0 = zeros(K, 366, D)
+    b = season_basis(season)
+    lv = _levels(b)
+    if lv !== nothing
+        lev, L = lv
+        for s in 1:D
+            n, n0 = zeros(Int, K, L), zeros(Int, K, L)
+            for j in 1:N
+                k, l = lab.z[j], lev[lab.n2t[j]]
+                n[k, l] += 1
+                n0[k, l] += X[s, j] <= lower
+            end
+            for k in 1:K, t in 1:366
+                l = lev[t]
+                p0[k, t, s] = n[k, l] > 0 ? n0[k, l] / n[k, l] : sum(view(n0, k, :)) / sum(view(n, k, :))
+            end
+        end
+        return p0
+    end
+    solver = _solver(solver)
+    for s in 1:D
+        y = Bool[X[s, j] <= lower for j in 1:N]
+        m0 = _with_starts(SPSM.SmoothDistribution(Bernoulli, 366; K, season = b), Bernoulli, y, lab.z, K)
+        m = _model(SPSM.fit_mle(m0, y, SPSM.OneHot(lab.z, K); n2t = lab.n2t, solver))
+        for k in 1:K
+            p0[k, :, s] = _curve(m, :p, k)
+        end
+    end
+    return p0
+end
+
+# the seasonal law of family F of `y - shift` per site, given the labels, on the values above `lower`
+function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::Float64, shift::Float64; solver)
+    solver = _solver(solver)
+    b = season_basis(season)
+    D, N = size(X)
+    K = lab.K
+    models = map(1:D) do s
+        keep = [j for j in 1:N if X[s, j] > lower]
+        y = Float64[X[s, j] - shift for j in keep]
+        z = lab.z[keep]
+        m0 = _with_starts(SPSM.SmoothDistribution(F, 366; K, season = b), F, y, z, K)
+        isempty(keep) ? m0 : _model(SPSM.fit_mle(m0, y, SPSM.OneHot(z, K); n2t = lab.n2t[keep], solver))
+    end
+    first_law = models[1](1; state = 1)
+    dists = Array{typeof(first_law),3}(undef, K, 366, D)
+    for s in 1:D, t in 1:366, k in 1:K
+        dists[k, t, s] = models[s](t; state = k)
+    end
+    return ParametricCurves(dists, shift, models)
+end
+
+# ---------------------------------------------------------------- latent field and its inverse
+
+"""
+    latent_field(margins::NamedTuple, Y, lab::Labels) -> (Z, T)
+    latent_field(margins::NamedTuple, Y, z, n2t) -> (Z, T)
+
+Return the latent Gaussian values `Z` of the values `Y` (a NamedTuple of D×N matrices, or a `WeatherData`) under the
+fitted `margins`, with labels `z` and period indices `n2t`, and the latent thresholds `T`.
+
+`Z` is a (p·D)×N matrix whose row `(v - 1)D + s` is variable `v` at site `s`, NaN where a censored variable is at or
+below its `lower`; `T` has the same shape, -Inf for a variable that is not censored.
+"""
+function latent_field(margins::NamedTuple, Y::NamedTuple, z::AbstractVector{<:Integer}, n2t::AbstractVector{<:Integer})
+    ys = _ordered(Y, margins)
+    D, N = _nsites(margins), length(z)
+    _check_days(ys, D, N, n2t)
+    Z = Matrix{Float64}(undef, length(margins) * D, N)
+    T = similar(Z)
+    _latent_vars!(Z, T, values(margins), ys, z, n2t, 0)
+    return Z, T
+end
+latent_field(margins::NamedTuple, Y::NamedTuple, lab::Labels) = latent_field(margins, Y, lab.z, lab.n2t)
+latent_field(margins::NamedTuple, data::SWGC.WeatherData, lab::Labels) =
+    latent_field(margins, _value_matrices(data, keys(margins)), lab.z, lab.n2t)
+
+_latent_vars!(Z, T, ::Tuple{}, ::Tuple{}, z, n2t, off) = nothing
+function _latent_vars!(Z, T, ms::Tuple, ys::Tuple, z, n2t, off)
+    _latent_var!(Z, T, first(ms), first(ys), z, n2t, off)
+    return _latent_vars!(Z, T, Base.tail(ms), Base.tail(ys), z, n2t, off + size(first(ys), 1))
+end
+function _latent_var!(Z, T, m::FittedMargin, Y, z, n2t, off)
+    for n in axes(Y, 2)
+        k, t = z[n], n2t[n]
+        for s in axes(Y, 1)
+            Z[off+s, n] = _latent(m, Float64(Y[s, n]), k, t, s)
+            T[off+s, n] = m.threshold[k, t, s]
+        end
+    end
+    return nothing
+end
+
+"""
+    from_latent!(Y, margins::NamedTuple, Z, z, n2t, days = axes(Z, 2)) -> Y
+
+Write into the D×N matrices `Y` (a NamedTuple, or a tuple in the order of `margins`) the values of the latent field
+`Z` (rows as in [`latent_field`](@ref)) on the columns `days`, with labels `z` and period indices `n2t`: `lower` where
+a censored variable is at or below its threshold (or NaN), and the standardization undone.
+"""
+function from_latent!(Y, margins::NamedTuple, Z::AbstractMatrix, z::AbstractVector{<:Integer},
+        n2t::AbstractVector{<:Integer}, days::AbstractUnitRange = axes(Z, 2))
+    ys = Y isa NamedTuple ? _ordered(Y, margins) : Tuple(Y)
+    D, N = _nsites(margins), size(Z, 2)
+    size(Z, 1) == length(margins) * D || throw(DimensionMismatch(
+        "the latent field has $(size(Z, 1)) rows for $(length(margins)) variables at $D sites"))
+    _check_days(ys, D, N, n2t)
+    length(z) == N || throw(DimensionMismatch("$(length(z)) labels for $N days"))
+    issubset(days, 1:N) || throw(BoundsError(Z, (:, days)))
+    _from_vars!(ys, values(margins), Z, z, n2t, days, 0)
+    return Y
+end
+
+"""
+    from_latent(margins::NamedTuple, Z, z, n2t) -> NamedTuple
+
+Return the values of the latent field `Z`, one D×N matrix per variable; see [`from_latent!`](@ref).
+"""
+function from_latent(margins::NamedTuple, Z::AbstractMatrix, z, n2t)
+    Y = map(m -> Matrix{Float64}(undef, size(m.p0, 3), size(Z, 2)), margins)
+    return from_latent!(Y, margins, Z, z, n2t)
+end
+
+_from_vars!(::Tuple{}, ::Tuple{}, Z, z, n2t, days, off) = nothing
+function _from_vars!(ys::Tuple, ms::Tuple, Z, z, n2t, days, off)
+    _from_var!(first(ys), first(ms), Z, z, n2t, days, off)
+    return _from_vars!(Base.tail(ys), Base.tail(ms), Z, z, n2t, days, off + size(first(ys), 1))
+end
+function _from_var!(Y, m::FittedMargin, Z, z, n2t, days, off)
+    @inbounds for n in days
+        k, t = z[n], n2t[n]
+        for s in axes(Y, 1)
+            Y[s, n] = _value(m, Float64(Z[off+s, n]), k, t, s)
+        end
+    end
+    return nothing
+end
+
+# the number of sites of the margins, the same for all (recursions over the tuple, which allocate nothing)
+function _nsites(margins::NamedTuple)
+    ms = values(margins)
+    D = size(first(ms).p0, 3)
+    _same_sites(D, Base.tail(ms)) || throw(DimensionMismatch("the margins are fitted on different numbers of sites"))
+    return D
+end
+_same_sites(D, ::Tuple{}) = true
+_same_sites(D, ms::Tuple) = size(first(ms).p0, 3) == D && _same_sites(D, Base.tail(ms))
+
+# the matrices of Y in the order of the margins (selected at compile time, so that nothing allocates)
+_ordered(Y::NamedTuple, margins::NamedTuple) = _select(Y, Val(keys(margins)))
+_ordered(Y::NamedTuple{names}, ::NamedTuple{names}) where {names} = values(Y)
+
+@generated function _select(Y::NamedTuple{have}, ::Val{names}) where {have,names}
+    absent = [v for v in names if !(v in have)]
+    isempty(absent) || return :(throw(ArgumentError($("no values for the variables $(join(absent, ", ")); the " *
+                                                      "values are $(join(have, ", "))"))))
+    return Expr(:tuple, (:(getfield(Y, $(QuoteNode(v)))) for v in names)...)
+end
+
+function _check_days(ys::Tuple, D, N, n2t)
+    for y in ys
+        size(y) == (D, N) || throw(DimensionMismatch("a variable is $(join(size(y), "×")), expected $D×$N (sites × days)"))
+    end
+    length(n2t) == N || throw(DimensionMismatch("$(length(n2t)) period indices for $N days"))
+    return nothing
+end
+
+# the D×N Float64 matrices of the variables `names` of complete data
+function _value_matrices(data::SWGC.WeatherData, names)
+    vars = SWGC.variables(data)
+    return NamedTuple{Tuple(names)}(map(Tuple(names)) do v
+        v in vars || throw(ArgumentError("the data have no variable $v; they have $(join(vars, ", "))"))
+        M = data[v]
+        any(ismissing, M) && throw(ArgumentError("$v has missing values; MSTWeatherGen needs complete data"))
+        Matrix{Float64}(M)
+    end)
+end

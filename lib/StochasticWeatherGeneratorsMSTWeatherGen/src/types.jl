@@ -1,0 +1,319 @@
+# The specification: the margins of the variables, the transitions of the labels, the label path and the class.
+
+"""
+    AbstractMargin
+
+Supertype of the margins of the variables of an [`MSTWeatherGen`](@ref): [`Empirical`](@ref), [`Parametric`](@ref)
+and [`Censored`](@ref).
+"""
+abstract type AbstractMargin end
+
+# ---------------------------------------------------------------- season values
+
+# the season value `s` checked by Blocks' `season_basis`, integers as Int; a NamedTuple must name exactly `names`
+# (`nothing`: a NamedTuple is refused, `:any`: any names)
+function _season_value(s, what::AbstractString; names = nothing)
+    if s isa NamedTuple
+        names === nothing && throw(ArgumentError(
+            "the season of $what is one value (an integer degree, Seasons(...), Monthly() or a basis), got $(repr(s))"))
+        isempty(s) && throw(ArgumentError("the season of $what is an empty NamedTuple"))
+        names === :any || Set(keys(s)) == Set(names) || throw(ArgumentError(
+            "the season of $what must name exactly $(join(repr.(names), ", ")), got $(join(repr.(keys(s)), ", "))"))
+        return NamedTuple{keys(s)}(map(v -> _season_value(v, what), values(s)))
+    end
+    try
+        season_basis(s)
+    catch e
+        e isa ArgumentError || rethrow()
+        throw(ArgumentError("the season of $what: $(e.msg)"))
+    end
+    return s isa Integer ? Int(s) : s
+end
+
+# ---------------------------------------------------------------- margins
+
+"""
+    Empirical(; standardize = nothing)
+
+The nonparametric margin of R's MSTWeatherGen, one table per (season level, label, site): its cdf interpolates the
+plotting positions (r - 1/2)/n of the values linearly, with logistic tails beyond them.
+
+`standardize = d` first removes a smooth daily mean and standard deviation per site, fitted over all labels with the
+season `d` (a degree, a basis or a NamedTuple `(μ = …, σ = …)`). The model season must be an indicator or constant.
+"""
+struct Empirical{S} <: AbstractMargin
+    standardize::S
+    function Empirical{S}(standardize::S) where {S}
+        standardize === nothing || _season_value(standardize, "standardize"; names = (:μ, :σ))
+        return new{S}(standardize)
+    end
+end
+Empirical(standardize::S) where {S} = Empirical{S}(standardize)
+Empirical(; standardize = nothing) =
+    Empirical(standardize === nothing ? nothing : _season_value(standardize, "standardize"; names = (:μ, :σ)))
+
+# the parameter names of a family with a seasonal_family declaration
+function _family_names(F, what)
+    fam = try
+        SPSM.seasonal_family(F, SPSM.ConstantBasis())
+    catch e
+        e isa ArgumentError || e isa MethodError || rethrow()
+        throw(ArgumentError("$what: $F has no SmoothPeriodicStatsModels `seasonal_family`; declare one, or use a " *
+                            "declared family such as Normal, Gamma, Weibull or LogNormal"))
+    end
+    return SPSM.paramnames(fam.spec)
+end
+
+"""
+    Parametric(F; season = nothing)
+
+The margin of the continuous family `F` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, … any family with a
+SmoothPeriodicStatsModels `seasonal_family`) per site, whose parameters are seasonal curves of each label.
+
+`season` is the season of the parameters (a degree, `Seasons(...)`, `Monthly()`, a basis or a NamedTuple per
+parameter); `nothing` takes the model's.
+"""
+struct Parametric{F,S} <: AbstractMargin
+    family::F
+    season::S
+    function Parametric{F,S}(family::F, season::S) where {F,S}
+        (family isa Type && family <: ContinuousUnivariateDistribution) || throw(ArgumentError(
+            "Parametric takes a continuous family such as Normal or Gamma, got $(repr(family)); for an atom at a " *
+            "bound, wrap the margin in Censored(…)"))
+        names = _family_names(family, "Parametric($(nameof(family)))")
+        season === nothing || _season_value(season, "Parametric($(nameof(family)))"; names)
+        return new{F,S}(family, season)
+    end
+end
+Parametric(family::F, season::S) where {F,S} = Parametric{F,S}(family, season)
+function Parametric(family; season = nothing)
+    F = family isa Union{DataType,UnionAll} ? Base.typename(family).wrapper : family
+    F isa Type && F <: ContinuousUnivariateDistribution && season !== nothing &&
+        (season = _season_value(season, "Parametric($(nameof(F)))"; names = _family_names(F, "Parametric")))
+    return Parametric(F, season)
+end
+
+"""
+    Censored(margin; lower = 0.0, season = nothing)
+
+The variable is `lower` with probability p₀ and follows `margin` above it, as rain amounts: its latent value is
+censored below the threshold Φ⁻¹(p₀).
+
+`margin` is `Empirical()` or a `Parametric` of a family on the positive reals, the law of `y - lower` given
+`y > lower`. `season` is the season of p₀; `nothing` takes the model's.
+"""
+struct Censored{M<:AbstractMargin,S} <: AbstractMargin
+    margin::M
+    lower::Float64
+    season::S
+    function Censored{M,S}(margin::M, lower::Float64, season::S) where {M<:AbstractMargin,S}
+        margin isa Censored && throw(ArgumentError("Censored takes Empirical() or Parametric(F), not another Censored"))
+        margin isa Empirical && margin.standardize !== nothing && throw(ArgumentError(
+            "standardize is for variables that are not censored: use Censored(Empirical()), or Empirical(standardize = " *
+            "$(repr(margin.standardize))) without Censored"))
+        if margin isa Parametric
+            lo = try
+                minimum(margin.family())
+            catch
+                0.0
+            end
+            lo >= 0 || throw(ArgumentError(
+                "Censored(Parametric($(nameof(margin.family)))) models y - lower above lower, so it needs a family on the " *
+                "positive reals, such as Gamma, Weibull, LogNormal or Exponential"))
+        end
+        isfinite(lower) || throw(ArgumentError("lower must be finite, got $lower"))
+        season === nothing || _season_value(season, "Censored")
+        return new{M,S}(margin, lower + 0.0, season)    # + 0.0 turns -0.0 into 0.0, so that hash agrees with ==
+    end
+end
+Censored(margin::M, lower::Real, season::S) where {M<:AbstractMargin,S} = Censored{M,S}(margin, Float64(lower), season)
+function Censored(margin; lower = 0.0, season = nothing)
+    margin isa AbstractMargin || throw(ArgumentError(
+        "Censored takes a margin, Empirical() or Parametric(F), got $(repr(margin))"))
+    (lower isa Real && !(lower isa Bool)) || throw(ArgumentError("lower must be a real number, got $(repr(lower))"))
+    return Censored(margin, lower, season === nothing ? nothing : _season_value(season, "Censored"))
+end
+
+"""
+    Window(L)
+
+The transition estimator of the paper: the label transitions of the days within `L` days of each period index, on the
+cyclic 366-day calendar.
+"""
+struct Window
+    L::Int
+    function Window(L)
+        (L isa Integer && !(L isa Bool) && L >= 0) || throw(ArgumentError(
+            "the half-width of a Window is a number of days, an integer of at least 0, got $(repr(L))"))
+        return new(Int(L))
+    end
+end
+
+# ---------------------------------------------------------------- label path
+
+"""
+    LabelPath(dates, z)
+
+The weather-type label `z[i]` (1 to K) of each date `dates[i]`, sorted by date, as given to [`MSTWeatherGen`](@ref).
+"""
+struct LabelPath
+    dates::Vector{Date}
+    z::Vector{Int}
+    function LabelPath(dates::AbstractVector, z::AbstractVector)
+        length(dates) == length(z) || throw(DimensionMismatch(
+            "the regimes path has $(length(dates)) dates for $(length(z)) labels"))
+        isempty(z) && throw(ArgumentError("the regimes path is empty"))
+        p = sortperm(dates)
+        d, k = Date[Date(x) for x in dates[p]], Int[x for x in z[p]]
+        dup = unique(d[i] for i in 2:length(d) if d[i] == d[i-1])
+        isempty(dup) || throw(ArgumentError(
+            "the regimes path gives several labels to $(_dates_list(dup)); give one label per day"))
+        bad = findall(<(1), k)
+        isempty(bad) || throw(ArgumentError("the labels of the regimes path must be 1 to K, but " *
+                                            "$(_dates_list(d[bad])) have the labels $(join(sort(unique(k[bad])), ", "))"))
+        K = maximum(k)
+        absent = setdiff(1:K, k)
+        isempty(absent) || throw(ArgumentError("the labels of the regimes path must be 1 to K = $K, but " *
+                                               "$(join(absent, ", ")) never occur; relabel them 1 to $(K - length(absent))"))
+        return new(d, k)
+    end
+end
+
+# at most `n` dates, then a count of the others
+function _dates_list(ds; n = 5)
+    s = join(string.(first(ds, n)), ", ")
+    return length(ds) > n ? "$s and $(length(ds) - n) more" : s
+end
+
+_label_path(::Nothing) = nothing
+_label_path(p::LabelPath) = p
+_label_path(path) = LabelPath(Blocks._path_columns(path)...)
+
+# ---------------------------------------------------------------- the class
+
+const DEFAULT_SEASON = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)
+
+"""
+    MSTWeatherGen(; regimes = nothing, season = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11),
+                  variables, transitions = Window(30), order = 1, nodes = 12)
+
+The multivariate space-time weather generator of Obakrim et al. (2025): given weather-type labels, a latent Gaussian
+field over the variables and sites with a Gneiting-Matérn covariance per label, and per-variable margins.
+
+- `regimes` is the label path, a table with a date and a `z` column or `(dates, z)`, labels 1 to K; `nothing` is one
+  label.
+- `season` is the default season of every part: `0`, `Seasons(...)`, `Monthly()`, a degree or a basis.
+- `variables` is a NamedTuple of margins, such as `(RR = Censored(Empirical()), TX = Parametric(Normal; season = 2))`.
+- `transitions` is `Window(L)` or a season value.
+- `order` is the order of the vector autoregression of the latent field, and `nodes` the number of period indices
+  where smooth covariances are built for simulation.
+"""
+struct MSTWeatherGen{R,S,V<:NamedTuple,T} <: SWGC.AbstractGenerator
+    regimes::R
+    season::S
+    variables::V
+    transitions::T
+    order::Int
+    nodes::Int
+    function MSTWeatherGen{R,S,V,T}(regimes, season, variables, transitions, order, nodes) where {R,S,V<:NamedTuple,T}
+        (regimes === nothing || regimes isa LabelPath) || throw(ArgumentError(
+            "regimes must be nothing or a path, a table with a date and a z column or (dates, z), got a $(typeof(regimes))"))
+        _season_value(season, "the model"; names = :any)
+        _check_variables(variables, season)
+        transitions isa Window || _season_value(transitions, "transitions")
+        _check_count(order, "order")
+        _check_count(nodes, "nodes")
+        return new{R,S,V,T}(regimes, season, variables, transitions, order, nodes)
+    end
+end
+function MSTWeatherGen(regimes, season, variables, transitions, order, nodes)
+    variables === nothing && throw(ArgumentError(
+        "MSTWeatherGen needs `variables`, a NamedTuple of margins such as (RR = Censored(Empirical()), TX = Empirical())"))
+    variables isa NamedTuple || throw(ArgumentError(
+        "variables must be a NamedTuple of margins such as (RR = Censored(Empirical()), TX = Empirical()), got a " *
+        "$(typeof(variables))"))
+    path = _label_path(regimes)
+    s = _season_value(season, "the model"; names = :any)
+    tr = transitions isa Window ? transitions : _season_value(transitions, "transitions")
+    return MSTWeatherGen{typeof(path),typeof(s),typeof(variables),typeof(tr)}(path, s, variables, tr,
+        _check_count(order, "order"), _check_count(nodes, "nodes"))
+end
+
+MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing, transitions = Window(30), order = 1,
+    nodes = 12) = MSTWeatherGen(regimes, season, variables, transitions, order, nodes)
+
+function _check_count(n, what)
+    (n isa Integer && !(n isa Bool) && n >= 1) || throw(ArgumentError("$what must be an integer of at least 1, got $(repr(n))"))
+    return Int(n)
+end
+
+# the level of each period index of an indicator or constant basis, and the number of levels; `nothing` when smooth
+_levels(::SPSM.ConstantBasis) = (ones(Int, 366), 1)
+function _levels(b::SPSM.IndicatorBasis)
+    lev = Vector{Int}(undef, 366)
+    for t in 1:366
+        g = b.split_by(t)
+        j = findfirst(==(g), b.levels)
+        j === nothing && throw(ArgumentError(
+            "the IndicatorBasis gives the level $(repr(g)) at period index $t, which is not among its levels $(b.levels)"))
+        lev[t] = j
+    end
+    return lev, length(b.levels)
+end
+_levels(b) = nothing
+
+_is_smooth(b::NamedTuple) = any(_is_smooth, values(b))
+_is_smooth(b) = !(b isa SPSM.ConstantBasis || b isa SPSM.IndicatorBasis)
+
+# the margin inside a Censored
+_inner(m::Censored) = m.margin
+_inner(m::AbstractMargin) = m
+
+function _check_variables(variables::NamedTuple, season)
+    isempty(variables) && throw(ArgumentError(
+        "variables is empty; give at least one margin, such as (RR = Censored(Empirical()),)"))
+    for (v, m) in pairs(variables)
+        m isa AbstractMargin || throw(ArgumentError(
+            "the margin of $v must be Empirical(), Parametric(F) or Censored(…), got $(repr(m))"))
+        _inner(m) isa Empirical && _check_empirical_season(v, m, season)
+        if season isa NamedTuple
+            for (part, s) in _own_seasons(m)
+                s === nothing && throw(ArgumentError(
+                    "the model season is a NamedTuple, one season per covariance parameter, so the $part of $v = $(repr(m)) " *
+                    "needs its own season, such as season = 1"))
+            end
+        end
+    end
+    return nothing
+end
+
+# the parts of a margin that take the model's season by default, with their own season
+_own_seasons(m::Empirical) = ()
+_own_seasons(m::Parametric) = (("parameters", m.season),)
+_own_seasons(m::Censored) = (("atom p₀", m.season), _own_seasons(m.margin)...)
+
+function _check_empirical_season(v, m, season)
+    lv = season isa NamedTuple ? nothing : _levels(season_basis(season))
+    lv === nothing || return nothing
+    fix = m isa Censored ? "use an indicator season (Seasons(…) or Monthly()) or 0, or Censored(Parametric(Gamma))" :
+          "use Empirical(standardize = $(season isa NamedTuple ? 1 : repr(season))) with season = 0"
+    throw(ArgumentError("$v = $(repr(m)) has one table per season level, so it needs an indicator or constant season " *
+                        "(Seasons(…), Monthly() or 0), but the model season is $(repr(season)); $fix"))
+end
+
+"""
+    smooth_parts(model::MSTWeatherGen) -> Vector{String}
+
+Return the parts of `model` with a smooth season, which need every label in every month.
+"""
+function smooth_parts(m::MSTWeatherGen)
+    parts = String[]
+    _is_smooth(season_basis(m.season)) && push!(parts, "season = $(repr(m.season))")
+    m.transitions isa Window || (_is_smooth(season_basis(m.transitions)) &&
+                                 push!(parts, "transitions = $(repr(m.transitions))"))
+    for (v, mg) in pairs(m.variables)
+        any(s -> _is_smooth(season_basis(something(s, m.season))), (s for (_, s) in _own_seasons(mg))) &&
+            push!(parts, "$v = $(repr(mg))")
+    end
+    return parts
+end
