@@ -118,9 +118,14 @@ end
 SWGC.from_plain(::Type{T}, fields::NamedTuple, version::VersionNumber) where {T<:_PLAIN_SPECS} =
     _spec_from_fields(T, fields, version)
 
-# generators saved before the emission of the regimes existed have independent stations
+# the fields added since a spec was first saved, with the values that give the behaviour of the files without them:
+# independent stations and one start for the regimes, no shrinkage for the amounts
 SWGC.from_plain(::Type{Regimes}, fields::NamedTuple, version::VersionNumber) =
-    _spec_from_fields(Regimes, haskey(fields, :emission) ? fields : merge(fields, (emission = nothing,)), version)
+    _spec_from_fields(Regimes, merge((emission = nothing, starts = 1), fields), version)
+SWGC.from_plain(::Type{Seasonal}, fields::NamedTuple, version::VersionNumber) =
+    _spec_from_fields(Seasonal, merge((shrinkage = 0.0, harmonic_shrinkage = (;)), fields), version)
+SWGC.from_plain(::Type{SeasonalProbability}, fields::NamedTuple, version::VersionNumber) =
+    _spec_from_fields(SeasonalProbability, merge((shrinkage = 0.0,), fields), version)
 
 # ---------------------------------------------------------------- fitted parameters
 

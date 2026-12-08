@@ -28,7 +28,10 @@
         for k in 1:2, s in 1:3
             idx = [n for n in F if z[n] == k && RR[s, n] >= 0.1]
             r, t = RR[s, idx], n2t[idx]
-            @test sp.weight[k, s, :] == B._fit_weight(LogitLeastSquares(), r, t, T, 1; at = 1.0)
+            # the probability of the body by maximum likelihood, from the fit over all the regimes of the station
+            all_idx = [n for n in F if RR[s, n] >= 0.1]
+            w0 = B._fit_weight(MaximumLikelihood(), RR[s, all_idx], n2t[all_idx], T, 1; at = 1.0)
+            @test sp.weight[k, s, :] == B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = w0)
             above = r .> 1.0
             c, _ = B._fit_tail(tail, r[above] .- 1.0, t[above], B._init_coefficients(tail), T; maxiters = 120, solver = LBFGS())
             @test sp.tailcoef[k, s, :] == c
@@ -109,12 +112,51 @@
         θm = B.fit_block(bm, ctx)
         @test size(θm.amounts.weight) == (2, 3, 5) && θm.amount_dof == 2 * 3 * (5 + 9)
         idx = [n for n in F if z[n] == 2 && RR[2, n] >= 0.1]
-        @test θm.amounts.weight[2, 2, :] ≈ B._fit_weight(MaximumLikelihood(), RR[2, idx], n2t[idx], T, 2; at = 1.0,
-            solver = LBFGS()) rtol = 1e-10
-        # the estimator of the probability does not change the tail
+        # Newton's method from another start ends at the same maximum
+        @test θm.amounts.weight[2, 2, :] ≈ B._fit_weight(MaximumLikelihood(), RR[2, idx], n2t[idx], T, 2; at = 1.0) rtol = 1e-9
+        # least squares, and the estimator of the probability does not change the tail
         bl = Rain(occurrence = Occurrence(from = :data), amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0,
-            weight = SeasonalProbability(season = 2)), copula = nothing)
-        @test B.fit_block(bl, ctx).amounts.tailcoef == θm.amounts.tailcoef
+            weight = SeasonalProbability(season = 2, estimator = LogitLeastSquares())), copula = nothing)
+        θl = B.fit_block(bl, ctx)
+        @test θl.amounts.weight[2, 2, :] == B._fit_weight(LogitLeastSquares(), RR[2, idx], n2t[idx], T, 2; at = 1.0)
+        @test θl.amounts.tailcoef == θm.amounts.tailcoef && θl.amounts.weight != θm.amounts.weight
+    end
+
+    @testset "shrinkage toward the pooled fits" begin
+        λ, λξ, λp = 2.0, 5.0, 3.0
+        ps = Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
+            pooled_maxiters = 80, shrinkage = λ, harmonic_shrinkage = (ξ = λξ,), additional_loss = CurveTarget(:κ))
+        bs = Rain(occurrence = Occurrence(from = :data), copula = nothing,
+            amount = Spliced(Uniform(0.1, 1.0), ps; at = 1.0, weight = SeasonalProbability(season = 1, shrinkage = λp)))
+        sp = B.fit_block(bs, ctx).amounts
+        w = [fill(λ, 7); fill(λ + λξ, 2)]
+        for s in 1:3
+            all_idx = [n for n in F if RR[s, n] >= 0.1]
+            w0 = B._fit_weight(MaximumLikelihood(), RR[s, all_idx], n2t[all_idx], T, 1; at = 1.0)
+            for k in 1:2
+                idx = [n for n in F if z[n] == k && RR[s, n] >= 0.1]
+                r, t = RR[s, idx], n2t[idx]
+                @test sp.weight[k, s, :] == B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = w0, shrinkage = λp)
+                ab = r .> 1.0
+                c, _ = B._fit_tail(ps, r[ab] .- 1.0, t[ab], sp.pooled[s, :], T; maxiters = 120, solver = LBFGS(),
+                    shrink = B._Shrinkage(w, sp.pooled[s, :]))
+                @test sp.tailcoef[k, s, :] == c
+                # the same as the paper code's `fit_egpd`, with its weights
+                u = B.fit_egpd(r[ab] .- 1.0, t[ab], sp.pooled[s, :], T; maxiters = 120, solver = NelderMead(),
+                    reference = sp.pooled[s, :], shrinkage = w)
+                @test u == c
+            end
+        end
+        # a large weight keeps each regime at the fit of its station
+        big = Rain(occurrence = Occurrence(from = :data), copula = nothing,
+            amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8),
+                solver = NelderMead(), maxiters = 120, pooled_maxiters = 80, shrinkage = 1e6, additional_loss = CurveTarget(:κ));
+                at = 1.0, weight = SeasonalProbability(season = 1, shrinkage = 1e9)))
+        sb = B.fit_block(big, ctx).amounts
+        for s in 1:3, k in 1:2
+            @test maximum(abs, sb.tailcoef[k, s, :] .- sb.pooled[s, :]) < 1e-2
+            @test sb.weight[k, s, :] ≈ sb.weight[3 - k, s, :] atol = 1e-5
+        end
     end
 
     @testset "a regime without days copies the fit of the station (D10)" begin
@@ -122,10 +164,15 @@
         θ0 = @test_logs (:warn, r"regime\(s\) 2 have no day") (:warn, r"regime 2 has 0 wet day") match_mode = :any B.fit_block(b, ctx0)
         sp = θ0.amounts
         @test sp.fallback == [(2, 1), (2, 2), (2, 3)]
+        # the probability of the station; regime 1, with all the days, is Newton's method started from it
         for s in 1:3
-            @test sp.weight[2, s, :] == sp.weight[1, s, :] && sp.tailcoef[2, s, :] == sp.tailcoef[1, s, :]
+            w = [n for n in F if RR[s, n] >= 0.1]
+            @test sp.weight[2, s, :] == B._fit_weight(MaximumLikelihood(), RR[s, w], ctx0.n2t[w], T, 1; at = 1.0)
+            @test sp.weight[2, s, :] ≈ sp.weight[1, s, :] atol = 1e-9
+            @test sp.tailcoef[2, s, :] == sp.tailcoef[1, s, :]
         end
-        @test sp.laws[2, 10, 1] == sp.laws[1, 10, 1]
+        @test sp.laws[2, 10, 1].p ≈ sp.laws[1, 10, 1].p atol = 1e-9
+        @test sp.laws[2, 10, 1].tail == sp.laws[1, 10, 1].tail
         @test θ0.amount_nobs == count(RR[:, F] .>= 0.1)
         # with pooled starts the cell takes the pooled fit
         bp = Rain(occurrence = Occurrence(from = :data), amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1,

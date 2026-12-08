@@ -18,11 +18,13 @@ swg = fit(data, RegimeHMM(K = 4, RR = Rain(amount = margins, copula = field)); s
 - **The dependence.** `ConditionalField` is a `copula` of a `Rain` block with a `Spliced` or `Mixture` amount. A site is wet when
   its latent value is above `Φ⁻¹(pdry)`, `pdry` being the dry probability of the occurrence given the previous days, and a day
   is drawn given its `lag` previous days. `ConditionalField(GneitingMatern(...))` freezes the covariance.
+- **The samplers.** `sampler = ForwardSampler()`, the default, draws the days one after the other, as the codepaper.
+  `sampler = GibbsSampler(sweeps = 3)` then redraws each day given its `lag` previous and `lag` next days.
 - **The estimator.** `PairwiseCensored` maximizes the pairwise censored likelihood of the latent field rebuilt from the amounts,
-  with the settings of the codepaper by default. Its sums run over a fixed number of chunks, so a fit does not depend on the
-  number of threads.
+  with the settings of the codepaper by default, its solver `LBFGS(linesearch = BackTracking())` and `reltol = 1e-12`
+  included. Its sums run over a fixed number of chunks, so a fit does not depend on the number of threads.
 - **Saving.** A generator with a fitted field is saved and loaded with `save_generator` and `load_generator`. Solvers are not
   saved: a loaded generator simulates as usual, and refitting needs `solver = ...` again.
-- **Building blocks.** `GneitingMatern`, `covariance`, `simulate_latent_field`, `rain_amounts`, `latent_field`,
+- **Building blocks.** `GneitingMatern`, `covariance`, `simulate_latent_field`, `simulate_latent_field_gibbs`, `rain_amounts`, `latent_field`,
   `pairwise_loglikelihood` and `fit_covariance` mirror `david_proj/gaussian_field.jl` of the codepaper repository, with the
   changes marked `# SWG:`; the test suite compares them with the codepaper's outputs in `test/reference/codepaper`.

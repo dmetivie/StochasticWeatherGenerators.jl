@@ -40,7 +40,7 @@ function _with_selected_K(alg, R)
     src = product(alg).regimes
     (src isa Regimes && !(src.K isa Integer)) || return alg
     new = Regimes(R.K, src.season, src.init, src.em, src.order_by, src.criterion, src.estimator, src.ref_station,
-        src.additional_loss, src.emission)
+        src.additional_loss, src.emission, src.starts)
     return with_regimes(alg, new)
 end
 

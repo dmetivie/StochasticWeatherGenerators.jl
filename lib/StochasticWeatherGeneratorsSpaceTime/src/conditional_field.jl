@@ -36,16 +36,17 @@ end
 
 """
     PairwiseCensored(; maxdist = 2//3, maxlag = 10, start, lower, upper, σ² = 1.0, threshold_clamp = 6.0, maxiters = 100,
-                     nchunks = 16, solver = nothing, adtype = nothing, given = :occurrence)
+                     reltol = 1e-12, nchunks = 16, solver = nothing, adtype = nothing, given = :occurrence)
 
 The estimator of a [`ConditionalField`](@ref): it maximizes the pairwise censored likelihood of the latent field.
 
 Pairs are of sites at most `maxdist` apart, a fraction of the largest distance (`2//3` is `2 max(h) / 3`; a
 `Float64` `f` is `f max(h)`), and at most `maxlag` days apart. `start`, `lower` and `upper` are `[c, a, α, β, δ, ν]`
 (the defaults are those of the codepaper), `σ²` is the fixed variance and `threshold_clamp` bounds the thresholds
-`Φ⁻¹(pdry)`. The days are summed in `nchunks` chunks.
-`solver = nothing` takes the solver of the fit, `adtype = nothing` is `AutoForwardDiff()`, and `given = :occurrence` is the
-only conditioning.
+`Φ⁻¹(pdry)`. `reltol` is the relative tolerance of the solver on the loglikelihood (`nothing` for the solver's own). The
+days are summed in `nchunks` chunks. `solver = nothing` is the codepaper's `LBFGS(linesearch = BackTracking())`, which
+needs OptimizationOptimJL loaded; `adtype = nothing` is `AutoForwardDiff()`, and `given = :occurrence` is the only
+conditioning.
 """
 struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     maxdist::Union{Rational{Int},Float64}
@@ -56,6 +57,7 @@ struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     σ²::Float64
     threshold_clamp::Float64
     maxiters::Int
+    reltol::Union{Nothing,Float64}
     nchunks::Int
     solver::S
     adtype::A
@@ -63,7 +65,7 @@ struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
 end
 
 function PairwiseCensored(; maxdist=2 // 3, maxlag=10, start=COV_START, lower=COV_LOWER, upper=COV_UPPER, σ²=1.0,
-    threshold_clamp=6.0, maxiters=100, nchunks=16, solver=nothing, adtype=nothing, given=:occurrence)
+    threshold_clamp=6.0, maxiters=100, reltol=1e-12, nchunks=16, solver=nothing, adtype=nothing, given=:occurrence)
     (maxdist isa Real && !(maxdist isa Bool) && isfinite(maxdist) && maxdist > 0) ||
         throw(ArgumentError("maxdist must be a positive fraction of the largest distance, got $(repr(maxdist))"))
     maxdist = maxdist isa Union{Integer,Rational} ? Rational{Int}(maxdist) : Float64(maxdist)
@@ -73,34 +75,77 @@ function PairwiseCensored(; maxdist=2 // 3, maxlag=10, start=COV_START, lower=CO
     all(lower .<= upper) || throw(ArgumentError("lower must not exceed upper"))
     all(lower .<= start .<= upper) ||
         throw(ArgumentError("start must lie within [lower, upper]; start = $start, lower = $lower, upper = $upper"))
+    reltol === nothing || (reltol = _check_positive("reltol", reltol))
     return PairwiseCensored(maxdist, _check_count("maxlag", maxlag, 0), start, lower, upper, _check_positive("σ²", σ²),
-        _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1),
+        _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1), reltol,
         _check_count("nchunks", nchunks, 1), solver, adtype, given)
 end
+
+"""
+    default_covariance_solver()
+
+Return the codepaper's solver of the covariance fit, `LBFGS(linesearch = BackTracking())` from OptimizationOptimJL.
+"""
+default_covariance_solver() = _default_covariance_solver(OptimJLBackend())
+
+# the tag of the OptimizationOptimJL extension, which adds the method of `_default_covariance_solver` for it
+struct OptimJLBackend end
+
+_default_covariance_solver(_) = throw(ArgumentError(
+    "PairwiseCensored(solver = nothing) is LBFGS(linesearch = BackTracking()): load OptimizationOptimJL " *
+    "(`using OptimizationOptimJL`) or StochasticWeatherGenerators, or pass `solver =`"))
 
 # the largest distance between paired sites
 _maxdist(e::PairwiseCensored, h) =
     e.maxdist isa Rational ? e.maxdist.num * maximum(h) / e.maxdist.den : e.maxdist * maximum(h)
 
+# ---------------------------------------------------------------- the samplers
+
+"""
+    ForwardSampler()
+
+The sampler of the latent field of the codepaper: each day is drawn given its `lag` previous days, from the first day to the last.
+
+See [`simulate_latent_field`](@ref).
+"""
+struct ForwardSampler end
+
+"""
+    GibbsSampler(; sweeps = 3)
+
+The forward draw of [`ForwardSampler`](@ref), then `sweeps` Gibbs sweeps that redraw each day given its `lag` previous and
+`lag` next days.
+
+See [`simulate_latent_field_gibbs`](@ref).
+"""
+struct GibbsSampler
+    sweeps::Int
+    GibbsSampler(sweeps) = new(_check_count("sweeps", sweeps, 1))
+end
+GibbsSampler(; sweeps=3) = GibbsSampler(sweeps)
+
 # ---------------------------------------------------------------- the dependence
 
 """
-    ConditionalField(structure = GneitingMatern; lag = 10, estimator = PairwiseCensored(), threshold = :pdry,
-                     ties = :none, resolution = 0.1, clamp = 1e-6, distances = nothing)
+    ConditionalField(structure = GneitingMatern; lag = 10, sampler = ForwardSampler(), estimator = PairwiseCensored(),
+                     threshold = :pdry, ties = :none, resolution = 0.1, clamp = 1e-6, distances = nothing)
 
 The dependence of the amounts of a [`Rain`](@ref Blocks.Rain) block through a latent Gaussian field conditioned on the occurrence.
 
 A site is wet on a day when its latent value is above `Φ⁻¹(pdry)`, `pdry` the dry probability of the occurrence given the
 previous days, and its amount is the quantile of its margin at the level the value has above that threshold. The field has
-the covariance `structure` between sites and days, and a day is drawn given its `lag` previous days. The `estimator`
-fits `structure = GneitingMatern` from the amounts; a `GneitingMatern` instance is used as it is, with `estimator =
-nothing`. `ties = :jitter` breaks the ties of rounded small amounts of a [`Spliced`](@ref Blocks.Spliced) body with a jitter of step
-`resolution`, `clamp` bounds the level of an amount in `[clamp, 1 - clamp]`, and `distances` is the D×D matrix of
-distances in km in the order of the stations, by default from their coordinates.
+the covariance `structure` between sites and days. The `sampler` draws it: [`ForwardSampler()`](@ref ForwardSampler) draws
+a day given its `lag` previous days, and [`GibbsSampler(sweeps = 3)`](@ref GibbsSampler) then redraws each day given its
+`lag` previous and `lag` next days. The `estimator` fits `structure = GneitingMatern` from the amounts; a `GneitingMatern`
+instance is used as it is, with `estimator = nothing`. `ties = :jitter` breaks the ties of rounded small amounts of a
+[`Spliced`](@ref Blocks.Spliced) body with a jitter of step `resolution`, `clamp` bounds the level of an amount in
+`[clamp, 1 - clamp]`, and `distances` is the D×D matrix of distances in km in the order of the stations, by default from
+their coordinates.
 """
 struct ConditionalField{S,E} <: Blocks.AbstractDependence
     structure::S
     lag::Int
+    sampler::Union{ForwardSampler,GibbsSampler}
     estimator::E
     threshold::Symbol
     ties::Symbol
@@ -109,8 +154,9 @@ struct ConditionalField{S,E} <: Blocks.AbstractDependence
     distances::Union{Nothing,Matrix{Float64}}
 end
 
-function ConditionalField(structure=GneitingMatern; lag=10, estimator=structure isa Type ? PairwiseCensored() : nothing,
-    threshold=:pdry, ties=:none, resolution=0.1, clamp=1e-6, distances=nothing)
+function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampler(),
+    estimator=structure isa Type ? PairwiseCensored() : nothing, threshold=:pdry, ties=:none, resolution=0.1, clamp=1e-6,
+    distances=nothing)
     if structure isa Type
         structure === GneitingMatern ||
             throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
@@ -123,12 +169,14 @@ function ConditionalField(structure=GneitingMatern; lag=10, estimator=structure 
         estimator === nothing || throw(ArgumentError(
             "a ConditionalField with a given structure is not fitted: its estimator must be nothing, got $(repr(estimator))"))
     end
+    sampler isa Union{ForwardSampler,GibbsSampler} ||
+        throw(ArgumentError("sampler must be ForwardSampler() or GibbsSampler(…), got $(repr(sampler))"))
     threshold === :pdry || throw(ArgumentError("threshold must be :pdry, got $(repr(threshold))"))
     ties in (:none, :jitter) || throw(ArgumentError("ties must be :none or :jitter, got $(repr(ties))"))
     (clamp isa Real && !(clamp isa Bool) && 0 < clamp < 0.5) ||
         throw(ArgumentError("clamp must be in (0, 0.5), got $(repr(clamp))"))
     distances === nothing || (distances = _check_distances(distances))
-    return ConditionalField(structure, _check_count("lag", lag, 0), estimator, threshold, ties,
+    return ConditionalField(structure, _check_count("lag", lag, 0), sampler, estimator, threshold, ties,
         _check_positive("resolution", resolution), Float64(clamp), distances)
 end
 
@@ -237,11 +285,11 @@ function Blocks.fit_amount_dependence(c::ConditionalField, ctx::Blocks.FitContex
             maxdist, maxlag=est.maxlag, nchunks=est.nchunks)
         return ConditionalFieldParams(m, h, c.lag; loglik, converged=true, iterations=0, npairs)
     end
-    solver = _fit_option(est.solver === nothing ? Blocks.fit_solver(ctx) : est.solver, "solver")
+    solver = _fit_option(est.solver === nothing ? default_covariance_solver() : est.solver, "solver")
     adtype = _fit_option(est.adtype === nothing ? ADTypes.AutoForwardDiff() : est.adtype, "adtype")
     m, info = fit_covariance(X, threshold, h, est.start; lower=est.lower, upper=est.upper, maxiters=est.maxiters, maxdist,
-        maxlag=est.maxlag, σ²=est.σ², threshold_clamp=est.threshold_clamp, solver, adtype, nchunks=est.nchunks,
-        return_info=true)
+        maxlag=est.maxlag, σ²=est.σ², threshold_clamp=est.threshold_clamp, solver, reltol=est.reltol, adtype,
+        nchunks=est.nchunks, return_info=true)
     return ConditionalFieldParams(m, h, c.lag; info.loglik, info.converged, info.iterations, npairs, start=est.start)
 end
 
@@ -260,7 +308,13 @@ function _level(x, pdry)
     return (cdf(Normal(), x) - p) / (1 - p)
 end
 
-function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, ::ConditionalField,
+# the latent field of the occurrence `Y` drawn by the sampler
+_draw_field(rng, ::ForwardSampler, θ::ConditionalFieldParams, Y, pdry) =
+    simulate_latent_field(rng, θ.structure, θ.distances, Y, pdry; lag=θ.lag, regressions=θ.regressions)
+_draw_field(rng, s::GibbsSampler, θ::ConditionalFieldParams, Y, pdry) =
+    simulate_latent_field_gibbs(rng, θ.structure, θ.distances, Y, pdry; lag=θ.lag, sweeps=s.sweeps, regressions=θ.regressions)
+
+function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, c::ConditionalField,
     θ::ConditionalFieldParams, s::Blocks.AmountSimData)
     s.pdry === nothing && throw(ArgumentError("ConditionalField needs the dry probabilities of the occurrence"))
     Y = s.O[:, s.M+1:end]
@@ -269,8 +323,7 @@ function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Floa
             throw(DimensionMismatch("the amount noise is $(size(s.noise)) for $(size(U, 1)) stations and $(size(U, 2)) days"))
         X = s.noise
     else
-        X = simulate_latent_field(s.noise isa AbstractRNG ? s.noise : rng, θ.structure, θ.distances, Y, s.pdry;
-            lag=θ.lag, regressions=θ.regressions)
+        X = _draw_field(s.noise isa AbstractRNG ? s.noise : rng, c.sampler, θ, Y, s.pdry)
     end
     for n in axes(U, 2), i in axes(U, 1)
         U[i, n] = Y[i, n] ? _level(X[i, n], s.pdry[i, n]) : NaN

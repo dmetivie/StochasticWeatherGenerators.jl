@@ -1,0 +1,33 @@
+{
+  "script": "test/reference/codepaper/make_codepaper_d025421.jl",
+  "codepaper_commit": "d0254217cf45581d42b7ddb99477cf82096e0705",
+  "julia_version": "1.13.4",
+  "nthreads": 4,
+  "packages": {
+    "SmoothPeriodicStatsModels": "4.1.0",
+    "Distributions": "0.25.134",
+    "Optim": "2.3.2",
+    "OptimizationOptimJL": "0.4.23",
+    "Optimization": "5.9.1",
+    "LineSearches": "7.8.2",
+    "TruncatedMVN": "1.1.0",
+    "BesselK": "0.5.9",
+    "SpecialFunctions": "2.9.2",
+    "SimpleNonlinearSolve": "2.14.6",
+    "JSON": "1.13.4"
+  },
+  "snapshot": {
+    "ecad_data.jl": "b225c660c924f80a02642e5868310aac5714c8bfc8aa93ba405963526bd8a9d0",
+    "fit_real_data.jl": "5f55b180ed7469ebd4ea6c4204e9551ea653f33c406f31b8ac53e02ae5fafd0c",
+    "gaussian_field.jl": "73f318f45b95a96de33edf372080b2e4255ab69552c2b13f063f2c1bb301d6e5",
+    "rain_margins.jl": "53cd997f093574bf62aaf3de390793178d232d0c7ecdbeb976a6a511f5722b9b"
+  },
+  "inputs": {
+    "data.csv": "3ca53a6a9d084a3f9f9190d7e8d227d4c85fd6e276b95473039972347fdb056c",
+    "meta.json": "afa1ab8c54fa2aa6c67189856e0f889859ed06734e461ebdc6c5f664282ece7e",
+    "pdry.json": "8df8ac01a65167e23f2eb5658c374ef5516cb18a8e103c18d2bc5c930a2e0c84",
+    "latent.json": "a4dd2c8951411ca9e4b71dd312fc63c3d5eee983e9dd44d3be17c61fd36f7798",
+    "covariance.json": "40b4280f4b3d5eead4a2aa0b81a6309702c581c5a5ef7fb53af1fbfb2f757591",
+    "pipeline.json": "ff08602c6f5f3d65a3187fd8792c9ca3bcdc66795132c3737125c1434b236a2a"
+  }
+}

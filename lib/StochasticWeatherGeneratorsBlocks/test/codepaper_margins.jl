@@ -34,12 +34,10 @@
     # the wet amounts and the days of each cell
     cell(k, s) = (idx = [n for n in 1:N if z[n] == k && RR[s, n] >= 0.1]; (RR[s, idx], n2t[idx]))
 
-    @testset "M2: the probability of the body" begin
+    @testset "M2: the probability of the body (least squares, the estimator of the fixtures)" begin
         for k in 1:K, s in 1:D
             r, t = cell(k, s)
-            ref = θref.p[k, s, :]
-            @test B._fit_weight(LogitLeastSquares(), r, t, T, 2; at = 1.0) ≈ ref rtol = 1e-12
-            @test B.fit_small_rain_probability(r, t, T, 2; b = 1.0) ≈ ref rtol = 1e-12
+            @test B._fit_weight(LogitLeastSquares(), r, t, T, 2; at = 1.0) ≈ θref.p[k, s, :] rtol = 1e-12
         end
     end
 
@@ -95,18 +93,57 @@
         end
     end
 
-    @testset "M5: the probability of the body by maximum likelihood" begin
+    @testset "M5: the probability of the body by maximum likelihood (the current paper code)" begin
         for (k, s) in ((1, 1), (2, 4))
             r, t = cell(k, s)
-            c = B._fit_weight(MaximumLikelihood(), r, t, T, 2; at = 1.0, solver = LBFGS())
+            c = B.fit_small_rain_probability(r, t, T, 2; b = 1.0)
+            @test c == B._fit_weight(MaximumLikelihood(), r, t, T, 2; at = 1.0)
+            # the score vanishes, and the Bernoulli fit of SPSM finds the same maximum
+            X = SPSM.design_matrix(SPSM.TrigBasis(T, 2), t)
+            y = Float64.(r .<= 1.0)
+            @test maximum(abs, X' * (B.logistic.(X * c) .- y)) < 1e-5
             m0 = SPSM.SmoothDistribution(Bernoulli, T; K = 1, season = 2,
                 init = B._fit_weight(LogitLeastSquares(), r, t, T, 2; at = 1.0))
-            byhand = B._first(SPSM.fit_mle(m0, Float64.(r .<= 1.0); n2t = t, solver = LBFGS()))
-            @test c ≈ vec(SPSM.column(byhand.family.spec, SPSM.coef(byhand), 1)) rtol = 1e-10
-            # the likelihood of the maximum is at least that of the least squares start
-            X = SPSM.design_matrix(SPSM.TrigBasis(T, 2), t)
+            byhand = B._first(SPSM.fit_mle(m0, y; n2t = t, solver = LBFGS()))
+            @test c ≈ vec(SPSM.column(byhand.family.spec, SPSM.coef(byhand), 1)) rtol = 1e-5
+            # the likelihood of the maximum is at least that of the least squares fit of the fixtures
             ll(c) = sum(ifelse.(r .<= 1.0, log.(B.logistic.(X * c)), log1p.(-B.logistic.(X * c))))
-            @test ll(c) >= ll(B._fit_weight(LogitLeastSquares(), r, t, T, 2; at = 1.0)) - 1e-8
+            @test ll(c) >= ll(θref.p[k, s, :])
+        end
+    end
+
+    @testset "M6: the margins of the paper code at d025421: pooled starts, maximum likelihood, shrinkage" begin
+        S = cpfix_d025421("margins.json")
+        @test S["settings"]["maxiters"] == 10_000 && S["settings"]["maxiters_pooled"] == 5000
+        ctx = B.FitContext(cp.wd; name = :RR, z, K, past = cp.past, solver = LBFGS())
+        for name in ("none", "tame")
+            λ, λξ = S["shrinkage"][name]["shrinkage"], S["shrinkage"][name]["ξ_shrinkage"]
+            fix = S["fits"][name]
+            ref, pref = fixmargins(fix["margins"]), fixmargins(fix["pooled"])
+            spec = codepaper_margins(; maxiters = 10_000, pooled_maxiters = 5000, shrinkage = λ,
+                harmonic_shrinkage = λξ == 0 ? (;) : (ξ = λξ,), weight = SeasonalProbability(season = 2, shrinkage = λ))
+            sp = B.fit_block(Rain(occurrence = Occurrence(from = :data), amount = spec, copula = nothing), ctx).amounts
+            @test isempty(sp.fallback)
+            for s in 1:D
+                @test sp.pooled[s, :] ≈ [pref.κ[1, s, :]; pref.σ[1, s, :]; pref.ξ[1, s, :]] rtol = 1e-6
+                for k in 1:K
+                    # Newton's method from the pooled probability of the station, as in the paper code
+                    @test sp.weight[k, s, :] ≈ ref.p[k, s, :] rtol = 1e-12
+                end
+            end
+            refcoef = cat(ref.κ, ref.σ, ref.ξ; dims = 3)
+            rel = maximum(abs.(sp.tailcoef .- refcoef) ./ max.(abs.(refcoef), 1e-8))
+            @info "M6 ($name): largest relative difference of the tail coefficients" rel
+            @test sp.tailcoef ≈ refcoef rtol = 1e-6
+            laws = B.rain_distributions(ref, T; a = 0.1, b = 1.0)
+            for c in fix["cells"]
+                k, s, t = c["k"], c["s"], c["t"]
+                d = sp.laws[k, t, s]
+                @test d.p ≈ c["p"] rtol = 1e-12
+                @test cdf.(Ref(d), Float64.(c["r"])) ≈ Float64.(c["cdf"]) rtol = 1e-6
+                @test quantile.(Ref(d), Float64.(c["q"])) ≈ Float64.(c["quantile"]) rtol = 1e-6
+                @test cdf.(Ref(laws[k, s, t]), Float64.(c["r"])) ≈ Float64.(c["cdf"]) rtol = 1e-12
+            end
         end
     end
 

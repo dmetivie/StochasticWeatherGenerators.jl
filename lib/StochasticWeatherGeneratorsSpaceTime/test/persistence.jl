@@ -10,10 +10,14 @@
             ConditionalField(GneitingMatern; distances = h, ties = :jitter, estimator = PairwiseCensored(maxdist = 0.4, maxlag = 5,
                 start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8], lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1],
                 upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], σ² = 2.0, threshold_clamp = 5.0, maxiters = 7, nchunks = 4)),
-            PairwiseCensored(), PairwiseCensored(maxdist = 3 // 5), PairwiseCensored(maxdist = 0.25)]
+            ConditionalField(sampler = GibbsSampler()), ConditionalField(truth; lag = 2, sampler = GibbsSampler(sweeps = 5)),
+            PairwiseCensored(), PairwiseCensored(maxdist = 3 // 5), PairwiseCensored(maxdist = 0.25),
+            PairwiseCensored(reltol = nothing), PairwiseCensored(reltol = 1e-8)]
         for s in specs
             @test plain_roundtrip(s) == s
         end
+        @test plain_roundtrip(ForwardSampler()) === ForwardSampler() && plain_roundtrip(GibbsSampler(sweeps = 7)) === GibbsSampler(7)
+        @test plain_roundtrip(ConditionalField(sampler = GibbsSampler(sweeps = 2))).sampler === GibbsSampler(2)
         @test plain_roundtrip(truth) === truth
         tree = SWGC.to_plain(ConditionalField())
         @test tree["_type"] == "StochasticWeatherGeneratorsSpaceTime.ConditionalField"
@@ -38,10 +42,27 @@
         delete!(tree["fields"], "lag"); delete!(tree["fields"], "ties")
         err = try SWGC.from_plain(tree) catch e e end
         @test err isa ArgumentError && occursin("lacks fields lag, ties", err.msg)
+        # the fields added since: a file without them loads with the behaviour of the versions that lacked them
+        tree = SWGC.to_plain(ConditionalField(sampler = GibbsSampler(), lag = 3, ties = :jitter))
+        delete!(tree["fields"], "sampler")
+        @test SWGC.from_plain(tree) == ConditionalField(lag = 3, ties = :jitter)
+        tree = SWGC.to_plain(PairwiseCensored(maxiters = 7))
+        delete!(tree["fields"], "reltol")
+        @test SWGC.from_plain(tree) == PairwiseCensored(maxiters = 7, reltol = nothing)
+        tree = SWGC.to_plain(ConditionalField(estimator = PairwiseCensored(reltol = 1e-6)))
+        delete!(tree["fields"], "sampler"); delete!(tree["fields"]["estimator"]["fields"], "reltol")
+        @test SWGC.from_plain(tree) == ConditionalField(estimator = PairwiseCensored(reltol = nothing))
+        delete!(tree["fields"], "lag")
+        err = try SWGC.from_plain(tree) catch e e end
+        @test err isa ArgumentError && occursin("lacks fields lag", err.msg) && !occursin("sampler", err.msg)
         # a file with an invalid value is refused by the constructor
         tree = SWGC.to_plain(ConditionalField())
         tree["fields"]["ties"]["value"] = "rank"
         @test_throws ArgumentError SWGC.from_plain(tree)
+        tree = SWGC.to_plain(ConditionalField(sampler = GibbsSampler()))
+        tree["fields"]["sampler"]["fields"]["sweeps"] = 0
+        err = try SWGC.from_plain(tree) catch e e end
+        @test err isa ArgumentError && occursin("sweeps", err.msg)
     end
 
     @testset "the fitted field" begin
@@ -65,7 +86,8 @@
         start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]
         margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
             maxiters = 40, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
-        field = ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start))
+        field = ConditionalField(GneitingMatern; ties = :jitter, sampler = GibbsSampler(sweeps = 1),
+            estimator = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start))
         g = SWGC.fit(cp.wd, ProductGenerator(NoRegimes(); RR = Rain(amount = margins, copula = field)); seed = 1, solver = LBFGS())
         θ = SWGC.params(g).blocks.RR.θ
         @test θ.copula isa ST.ConditionalFieldParams
@@ -85,6 +107,7 @@
         # the solvers were not saved: the spec holds placeholders, and refitting asks for them
         field2 = SWGC.spec(g2).blocks.RR.copula
         @test field2 isa ConditionalField && field2.estimator.solver == Blocks.Unsaved("LBFGS()") && field2.estimator.start == start
+        @test field2.sampler === GibbsSampler(1)
         refit = ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
             copula = ConditionalField(GneitingMatern; estimator = field2.estimator)))
         err = try SWGC.fit(cp.wd, refit; seed = 1) catch e e end

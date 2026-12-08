@@ -73,6 +73,22 @@ function _regimes_start(rng, src::Regimes, K, D, T, m, occ, Y, n2t, Ypast)
     return h
 end
 
+# the HMM with independent stations fitted from `src.starts` starts drawn in turn from `rng`, the one of largest
+# loglikelihood (the first of ties)
+function _fit_independent(rng, src::Regimes, K, D, T, m, occ, Y, n2t, Ypast; solver)
+    best, ℓbest = nothing, NaN
+    for _ in 1:src.starts
+        start = _regimes_start(rng, src, K, D, T, m, occ, Y, n2t, Ypast)
+        sf = _fit_hmm(start, Y; n2t, past = (; Y = Ypast), solver, maxiter = src.em.maxiter, tol = src.em.tol,
+            robust = src.em.robust, additional_loss = src.additional_loss)
+        ℓ = SWGC.loglikelihood(sf)
+        if best === nothing || isnan(ℓbest) || ℓ > ℓbest
+            best, ℓbest = sf, ℓ
+        end
+    end
+    return best
+end
+
 function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, verbose::Bool = false)
     rain === nothing && throw(ArgumentError(
         "Regimes(K = …) learns the regimes from rain occurrence: add an RR column, or use NoRegimes() or " *
@@ -108,9 +124,7 @@ function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, ver
             out = fit_occurrences(rng, src, sp, occ, Yfit, Ypast, n2t, h, T; solver)
             sf, independent = out.spatial, out.independent
         else
-            start = _regimes_start(rng, src, K, D, T, m, occ, Yfit, n2t, Ypast)
-            sf = _fit_hmm(start, Yfit; n2t, past = (; Y = Ypast), solver, maxiter = src.em.maxiter, tol = src.em.tol,
-                robust = src.em.robust, additional_loss = src.additional_loss)
+            sf = _fit_independent(rng, src, K, D, T, m, occ, Yfit, n2t, Ypast; solver)
         end
         push!(fits, (K = K, sf = sf))
     end

@@ -53,12 +53,14 @@
         pd, Y = copy(f.pdry), copy(f.Y)
         pd[3, 11:15] .= 1.0; Y[3, 11:15] .= true      # wet although never dry
         pd[1, 16:20] .= 0.0; Y[1, 16:20] .= false     # dry although never wet
-        X = ST.simulate_latent_field(Xoshiro(4), truth, f.h, Y, pd; lag = 3)
-        @test all(isfinite, X)
-        @test all(X[3, 11:15] .≥ 6) && all(X[1, 16:20] .≤ -6)
-        # the other sites keep their bounds
         th = quantile.(Normal(), pd)
-        @test all(X[Y .& (pd .< 1)] .≥ th[Y .& (pd .< 1)]) && all(X[.!Y .& (pd .> 0)] .≤ th[.!Y .& (pd .> 0)])
+        for X in (ST.simulate_latent_field(Xoshiro(4), truth, f.h, Y, pd; lag = 3),
+            ST.simulate_latent_field_gibbs(Xoshiro(4), truth, f.h, Y, pd; lag = 3, sweeps = 2))
+            @test all(isfinite, X)
+            @test all(X[3, 11:15] .≥ 6) && all(X[1, 16:20] .≤ -6)
+            # the other sites keep their bounds
+            @test all(X[Y .& (pd .< 1)] .≥ th[Y .& (pd .< 1)]) && all(X[.!Y .& (pd .> 0)] .≤ th[.!Y .& (pd .> 0)])
+        end
     end
 
     @testset "a site never wet, all-dry days" begin
@@ -102,6 +104,13 @@
         # no day
         @test ST.pairwise_loglikelihood(truth, zeros(3, 0), zeros(3, 0), f1.h) == 0.0
         @test size(ST.simulate_latent_field(Xoshiro(1), truth, f1.h, falses(3, 0), zeros(3, 0))) == (3, 0)
+        # the Gibbs sweeps on 0, 1, 2 and 5 days, with fewer neighbours than the lag, and without lag
+        inbounds(X, g) = all(X[g.Y] .≥ g.threshold[g.Y]) && all(X[.!g.Y] .≤ g.threshold[.!g.Y])
+        for (n, lag) in ((0, 10), (1, 10), (2, 10), (5, 10), (5, 0), (5, 2))
+            g = small_field(3, n)
+            X = ST.simulate_latent_field_gibbs(Xoshiro(2), truth, g.h, g.Y, g.pdry; lag, sweeps = 2)
+            @test size(X) == (3, n) && all(isfinite, X) && inbounds(X, g)
+        end
     end
 
     @testset "one site" begin
@@ -110,6 +119,8 @@
         pd = fill(0.5, 1, 40)
         X = ST.simulate_latent_field(Xoshiro(7), truth, h, Y, pd; lag = 5)
         @test size(X) == (1, 40) && all(X[Y] .≥ 0) && all(X[.!Y] .≤ 0)
+        Xg = ST.simulate_latent_field_gibbs(Xoshiro(7), truth, h, Y, pd; lag = 5, sweeps = 2)
+        @test size(Xg) == (1, 40) && all(Xg[Y] .≥ 0) && all(Xg[.!Y] .≤ 0)
         Xobs = ifelse.(Y, X, NaN)
         th = quantile.(Normal(), pd)
         pairs_u0, pairs_u = ST._near_pairs(h, 0.0)
@@ -131,10 +142,13 @@
         # a day depends on its past only through the regression: the unconditional field has the model covariance
         D, N = 3, 2000
         h = line_distances(D)
-        X = ST.simulate_latent_field(Xoshiro(9), truth, h, trues(D, N), zeros(D, N); lag = 3)
         C0, C1 = ST.covariance(truth, h, 0), ST.covariance(truth, h, 1)
-        @test maximum(abs.(X * X' / N - C0)) < 0.1
-        @test maximum(abs.(X[:, 2:end] * X[:, 1:end-1]' / (N - 1) - C1)) < 0.1
+        # and so do the Gibbs sweeps, which redraw a day given its neighbours on both sides
+        for X in (ST.simulate_latent_field(Xoshiro(9), truth, h, trues(D, N), zeros(D, N); lag = 3),
+            ST.simulate_latent_field_gibbs(Xoshiro(9), truth, h, trues(D, N), zeros(D, N); lag = 3, sweeps = 2))
+            @test maximum(abs.(X * X' / N - C0)) < 0.1
+            @test maximum(abs.(X[:, 2:end] * X[:, 1:end-1]' / (N - 1) - C1)) < 0.1
+        end
     end
 
     @testset "chunks" begin
@@ -163,6 +177,13 @@
         @test_throws ArgumentError ST.simulate_latent_field(truth, f.h, f.Y, f.pdry[:, 1:19])
         @test_throws ArgumentError ST.simulate_latent_field(truth, f.h, f.Y, f.pdry; lag = 3,
             regressions = ST._regressions(truth, f.h, 2))
+        @test_throws ArgumentError ST.simulate_latent_field_gibbs(truth, h4, f.Y, f.pdry)
+        @test_throws ArgumentError ST.simulate_latent_field_gibbs(truth, f.h, f.Y, f.pdry[:, 1:19])
+        @test_throws ArgumentError ST.simulate_latent_field_gibbs(truth, f.h, f.Y, f.pdry; lag = 3,
+            regressions = ST._regressions(truth, f.h, 2))
+        for sweeps in (-1, 1.5, true)
+            @test_throws ArgumentError ST.simulate_latent_field_gibbs(truth, f.h, f.Y, f.pdry; sweeps)
+        end
         # the solver has no default
         @test_throws UndefKeywordError ST.fit_covariance(f.Xobs, f.threshold, f.h, ST.COV_START;
             lower = ST.COV_LOWER, upper = ST.COV_UPPER, maxiters = 5)
@@ -177,6 +198,24 @@
         X = ST.latent_field(cp.R[:, days], cp.Y[:, days], cp.z[days], cp.n2t[days], cp.pdry[:, days], laws)
         @test fit == ST.fit_covariance(X, quantile.(Normal(), cp.pdry[:, days]), cp.h, ST.COV_START;
             lower = ST.COV_LOWER, upper = ST.COV_UPPER, maxiters = 5, solver = LBFGS())
+        # `reltol` reaches the covariance fit
+        @test ST.fit_latent_covariance(cp.R[:, days], cp.Y[:, days], cp.z[days], cp.n2t[days], cp.pdry[:, days], laws, cp.h;
+            solver = LBFGS(), maxiters = 5, reltol = nothing) == ST.fit_covariance(X, quantile.(Normal(), cp.pdry[:, days]), cp.h,
+            ST.COV_START; lower = ST.COV_LOWER, upper = ST.COV_UPPER, maxiters = 5, solver = LBFGS(), reltol = nothing)
+    end
+
+    @testset "the tolerance of the covariance fit" begin
+        f = small_field(4, 300; seed = 5)
+        s = ST.default_covariance_solver()
+        tight_fit, tight = fitcov(f.Xobs, f.threshold, f.h; maxiters = 60, solver = s)
+        loose_fit, loose = fitcov(f.Xobs, f.threshold, f.h; maxiters = 60, solver = s, reltol = 1e-2)
+        @test all(isfinite, (tight.loglik, loose.loglik))
+        # the tolerance reaches the solver: the bounded LBFGS (Fminbox) stops elsewhere, with no order on the iterations
+        @test loose.loglik != tight.loglik && loose_fit != tight_fit
+        @test fitcov(f.Xobs, f.threshold, f.h; maxiters = 60, solver = s, reltol = 1e-2) == (loose_fit, loose)
+        for m in (tight_fit, loose_fit)
+            @test all(ST.COV_LOWER .≤ [m.c, m.a, m.α, m.β, m.δ, m.ν] .≤ ST.COV_UPPER)
+        end
     end
 
     # ---------------------------------------------------------------- the fit of a ConditionalField on hand-made data

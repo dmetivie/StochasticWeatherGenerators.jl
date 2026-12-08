@@ -98,13 +98,13 @@ margins = Spliced(Uniform(0.1, 1.0),
     Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
              maxiters = 10_000, pooled_maxiters = 5_000,
              additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1));
-    at = 1.0, weight = SeasonalProbability(season = 2, estimator = LogitLeastSquares()))
+    at = 1.0, weight = SeasonalProbability(season = 2))
 
 field = ConditionalField(GneitingMatern; lag = 10, ties = :jitter, resolution = 0.1,
-    estimator = PairwiseCensored(maxdist = 2 // 3, maxlag = 10, solver = LBFGS(), maxiters = 100))
+    estimator = PairwiseCensored(maxdist = 2 // 3, maxlag = 10, maxiters = 100))
 
-independent = Regimes(K = 4)
-spatial = Regimes(K = 4, emission = Spatial(R0 = 500, QMC_m = 30, tdist = 0.3, maxiter = 20, maxiters_R = 100))
+independent = Regimes(K = 4, starts = 5)
+spatial = Regimes(K = 4, starts = 5, emission = Spatial(R0 = 500, QMC_m = 30, tdist = 0.3, maxiter = 20, maxiters_R = 100))
 
 g11 = RegimeHMM(regimes = independent, RR = Rain(amount = margins))
 g12 = RegimeHMM(regimes = independent, RR = Rain(amount = margins, copula = field))
@@ -129,7 +129,7 @@ Y_t^j = \mathbf{1}\big\{U_t^j \le \Phi^{-1}\big(p_{k,j,h}(t)\big)\big\}, \qquad 
 ```
 
 The range ``R_k(t)`` is the exponential of a trigonometric polynomial of the day of the year, one curve per regime.
-`Regimes` fits the independent HMM first, starts the spatial HMM from it with the range `R0` (in km), and fits it by a modified EM, where the likelihood is estimated by quasi-Monte Carlo with `QMC_m` points. The range is updated on the pairs of stations closer than `tdist` times the largest distance, and `maxiter` is the number of EM iterations. Then the regimes are decoded with the Viterbi algorithm, as before.
+`Regimes` fits the independent HMM first (with `starts = n`, the best of `n` fits from random starts), starts the spatial HMM from it with the range `R0` (in km), and fits it by a modified EM, where the likelihood is estimated by quasi-Monte Carlo with `QMC_m` points. The range is updated on the pairs of stations closer than `tdist` times the largest distance, and `maxiter` is the number of EM iterations. Then the regimes are decoded with the Viterbi algorithm, as before.
 The distances are those of the coordinates of the stations (the columns `LAT` and `LON`), or `Spatial(distances = ...)`.
 
 ### Spliced margins
@@ -142,9 +142,9 @@ In the regime ``k``, the amount ``R`` of a wet day at the station ``j`` has a un
 
 This is `Spliced(Uniform(a, b), tail; at = b, weight = ...)`. Its parts are:
 
-- **The probability of the body**, `SeasonalProbability(season = 2)`: ``p(t)`` is a logistic function of a trigonometric polynomial of degree `season`. `LogitLeastSquares()` fits it by least squares on the logit of the daily proportions of the amounts at most ``b``, and `MaximumLikelihood()` by maximum likelihood.
+- **The probability of the body**, `SeasonalProbability(season = 2)`: ``p(t)`` is a logistic function of a trigonometric polynomial of degree `season`. `MaximumLikelihood()`, the default, fits it by maximum likelihood of the daily counts of the amounts at most ``b`` (Newton's method, as the paper code), and `LogitLeastSquares()` by least squares on the logit of the daily proportions. With `MaximumLikelihood()`, each regime starts from the fit of its station with the regimes pooled, and `shrinkage = λ` subtracts ``\lambda \lVert \theta - \theta_{pooled} \rVert^2`` from the loglikelihood of its coefficients ``\theta``.
 - **The tail**, `Seasonal(EGPD; season = 2, ...)`: the excess ``R - b`` follows an extended generalized Pareto law, ``G_t(y) = H_{\kappa(t)}\big(F_{\sigma(t),\xi(t)}(y)\big)``, where ``F_{\sigma,\xi}`` is the cdf of the generalized Pareto distribution and ``H_\kappa`` that of a ``\mathrm{Beta}(\kappa, \kappa)`` law truncated to ``[1/32, 1/2]`` and rescaled to ``[0, 1]``. The parameters ``\kappa`` and ``\sigma`` are exponentials of trigonometric polynomials of degree `season`, and ``\xi`` is a logistic one. The extended generalized Pareto distribution is that of [2016_naveau_ModelingJointlyLowa](@cite).
-- **The fit**: one fit of the tail by maximum likelihood for each station and regime, from a first fit of the station with the regimes pooled (`pooled_maxiters`). The `EGPD` has no derivative in ``\kappa``, so `solver` is a derivative-free one, `NelderMead()`. `CurveTarget(:κ; target = 1.0, scale = 0.1)` adds the penalty ``\sum_t w_t \big(\kappa(t) - 1\big)^2 / 0.1`` to the loss, where ``w_t`` is the share of the observations of the day ``t``, to pull ``\kappa`` towards 1.
+- **The fit**: one fit of the tail by maximum likelihood for each station and regime, from a first fit of the station with the regimes pooled (`pooled_maxiters`). The `EGPD` has no derivative in ``\kappa``, so `solver` is a derivative-free one, `NelderMead()`. `CurveTarget(:κ; target = 1.0, scale = 0.1)` adds the penalty ``\sum_t w_t \big(\kappa(t) - 1\big)^2 / 0.1`` to the loss, where ``w_t`` is the share of the observations of the day ``t``, to pull ``\kappa`` towards 1. `shrinkage = λ` adds ``\lambda \lVert \theta - \theta_{pooled} \rVert^2`` to the loss of each regime, ``\theta_{pooled}`` being the pooled fit of its station, and `harmonic_shrinkage = (ξ = w,)` adds ``w`` more on the harmonics of ``\xi``; both need `pooled_maxiters`. They are 0 by default, the fit of the paper; the paper code tames the tails with ``\lambda = 1`` and ``w = 10``.
 
 A station and regime with fewer than two wet amounts take the fit of the station over all the regimes, with a warning. Amounts between 0 and ``a`` are left out, with a warning.
 The law of a cell is a `SplicedDistribution` that has `cdf`, `quantile` and `logpdf`: `marginal(swg[:RR], s, k, t)` returns it, and [`pit`](@ref StochasticWeatherGeneratorsBlocks.pit) is the probability integral transform of the amounts under it.
@@ -165,14 +165,14 @@ C(h, u) = \psi(u)^{-(\delta + \beta)}\, M_\nu\!\left(\frac{h}{c\, \psi(u)^{\beta
 
 where ``M_\nu(x) = \frac{2^{1-\nu}}{\Gamma(\nu)}\, x^\nu K_\nu(x)`` is the Matérn correlation of smoothness ``\nu``. The parameters are ``(c, a, \alpha, \beta, \delta, \nu)``: the range ``c`` in km, the time scale ``a`` in days, ``\alpha`` and ``\beta`` in ``[0, 1]``, ``\delta \ge 0`` and ``\nu > 0``. The variance is fixed to 1.
 
-- **Simulation**: a day is drawn given its `lag` previous days, from a normal law truncated above the threshold at the wet stations and below it at the dry ones. It is slower than a Gaussian copula, and the days are drawn one after the other.
-- **Fit**: the latent field is rebuilt from the observed amounts, ``X = \Phi^{-1}\big(p^{dry} + (1 - p^{dry})\, F(r)\big)`` with ``F(r)`` clamped to ``[10^{-6}, 1 - 10^{-6}]``, and the dry stations are censored below their threshold. `PairwiseCensored` maximizes the pairwise censored likelihood of the pairs of stations at most `maxdist` apart, a fraction of the largest distance, and at most `maxlag` days apart. Its `start`, `lower` and `upper` are those of the paper code. The solver is the one of the fit unless `solver` is given.
+- **Simulation**: a day is drawn given its `lag` previous days, from a normal law truncated above the threshold at the wet stations and below it at the dry ones. It is slower than a Gaussian copula, and the days are drawn one after the other. This is `sampler = ForwardSampler()`, the default and the sampler of the paper. It ignores the occurrence of the next days. `sampler = GibbsSampler(sweeps = 3)` then redraws each day `sweeps` times, given its `lag` previous and `lag` next days, which brings the field closer to its law given the whole occurrence; each sweep costs about one forward pass.
+- **Fit**: the latent field is rebuilt from the observed amounts, ``X = \Phi^{-1}\big(p^{dry} + (1 - p^{dry})\, F(r)\big)`` with ``F(r)`` clamped to ``[10^{-6}, 1 - 10^{-6}]``, and the dry stations are censored below their threshold. `PairwiseCensored` maximizes the pairwise censored likelihood of the pairs of stations at most `maxdist` apart, a fraction of the largest distance, and at most `maxlag` days apart. Its `start`, `lower` and `upper` are those of the paper code, and so is its solver, `LBFGS(linesearch = BackTracking())` with the relative tolerance `reltol = 1e-12`, unless `solver` or `reltol` is given.
 - **Ties**: the amounts are rounded, so the small ones are tied. `ties = :jitter` breaks them with a uniform jitter of step `resolution` (0.1 mm) before the field is rebuilt. It needs `Spliced` amounts.
 - `ConditionalField(GneitingMatern(1.0, c, a, α, β, δ, ν))` uses a given covariance and does not fit it.
 
 ### Fitting the paper model
 
-`fit` takes the data first. The solver given to `fit` is the one of the regimes. The margins and the covariance use the solvers of their own specification, `NelderMead()` and `LBFGS()` above.
+`fit` takes the data first. The solver given to `fit` is the one of the regimes. The margins use the solver of their specification, `NelderMead()` above, and the covariance that of `PairwiseCensored`, the paper's by default.
 
 ```julia
 using LineSearches: BackTracking

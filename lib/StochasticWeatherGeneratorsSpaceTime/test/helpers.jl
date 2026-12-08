@@ -4,6 +4,9 @@ const CPFIX = normpath(@__DIR__, "..", "..", "..", "test", "reference", "codepap
 
 readfix(name) = JSON.parsefile(joinpath(CPFIX, name))
 
+# the supplementary fixtures of the codepaper at d025421 (`make_codepaper_d025421.jl`)
+readfix_d025421(name) = JSON.parsefile(joinpath(CPFIX, "..", "fixtures_d025421", name))
+
 # an array from `{"size": [...], "data": [...]}`, column-major, `null` for NaN
 fixarray(d) = reshape(Float64[x === nothing ? NaN : x for x in d["data"]], Tuple(d["size"])...)
 

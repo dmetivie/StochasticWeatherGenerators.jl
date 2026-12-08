@@ -1,7 +1,7 @@
 # Rain amounts on a wet day: the EGPD tail, the uniform-plus-tail margins and their fits.
 #
-# Mirrors david_proj/rain_margins.jl (HMM_Spatial_codepaper 1f782e0 + working tree, snapshot sha256 dc1466aa…): names and
-# signatures kept, each written with the generic pieces.
+# Mirrors david_proj/rain_margins.jl (HMM_Spatial_codepaper d025421, sha256 53cd997f…): names and signatures kept, each
+# written with the generic pieces.
 
 const TBETA_SUPPORT = (1 / 32, 1 / 2)
 
@@ -66,13 +66,14 @@ function rain_distributions(θ, T; a, b)
 end
 
 """
-    fit_small_rain_probability(r, t, T, degree; b)
+    fit_small_rain_probability(r, t, T, degree; b, reference = zeros(2degree + 1), shrinkage = 0)
 
 Return the coefficients of the probability that a wet-day amount is at most `b`, from amounts `r` seen on days `t`.
 
-It is the least squares fit of the logit of the daily proportions; days whose proportion is 0, 1 or undefined are left out.
+It maximizes the binomial loglikelihood minus `shrinkage * ‖θ - reference‖²` by Newton's method, from `reference`.
 """
-fit_small_rain_probability(r, t, T, degree; b) = _fit_weight(LogitLeastSquares(), r, t, T, degree; at = b)
+fit_small_rain_probability(r, t, T, degree; b, reference = zeros(2degree + 1), shrinkage = 0.0) =
+    _fit_weight(MaximumLikelihood(), r, t, T, degree; at = b, reference, shrinkage)
 
 # the penalty of the paper code on κ, as a function of the linear predictor: the oracle of `CurveTarget(:κ)`
 function _κ_penalty(ηκ, Xκ, κc, w, penalty)
@@ -85,36 +86,45 @@ function _κ_penalty(ηκ, Xκ, κc, w, penalty)
 end
 
 """
-    fit_egpd(y, t, θ0, T; maxiters, solver, penalty = 0.1)
+    fit_egpd(y, t, θ0, T; maxiters, solver, penalty = 0.1, reference = θ0, shrinkage = 0)
 
 Return the coefficients `[κ; σ; ξ]` of the periodic `EGPD` fitted to the excesses `y` seen on days `t`.
 
 It minimizes the negative log-likelihood plus `Σₜ wₜ (κ(t) - 1)² / penalty`, `wₜ` the share of the excesses on day `t`,
-by the derivative-free `solver` from `θ0`.
+plus `Σⱼ shrinkageⱼ (θⱼ - referenceⱼ)²`, by the derivative-free `solver` from `θ0`. `shrinkage` is a number or one weight
+per coefficient.
 """
-fit_egpd(y, t, θ0, T; maxiters, solver, penalty = 0.1) =
-    first(_fit_tail(Seasonal(EGPD; season = (length(θ0) ÷ 3 - 1) ÷ 2, solver, maxiters,
-        additional_loss = CurveTarget(:κ; target = 1.0, scale = penalty)), y, t, θ0, T; maxiters, solver))
+function fit_egpd(y, t, θ0, T; maxiters, solver, penalty = 0.1, reference = θ0, shrinkage = 0.0)
+    w = shrinkage isa Number ? fill(Float64(shrinkage), length(θ0)) : collect(Float64, shrinkage)
+    shrink = all(iszero, w) ? nothing : _Shrinkage(w, collect(Float64, reference))   # zero weights add no term
+    return first(_fit_tail(Seasonal(EGPD; season = (length(θ0) ÷ 3 - 1) ÷ 2, solver, maxiters,
+        additional_loss = CurveTarget(:κ; target = 1.0, scale = penalty)), y, t, θ0, T; maxiters, solver, shrink))
+end
 
 """
-    fit_rain_margins(R, z, n2t, θ0; T, a, b, maxiters, solver)
+    fit_rain_margins(R, z, n2t, θ0; T, a, b, maxiters, solver, reference = nothing, shrinkage = 0, ξ_shrinkage = 0)
 
 Return the coefficients `(; p, κ, σ, ξ)`, each K×D×n, of the margins fitted to the amounts `R` (D×N) in each state of `z`.
 
 A day is wet where `R ≥ a`. `θ0 = (; κ, σ, ξ)` starts the EGPD fits, and its size gives the number of states and the degree.
+Each fit adds `shrinkage * ‖θ - reference‖²` to its loss, and `ξ_shrinkage` more on the seasonal harmonics of `ξ`;
+`reference = (; p, κ, σ, ξ)` is shaped like the result, and defaults to `θ0` and `p = 0`.
 """
-function fit_rain_margins(R, z, n2t, θ0; T, a, b, maxiters, solver)
+function fit_rain_margins(R, z, n2t, θ0; T, a, b, maxiters, solver, reference = nothing, shrinkage = 0.0, ξ_shrinkage = 0.0)
     K, D, n = size(θ0.κ)
     degree = n ÷ 2
+    weights = [fill(float(shrinkage), 2n + 1); fill(shrinkage + ξ_shrinkage, n - 1)]   # [κ; σ; ξ], ξ's constant first
+    ref = something(reference, merge((p = zeros(K, D, n),), θ0))
     state_idx = [findall(==(k), z) for k in 1:K]
     θ = (p = zeros(K, D, n), κ = zeros(K, D, n), σ = zeros(K, D, n), ξ = zeros(K, D, n))
     Threads.@threads for I in CartesianIndices((K, D))
         k, s = Tuple(I)
         wet = filter(i -> R[s, i] >= a, state_idx[k])
         r, t = R[s, wet], n2t[wet]
-        θ.p[k, s, :] = fit_small_rain_probability(r, t, T, degree; b)
+        θ.p[k, s, :] = fit_small_rain_probability(r, t, T, degree; b, reference = ref.p[k, s, :], shrinkage)
         above = r .> b
-        u = fit_egpd(r[above] .- b, t[above], [θ0.κ[k, s, :]; θ0.σ[k, s, :]; θ0.ξ[k, s, :]], T; maxiters, solver)
+        u = fit_egpd(r[above] .- b, t[above], [θ0.κ[k, s, :]; θ0.σ[k, s, :]; θ0.ξ[k, s, :]], T; maxiters, solver,
+            reference = [ref.κ[k, s, :]; ref.σ[k, s, :]; ref.ξ[k, s, :]], shrinkage = weights)
         θ.κ[k, s, :], θ.σ[k, s, :], θ.ξ[k, s, :] = @views u[1:n], u[n+1:2n], u[2n+1:3n]
     end
     return θ

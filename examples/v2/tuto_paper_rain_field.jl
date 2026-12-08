@@ -40,7 +40,7 @@ using Distributions
 
 md"""
 The main package is `StochasticWeatherGenerators.jl`. The conditional field is `StochasticWeatherGeneratorsSpaceTime.jl` (`ConditionalField`, `PairwiseCensored`, `GneitingMatern`).
-The tail of the amounts (the `EGPD`) has no derivative in its parameter $\kappa$, so it is fitted by a derivative-free solver, `NelderMead`. The spatial regimes are fitted with a quasi-Newton solver with a backtracking line search, `LBFGS(linesearch = BackTracking())`.
+The tail of the amounts (the `EGPD`) has no derivative in its parameter $\kappa$, so it is fitted by a derivative-free solver, `NelderMead`. The spatial regimes are fitted with a quasi-Newton solver with a backtracking line search, `LBFGS(linesearch = BackTracking())`, and so is the covariance of the field (the default of `PairwiseCensored`).
 """
 
 using StochasticWeatherGenerators, StochasticWeatherGeneratorsSpaceTime
@@ -208,7 +208,7 @@ A generator is described by its specification. Here `RegimeHMM` has the regimes 
 md"""
 ### The margins
 
-The amount of a wet day is uniform on `[0.1, 1.0]` mm with a seasonal probability $p(t)$ (a logit of degree 2 fitted by least squares on the daily proportions, as in the paper), and above 1 mm it is `1 + EGPD(κ, σ, ξ)`.
+The amount of a wet day is uniform on `[0.1, 1.0]` mm with a seasonal probability $p(t)$ (a logit of degree 2 fitted by maximum likelihood of the daily counts, by Newton's method, as the paper's code does now; the paper fitted it by least squares on the daily proportions, `estimator = LogitLeastSquares()`), and above 1 mm it is `1 + EGPD(κ, σ, ξ)`.
 The three parameters of the EGPD are smooth periodic functions of degree 2 of the day of the year, fitted by Nelder-Mead on the likelihood with a penalty that pulls $\kappa(t)$ towards 1 (`CurveTarget`).
 A first fit of the station with the regimes pooled (`pooled_maxiters`) starts the fit of each regime and station.
 """
@@ -217,18 +217,18 @@ margins = Spliced(Uniform(0.1, 1.0),
     Seasonal(EGPD; season=2, init=(κ=1.0, σ=5.0, ξ=0.8), solver=NelderMead(),
         maxiters=FAST ? 2000 : 10_000, pooled_maxiters=FAST ? 1000 : 5_000,
         additional_loss=CurveTarget(:κ; target=1.0, scale=0.1));
-    at=1.0, weight=SeasonalProbability(season=2, estimator=LogitLeastSquares()))
+    at=1.0, weight=SeasonalProbability(season=2))
 
 md"""
 ### The conditional field
 
 On a day, a site is wet when a latent Gaussian variable is above the threshold $\Phi^{-1}(p^{dry})$, where $p^{dry}$ is the dry probability of the occurrence model at that site (given its regime and previous day). The amount is the quantile of its margin at the level that the variable has *above* the threshold.
-The latent field has a Gneiting-Matérn covariance in space and time, and each day is drawn given its `lag = 10` previous days. Its six parameters (the range `c` in km and `a` in days, `α`, `β`, `δ` and the smoothness `ν`) are fitted by a pairwise censored likelihood (`PairwiseCensored`), on the amounts rebuilt with the margins.
+The latent field has a Gneiting-Matérn covariance in space and time, and each day is drawn given its `lag = 10` previous days: this is `sampler = ForwardSampler()`, the default and the sampler of the paper. `sampler = GibbsSampler(sweeps = 3)` would then redraw each day given its `lag` previous and `lag` next days. Its six parameters (the range `c` in km and `a` in days, `α`, `β`, `δ` and the smoothness `ν`) are fitted by a pairwise censored likelihood (`PairwiseCensored`), on the amounts rebuilt with the margins.
 Rounded small amounts have ties, which `ties = :jitter` breaks with a uniform jitter of step `resolution = 0.1` before building the latent field.
 """
 
 field = ConditionalField(GneitingMatern; lag=10, ties=:jitter, resolution=0.1,
-    estimator=PairwiseCensored(maxdist=2 // 3, maxlag=10, solver=LBFGS(), maxiters=FAST ? 20 : 100))
+    estimator=PairwiseCensored(maxdist=2 // 3, maxlag=10, maxiters=FAST ? 20 : 100))
 
 md"""
 The estimator starts from the constants of the paper's code (`PairwiseCensored().start`) with the bounds `lower` and `upper`:
@@ -242,13 +242,13 @@ display((start=PairwiseCensored().start, lower=PairwiseCensored().lower, upper=P
 md"""
 ### The regimes
 
-`Regimes(K = 4, emission = Spatial(...))` first fits the independent HMM (a slice-by-slice start, then Baum-Welch), then starts the spatial HMM from it with the range $R_k(t) = R_0 = 500$ km and fits it by the modified EM of the paper. The range of each regime is a smooth periodic curve of degree 1.
-The spatial likelihood is estimated by quasi-Monte Carlo with `QMC_m` points, and the range is updated on the pairs closer than `tdist` times the largest distance. The fast run only does `maxiter = 3` spatial EM iterations (20 in the paper).
+`Regimes(K = 4, starts = 5, emission = Spatial(...))` first fits the independent HMM (the best of `starts = 5` random slice-by-slice starts, each followed by Baum-Welch), then starts the spatial HMM from it with the range $R_k(t) = R_0 = 500$ km and fits it by the modified EM of the paper. The range of each regime is a smooth periodic curve of degree 1.
+The spatial likelihood is estimated by quasi-Monte Carlo with `QMC_m` points, and the range is updated on the pairs closer than `tdist` times the largest distance. The fast run only does one start and `maxiter = 3` spatial EM iterations (5 and 20 in the paper's code).
 """
 
-independent = Regimes(K=K)
+independent = Regimes(K=K, starts=FAST ? 1 : 5)
 
-spatial = Regimes(K=K, emission=Spatial(R0=500, QMC_m=30, tdist=0.3, maxiter=FAST ? 3 : 20, maxiters_R=100))
+spatial = Regimes(K=K, starts=FAST ? 1 : 5, emission=Spatial(R0=500, QMC_m=30, tdist=0.3, maxiter=FAST ? 3 : 20, maxiters_R=100))
 
 md"""
 ### The 2 × 2 grid
@@ -280,7 +280,7 @@ md"""
 ## Fit the paper model
 
 `fit` takes the data first, as the solvers of the SciML ecosystem, and the `window` of days. `seed` makes the fit reproducible whatever the number of threads. The solver of the HMM is the one given to `fit`; the margins and the covariance use the solvers of their own specification.
-This call replaces the whole `fit_rain_generator` of the paper's code (`fit_real_data.jl`, lines 119-127):
+This call replaces the whole `fit_rain_generator` of the paper's code (`fit_real_data.jl`, lines 139-147):
 
 | paper code | here |
 |:---|:---|

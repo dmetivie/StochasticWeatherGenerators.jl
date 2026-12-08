@@ -1,0 +1,369 @@
+# # The latent Gaussian field behind the rain amounts
+#
+# Site `s` is wet on day `n` when `X[s, n] ≥ Φ⁻¹(pdry[s, n])`, and its amount is the quantile of
+# its margin at the level `X[s, n]` has above that threshold.
+
+using Distributions, LinearAlgebra, Random
+using Optimization, OptimizationOptimJL
+using LineSearches: BackTracking
+using BesselK: adbesselkxv
+using SpecialFunctions: erf, gamma
+using TruncatedMVN: TruncatedMVN, TruncatedMVNormal
+using SmoothPeriodicStatsModels: norm_cdf_2d_vfast
+
+"""
+    GneitingMatern(σ², c, a, α, β, δ, ν)
+
+Gneiting space-time covariance with a Matérn spatial part of smoothness `ν`.
+
+`C(h, u) = σ² ψ(u)^-(δ + β) M(h / (c ψ(u)^(β/2)))` at distance `h` (km) and lag `u` (days), with
+`ψ(u) = 1 + (u / a)^(2α)` and `M` the Matérn correlation.
+"""
+struct GneitingMatern{T1,T<:Real}
+    σ²::T1
+    c::T
+    a::T
+    α::T
+    β::T
+    δ::T
+    ν::T
+end
+
+matern_scaled(h, c, ν, scale) = iszero(h) ? one(c * ν) : scale * adbesselkxv(ν, h / c)
+matern(h, c, ν) = matern_scaled(h, c, ν, 2^(1 - ν) / gamma(ν))
+
+"""
+    covariance(model::GneitingMatern, h, u)
+
+Covariance of two sites at distance `h`, a number or an array, and `u` days apart.
+"""
+function covariance(m::GneitingMatern, h, u)
+    ψ = 1 + (u / m.a)^(2m.α)
+    return m.σ² .* matern.(h, m.c * ψ^(m.β / 2), m.ν) ./ ψ^(m.δ + m.β)
+end
+
+"""
+    simulate_latent_field(model, distances, Y, pdry; lag = 10) -> Matrix
+
+Latent field `X` (`D × N`) with `X[s, n] ≥ Φ⁻¹(pdry[s, n])` exactly where `Y[s, n]` is wet.
+
+Day `n` is drawn from its truncated normal law given the `lag` previous days.
+"""
+function simulate_latent_field(model, distances, Y, pdry; lag=10)
+    D, N = size(Y)
+    C = [covariance(model, distances, u) for u in 0:lag]
+    threshold = quantile.(Normal(), pdry)
+    lower, upper = ifelse.(Y, threshold, -Inf), ifelse.(Y, Inf, threshold)
+    # the regression of a day on its m previous days, most recent first, and its residual covariance
+    regressions = map(0:lag) do m
+        m == 0 && return zeros(D, 0), Matrix(Symmetric(C[1]))
+        past = zeros(m * D, m * D)
+        for i in 1:m, j in 1:m
+            past[(i-1)*D+1:i*D, (j-1)*D+1:j*D] = C[abs(i - j)+1]
+        end
+        cross = reduce(hcat, C[2:m+1])
+        W = cross / past
+        return W, Matrix(Symmetric(C[1] - W * cross'))
+    end
+    X = zeros(D, N)
+    for n in 1:N
+        m = min(n - 1, lag)
+        W, Σ = regressions[m+1]
+        μ = W * vec(X[:, n-1:-1:n-m])
+        X[:, n] = vec(TruncatedMVN.sample(TruncatedMVNormal(μ, Σ, lower[:, n], upper[:, n]), 1))
+    end
+    return X
+end
+
+"""
+    simulate_latent_field_gibbs(model, distances, Y, pdry; lag = 10, sweeps = 10) -> Matrix
+
+Latent field `X` (`D × N`) drawn from the Gaussian field given that `X[s, n] ≥ Φ⁻¹(pdry[s, n])` exactly where `Y[s, n]` is wet.
+
+Starts from [`simulate_latent_field`](@ref); each of the `sweeps` Gibbs sweeps then redraws day
+`n` from its truncated normal law given the `lag` days before and the `lag` days after it.
+"""
+function simulate_latent_field_gibbs(model, distances, Y, pdry; lag=10, sweeps=10)
+    X = simulate_latent_field(model, distances, Y, pdry; lag)
+    D, N = size(Y)
+    C = [covariance(model, distances, u) for u in 0:2lag]
+    threshold = quantile.(Normal(), pdry)
+    lower, upper = ifelse.(Y, threshold, -Inf), ifelse.(Y, Inf, threshold)
+    # the regression of a day on its p days before and f days after, and its residual covariance
+    regressions = Dict{Tuple{Int,Int},Tuple{Matrix{eltype(C[1])},Matrix{eltype(C[1])}}}()
+    regression(p, f) = get!(regressions, (p, f)) do
+        offsets = [-1:-1:-p; 1:f]
+        isempty(offsets) && return zeros(eltype(C[1]), D, 0), Matrix(Symmetric(C[1]))
+        neighbors = reduce(vcat, [reduce(hcat, [C[abs(i - j)+1] for j in offsets]) for i in offsets])
+        cross = reduce(hcat, [C[abs(j)+1] for j in offsets])
+        W = cross / neighbors
+        return W, Matrix(Symmetric(C[1] - W * cross'))
+    end
+    for _ in 1:sweeps, n in 1:N
+        p, f = min(n - 1, lag), min(N - n, lag)
+        W, Σ = regression(p, f)
+        μ = W * [vec(X[:, n-1:-1:n-p]); vec(X[:, n+1:n+f])]
+        X[:, n] = vec(TruncatedMVN.sample(TruncatedMVNormal(μ, Σ, lower[:, n], upper[:, n]), 1))
+    end
+    return X
+end
+
+"""
+    rain_amounts(X, Y, z, n2t, pdry, margins) -> Matrix
+
+Amount of the margin `margins[z[n], s, n2t[n]]` at the level of `X[s, n]` above its threshold, `0` where dry.
+"""
+rain_amounts(X, Y, z, n2t, pdry, margins) =
+    [Y[s, n] ? quantile(margins[z[n], s, n2t[n]], (cdf(Normal(), X[s, n]) - pdry[s, n]) / (1 - pdry[s, n])) : 0.0
+     for s in axes(Y, 1), n in axes(Y, 2)]
+
+"""
+    latent_field(R, Y, z, n2t, pdry, margins) -> Matrix
+
+The inverse of [`rain_amounts`](@ref): the latent value of each wet amount, `NaN` where dry.
+
+The level of the amount in its margin is clamped to `[1e-6, 1 - 1e-6]`.
+"""
+latent_field(R, Y, z, n2t, pdry, margins) =
+    [Y[s, n] ? quantile(Normal(), pdry[s, n] + (1 - pdry[s, n]) * clamp(cdf(margins[z[n], s, n2t[n]], R[s, n]), 1e-6, 1 - 1e-6)) : NaN
+     for s in axes(Y, 1), n in axes(Y, 2)]
+
+function _near_pairs(distances, maxdist)
+    D = size(distances, 1)
+    pairs_u0 = Tuple{Int,Int,Float64}[]
+    pairs_u = Tuple{Int,Int,Float64}[]
+    for i in 1:D, j in 1:D
+        h = Float64(distances[i, j])
+        if h ≤ maxdist
+            push!(pairs_u, (i, j, h))
+            i < j && push!(pairs_u0, (i, j, h))
+        end
+    end
+    return pairs_u0, pairs_u
+end
+
+function _active_pair_indices(X, pairs_u0, pairs_u, maxlag)
+    # Pairs with two dry values contribute exactly zero to the likelihood.
+    index_type = max(length(pairs_u0), length(pairs_u)) ≤ typemax(UInt16) ? UInt16 : UInt32
+    active(pairs, n₁, n₂) = begin
+        indices = index_type[]
+        @inbounds for k in eachindex(pairs)
+            i, j, _ = pairs[k]
+            !(isnan(X[i, n₁]) && isnan(X[j, n₂])) && push!(indices, index_type(k))
+        end
+        indices
+    end
+    N = size(X, 2)
+    active0 = [active(pairs_u0, n, n) for n in 1:N]
+    active_u = [[active(pairs_u, n, n + u) for n in 1:(N - u)] for u in 1:min(maxlag, N - 1)]
+    return active0, active_u
+end
+
+function _lag_pair_params(m::GneitingMatern, pairs, u, scale)
+    ψ = 1 + (u / m.a)^(2m.α)
+    c_u = m.c * ψ^(m.β / 2)
+    amp = m.σ² / ψ^(m.δ + m.β)
+    return map(pairs) do (i, j, h)
+        r = clamp(amp * matern_scaled(h, c_u, m.ν, scale), -0.9999, 0.9999)
+        omr2 = 1 - r^2
+        (i, j, r, sqrt(omr2), inv(2 * omr2), log(omr2) / 2, _bivariate_cdf_constants(r))
+    end
+end
+
+# The constants of the Tsay and Ke (2021) approximation in `norm_cdf_2d_vfast`.
+const TSAY_KE_C₁ = -1.0950081470333
+const TSAY_KE_C₂ = -0.75651138383854
+
+# The subexpressions of `norm_cdf_2d_vfast(x₁, x₂, ρ)` that depend on `ρ` alone, computed as there.
+function _bivariate_cdf_constants(ρ)
+    denom = sqrt(1 - ρ^2)
+    a = -ρ / denom
+    a² = a^2
+    a²c₂ = a² * TSAY_KE_C₂
+    sqrt_recpr_a²c₂ = sqrt(1 - a²c₂)
+    a²c₁ = a² * TSAY_KE_C₁
+    a_c₁ = a * TSAY_KE_C₁
+    return (; small=abs(ρ) ≤ eps(ρ), denom, a, a²c₂, a²c₁, a_c₁,
+        temp=1 / (4 * sqrt_recpr_a²c₂),
+        a²c₁c₁=a²c₁ * TSAY_KE_C₁,
+        a_c₁²=a_c₁^2,
+        a_a_c₁=a * a_c₁,
+        sqrt2a=sqrt(2) * a,
+        twicea_sqrt=2a * sqrt_recpr_a²c₂,
+        twice_sqrt=2 * sqrt_recpr_a²c₂,
+        t₃₊=4 - 4a²c₂,
+        t₃=4 * (1 - a²c₂))
+end
+
+# `norm_cdf_2d_vfast(x₁, x₂, ρ)`, bit for bit for finite `x₁, x₂`, from `P = _bivariate_cdf_constants(ρ)` and `erf_x₂ = erf(x₂ / √2)`.
+@inline function _norm_cdf_2d(x₁, x₂, erf_x₂, P)
+    P.small && return cdf(Normal(), x₁) * cdf(Normal(), x₂)
+    (; a, a²c₂, a_c₁, temp, twicea_sqrt, twice_sqrt) = P
+    b = x₁ / P.denom
+    sqrt2 = sqrt(2)
+    sqrt2b = sqrt2 * b
+    sqrt2x₂ = sqrt2 * x₂
+    if a > 0
+        if a * x₂ + b ≥ 0
+            t₁ = P.a²c₁c₁ + 2b^2 * TSAY_KE_C₂
+            t₂ = 2sqrt2b * TSAY_KE_C₁
+            return 0.5 * (erf_x₂ + erf(b / P.sqrt2a)) +
+                   temp * exp((t₁ - t₂) / P.t₃₊) * (1 - erf((sqrt2b - P.a²c₁) / twicea_sqrt)) -
+                   temp * exp((t₁ + t₂) / P.t₃₊) *
+                   (erf((sqrt2x₂ - sqrt2x₂ * a²c₂ - sqrt2b * a * TSAY_KE_C₂ - a_c₁) / twice_sqrt) +
+                    erf((P.a²c₁ + sqrt2b) / twicea_sqrt))
+        else
+            return temp * exp((P.a_c₁² - 2sqrt2b * TSAY_KE_C₁ + 2b^2 * TSAY_KE_C₂) / P.t₃) *
+                   (1 + erf((sqrt2x₂ - sqrt2x₂ * a²c₂ - sqrt2b * a * TSAY_KE_C₂ + a_c₁) / twice_sqrt))
+        end
+    else
+        if a * x₂ + b ≥ 0
+            return 0.5 + 0.5 * erf_x₂ -
+                   temp * exp((P.a_c₁² + 2sqrt2b * TSAY_KE_C₁ + 2b^2 * TSAY_KE_C₂) / P.t₃) *
+                   (1 + erf((sqrt2x₂ - sqrt2x₂ * a²c₂ - sqrt2b * a * TSAY_KE_C₂ - a_c₁) / twice_sqrt))
+        else
+            t₁ = P.a_c₁² + 2b^2 * TSAY_KE_C₂
+            t₂ = 2sqrt2b * TSAY_KE_C₁
+            return 0.5 - 0.5 * erf(b / P.sqrt2a) -
+                   temp * exp((t₁ + t₂) / P.t₃) * (1 - erf((sqrt2b + P.a_a_c₁) / twicea_sqrt)) +
+                   temp * exp((t₁ - t₂) / P.t₃) *
+                   (erf((sqrt2x₂ - sqrt2x₂ * a²c₂ - sqrt2b * a * TSAY_KE_C₂ + a_c₁) / twice_sqrt) +
+                    erf((sqrt2b - P.a_a_c₁) / twicea_sqrt))
+        end
+    end
+end
+
+"""
+    pairwise_loglikelihood(model, X, threshold, distances; maxdist, maxlag = 10)
+
+Pairwise loglikelihood of the latent field `X` given which sites are wet, `X` being `NaN` where dry.
+
+A dry site is censored below its `threshold`. Pairs are of sites at most `maxdist` apart (by
+default two thirds of the largest distance) and at most `maxlag` days apart, in both orders.
+"""
+function pairwise_loglikelihood(model, X, threshold, distances; maxdist=2maximum(distances) / 3, maxlag=10)
+    pairs_u0, pairs_u = _near_pairs(distances, maxdist)
+    Φc = cdf.(Normal(), threshold)
+    erf_c = erf.(threshold ./ sqrt(2))
+    return _pairwise_loglikelihood_precomputed(model, X, threshold, Φc, erf_c, pairs_u0, pairs_u; maxlag)
+end
+
+function _pairwise_loglikelihood_precomputed(model::GneitingMatern, X, c, Φc, erf_c, pairs_u0, pairs_u; maxlag=10, active_indices=nothing)
+    N = size(X, 2)
+    scale = 2^(1 - model.ν) / gamma(model.ν)
+    params_u0 = _lag_pair_params(model, pairs_u0, 0, scale)
+    params_u = [_lag_pair_params(model, pairs_u, u, scale) for u in 1:maxlag]
+    if active_indices === nothing
+        tasks = map(Iterators.partition(1:N, cld(N, 4Threads.nthreads()))) do days
+            Threads.@spawn _pairwise_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, days, zero(scale))
+        end
+    else
+        active0, active_u = active_indices
+        tasks = map(Iterators.partition(1:N, cld(N, 4Threads.nthreads()))) do days
+            Threads.@spawn _pairwise_loglikelihood_active(
+                params_u0, params_u, X, c, Φc, erf_c, days, active0, active_u, zero(scale))
+        end
+    end
+    return sum(fetch, tasks)
+end
+
+function _pairwise_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, days, ℓ0)
+    N = size(X, 2)
+    maxlag = length(params_u)
+    ℓ = ℓ0
+    @inbounds for n₁ in days
+        for (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) in params_u0
+            ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₁], c[i, n₁], c[j, n₁], Φc[i, n₁], Φc[j, n₁],
+                erf_c[i, n₁], erf_c[j, n₁], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+        end
+        for u in 1:min(maxlag, N - n₁)
+            n₂ = n₁ + u
+            for (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) in params_u[u]
+                ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₂], c[i, n₁], c[j, n₂], Φc[i, n₁], Φc[j, n₂],
+                    erf_c[i, n₁], erf_c[j, n₂], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+            end
+        end
+    end
+    return ℓ
+end
+
+function _pairwise_loglikelihood_active(params_u0, params_u, X, c, Φc, erf_c, days, active0, active_u, ℓ0)
+    N = size(X, 2)
+    maxlag = length(params_u)
+    ℓ = ℓ0
+    @inbounds for n₁ in days
+        for k in active0[n₁]
+            (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) = params_u0[k]
+            ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₁], c[i, n₁], c[j, n₁], Φc[i, n₁], Φc[j, n₁],
+                erf_c[i, n₁], erf_c[j, n₁], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+        end
+        for u in 1:min(maxlag, N - n₁)
+            n₂ = n₁ + u
+            for k in active_u[u][n₁]
+                (i, j, r, sqrt_omr2, inv_2omr2, half_log_omr2, P) = params_u[u][k]
+                ℓ += pair_loglikelihood_both(X[i, n₁], X[j, n₂], c[i, n₁], c[j, n₂], Φc[i, n₁], Φc[j, n₂],
+                    erf_c[i, n₁], erf_c[j, n₂], r, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+            end
+        end
+    end
+    return ℓ
+end
+
+# Sum of loglikelihoods of two standard latent values in both orders (to symmetrize `norm_cdf_2d_vfast`).
+# `erf_c₁ = erf(c₁ / √2)`, `erf_c₂` likewise, and `P = _bivariate_cdf_constants(ρ)`.
+@inline function pair_loglikelihood_both(z₁, z₂, c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, ρ, sqrt_omr2, inv_2omr2, half_log_omr2, P)
+    isnan(z₁) && isnan(z₂) && return zero(ρ)
+    Φ₂_12 = _norm_cdf_2d(c₁, c₂, erf_c₂, P)
+    Φ₂_21 = _norm_cdf_2d(c₂, c₁, erf_c₁, P)
+    if isnan(z₁)
+        return 2 * logcdf(Normal(), (c₁ - ρ * z₂) / sqrt_omr2) -
+               log(clamp(Φc₁ - Φ₂_12, 1e-10, 0.9999)) -
+               log(clamp(Φc₁ - Φ₂_21, 1e-10, 0.9999))
+    elseif isnan(z₂)
+        return 2 * logcdf(Normal(), (c₂ - ρ * z₁) / sqrt_omr2) -
+               log(clamp(Φc₂ - Φ₂_12, 1e-10, 0.9999)) -
+               log(clamp(Φc₂ - Φ₂_21, 1e-10, 0.9999))
+    end
+    both_wet_12 = 1 - Φc₁ - Φc₂ + Φ₂_12
+    both_wet_21 = 1 - Φc₂ - Φc₁ + Φ₂_21
+    return 2 * (-log(2π) - half_log_omr2 - (z₁^2 + z₂^2 - 2ρ * z₁ * z₂) * inv_2omr2) -
+           log(clamp(both_wet_12, 1e-10, 0.9999)) -
+           log(clamp(both_wet_21, 1e-10, 0.9999))
+end
+
+# Loglikelihood of two standard latent values of correlation `ρ`, each censored below its
+# threshold where `NaN`, given which of the two are wet.
+function pair_loglikelihood(z₁, z₂, c₁, c₂, ρ)
+    isnan(z₁) && isnan(z₂) && return zero(ρ)
+    Φ₂ = norm_cdf_2d_vfast(c₁, c₂, ρ)
+    if isnan(z₁)
+        return logcdf(Normal(), (c₁ - ρ * z₂) / sqrt(1 - ρ^2)) - log(clamp(cdf(Normal(), c₁) - Φ₂, 1e-10, 0.9999))
+    elseif isnan(z₂)
+        return logcdf(Normal(), (c₂ - ρ * z₁) / sqrt(1 - ρ^2)) - log(clamp(cdf(Normal(), c₂) - Φ₂, 1e-10, 0.9999))
+    end
+    both_wet = 1 - cdf(Normal(), c₁) - cdf(Normal(), c₂) + Φ₂
+    return -log(2π) - log(1 - ρ^2) / 2 - (z₁^2 + z₂^2 - 2ρ * z₁ * z₂) / (2(1 - ρ^2)) - log(clamp(both_wet, 1e-10, 0.9999))
+end
+
+"""
+    fit_covariance(X, threshold, distances, θ0; lower, upper, maxiters) -> GneitingMatern
+
+The `GneitingMatern` correlation, `σ² = 1`, maximizing [`pairwise_loglikelihood`](@ref).
+
+`θ0`, `lower` and `upper` are `[c, a, α, β, δ, ν]`; LBFGS with a backtracking line search within
+the bounds. The thresholds are clamped to `[-6, 6]`, so that a dry probability of 0 or 1 leaves
+the likelihood finite.
+"""
+function fit_covariance(X, threshold, distances, θ0; lower, upper, maxiters)
+    c = clamp.(threshold, -6, 6)
+    Φc = cdf.(Normal(), c)
+    erf_c = erf.(c ./ sqrt(2))
+    maxlag = 10
+    pairs_u0, pairs_u = _near_pairs(distances, 2maximum(distances) / 3)
+    active_indices = _active_pair_indices(X, pairs_u0, pairs_u, maxlag)
+    loss(θ, _) = -_pairwise_loglikelihood_precomputed(
+        GneitingMatern(1.0, θ...), X, c, Φc, erf_c, pairs_u0, pairs_u; maxlag, active_indices)
+    problem = OptimizationProblem(OptimizationFunction(loss, AutoForwardDiff()), θ0; lb=lower, ub=upper)
+    sol = solve(problem, LBFGS(linesearch=BackTracking()); maxiters, reltol=1e-12)
+    return GneitingMatern(1.0, sol.u...)
+end

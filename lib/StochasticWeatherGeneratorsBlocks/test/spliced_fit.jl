@@ -1,7 +1,7 @@
 # Fits of the spliced amounts: the mirror of the paper code (rain_margins.jl), the Seasonal tail and the Rain block.
 
 # the objective and solver of `fit_egpd` of the paper code, written out with the pieces of SPSM it uses
-function paper_fit_egpd(y, t, θ0, T; maxiters, penalty = 0.1)
+function paper_fit_egpd(y, t, θ0, T; maxiters, penalty = 0.1, reference = θ0, shrinkage = 0.0)
     family = B.egpd_family(T, (length(θ0) ÷ 3 - 1) ÷ 2)
     design = SPSM.PeriodicDesign(family.spec, 1:T)
     groups = SPSM.group_by_time(t, T)
@@ -9,15 +9,42 @@ function paper_fit_egpd(y, t, θ0, T; maxiters, penalty = 0.1)
     w = length.(groups) ./ max(length(y), 1)
     Xκ = design.designs[SPSM.blockindex(family.spec, :κ)]
     ηκ = Vector{float(eltype(θ0))}(undef, size(Xκ, 1))
-    loss(θ, _) = nll(θ) + B._κ_penalty(ηκ, Xκ, SPSM.coefs(family.spec, θ, :κ), w, penalty)
+    loss(θ, _) = nll(θ) + B._κ_penalty(ηκ, Xκ, SPSM.coefs(family.spec, θ, :κ), w, penalty) +
+                 sum(shrinkage .* abs2.(θ .- reference))
     return SPSM.fit_loss_optim(loss, y, θ0; solver = NelderMead(), adtype = NoAD(), solve_kwargs = (; maxiters))
 end
 
-# the least squares fit of the paper code for the probability of the small amounts
+# the least squares fit of the earlier paper code for the probability of the small amounts
 function paper_small_probability(r, t, T, degree, b)
     p = [count(i -> r[i] <= b, days) / length(days) for days in SPSM.group_by_time(t, T)]
     keep = findall(x -> 0 < x < 1, p)
     return SPSM.design_matrix(SPSM.TrigBasis(T, degree), keep) \ B.logit.(p[keep])
+end
+
+# `fit_small_rain_probability` of the paper code (d025421), verbatim
+function paper_small_rain_probability(r, t, T, degree; b, reference = zeros(2degree + 1), shrinkage = 0.0)
+    trials, small = zeros(T), zeros(T)
+    for (rᵢ, tᵢ) in zip(r, t)
+        trials[tᵢ] += 1
+        small[tᵢ] += rᵢ ≤ b
+    end
+    days = findall(>(0), trials)
+    X, m, c = SPSM.design_matrix(SPSM.TrigBasis(T, degree), days), trials[days], small[days]
+    objective(θ) = sum(m .* B.log1pexp.(X * θ) .- c .* (X * θ)) + shrinkage * sum(abs2, θ .- reference)
+    θ = float.(collect(reference))
+    for _ in 1:200
+        p = B.logistic.(X * θ)
+        gradient = X' * (m .* p .- c) .+ 2shrinkage .* (θ .- reference)
+        hessian = X' * (X .* (m .* p .* (1 .- p))) + (2shrinkage + 1e-10) * I
+        Δ = hessian \ gradient
+        step, current = 1.0, objective(θ)
+        while objective(θ .- step .* Δ) > current && step > 1e-12
+            step /= 2
+        end
+        θ .-= step .* Δ
+        maximum(abs, step .* Δ) < 1e-10 && break
+    end
+    return θ
 end
 
 # excesses of an EGPD with constant parameters seen on random days
@@ -57,6 +84,20 @@ end
         coef, info = B._fit_tail(spec, y, t, θ0, T; maxiters = 5000, solver = nothing)
         @test coef == ref.u && info.iterations == ref.stats.iterations && info.converged
         @test info.iterations < 5000
+        # the shrinkage toward a reference, a number or one weight per coefficient, and through the tail of a spec
+        θ1 = [0.0, 0.1, 0.0, log(5.0), 0.0, 0.0, B.logit(0.8), 0.0, 0.0]
+        refθ = [0.1, 0.0, 0.0, log(4.0), 0.0, 0.0, B.logit(0.3), 0.0, 0.0]
+        wts = [fill(1.0, 7); fill(11.0, 2)]
+        for λ in (wts, 1.0)
+            pref = paper_fit_egpd(y, t, θ1, T; maxiters = 5000, reference = refθ, shrinkage = λ)
+            @test pref.stats.iterations < 5000
+            @test B.fit_egpd(y, t, θ1, T; maxiters = 5000, solver = NelderMead(), reference = refθ, shrinkage = λ) == pref.u
+        end
+        spec1 = Seasonal(EGPD; season = 1, solver = NelderMead(), maxiters = 5000, pooled_maxiters = 100, shrinkage = 1.0,
+            harmonic_shrinkage = (ξ = 10.0,), additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1))
+        @test B._shrinkage_weights(spec1) == wts
+        @test first(B._fit_tail(spec1, y, t, θ1, T; maxiters = 5000, solver = nothing, shrink = B._Shrinkage(wts, refθ))) ==
+              paper_fit_egpd(y, t, θ1, T; maxiters = 5000, reference = refθ, shrinkage = wts).u
         # the objective of the SmoothDistribution is the average, so the tolerance of the stop rule follows the scale
         mean_scale = B._fit_tail(Seasonal(EGPD; season = 0, solver = NelderMead(), tolerance_scale = :mean,
             additional_loss = CurveTarget(:κ)), y, t, θ0, T; maxiters = 5000, solver = nothing)
@@ -104,27 +145,45 @@ end
         c = B._fit_weight(LogitLeastSquares(), r, t, T, 1; at = 1.0)
         @test length(c) == 3
         @test c == paper_small_probability(r, t, T, 1, 1.0)
-        @test B.fit_small_rain_probability(r, t, T, 1; b = 1.0) == c
-        # the logistic curve follows the true one
+        # the paper code's fit is the maximum likelihood, by Newton's method
+        cm = B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0)
+        @test cm == paper_small_rain_probability(r, t, T, 1; b = 1.0)
+        @test B.fit_small_rain_probability(r, t, T, 1; b = 1.0) == cm
+        # both logistic curves follow the true one
         X = SPSM.design_matrix(SPSM.TrigBasis(T, 1), 1:T)
-        @test maximum(abs, B.logistic.(X * c) .- p.(1:T)) < 0.1
-        # the maximum likelihood fit is close to it and is the Bernoulli fit by hand
-        cm = B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, solver = LBFGS())
+        @test maximum(abs, B.logistic.(X * c) .- p.(1:T)) < 0.1 && maximum(abs, B.logistic.(X * cm) .- p.(1:T)) < 0.1
+        # the score vanishes there (to the roundoff of the objective, where the line search of the paper stops), the
+        # Bernoulli fit of SPSM finds it too, and so does Newton from another start
+        Xt, y = SPSM.design_matrix(SPSM.TrigBasis(T, 1), t), Float64.(r .<= 1.0)
+        @test maximum(abs, Xt' * (B.logistic.(Xt * cm) .- y)) < 1e-5
         m0 = SPSM.SmoothDistribution(Bernoulli, T; K = 1, season = 1, init = c)
-        byhand = B._first(SPSM.fit_mle(m0, Float64.(r .<= 1.0); n2t = t, solver = LBFGS()))
-        @test cm ≈ vec(SPSM.column(byhand.family.spec, SPSM.coef(byhand), 1)) rtol = 1e-10
-        @test maximum(abs, B.logistic.(X * cm) .- p.(1:T)) < 0.1
-        # no period with amounts on both sides: a constant, with a warning
-        for (rr, expected) in ((fill(0.5, 50), 1 - 1e-6), (fill(2.0, 50), 1e-6))
+        byhand = B._first(SPSM.fit_mle(m0, y; n2t = t, solver = LBFGS()))
+        @test cm ≈ vec(SPSM.column(byhand.family.spec, SPSM.coef(byhand), 1)) rtol = 1e-5
+        @test B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = c) ≈ cm rtol = 1e-9
+        # the shrinkage: the penalized score vanishes, the fit moves toward the reference, and a huge weight keeps it
+        ref = [0.3, -0.2, 0.1]
+        for λ in (0.5, 50.0)
+            cs = B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = ref, shrinkage = λ)
+            @test cs == paper_small_rain_probability(r, t, T, 1; b = 1.0, reference = ref, shrinkage = λ)
+            @test maximum(abs, Xt' * (B.logistic.(Xt * cs) .- y) .+ 2λ .* (cs .- ref)) < 1e-5
+            @test sum(abs2, cs .- ref) < sum(abs2, cm .- ref)
+        end
+        @test B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = ref, shrinkage = 1e12) ≈ ref atol = 1e-8
+        # no period with amounts on both sides: a constant with a warning by least squares; by maximum likelihood the
+        # maximum is at infinity, and Newton's steps stop at a probability of 0 or 1
+        for (rr, expected) in ((fill(0.5, 50), 1.0), (fill(2.0, 50), 0.0))
             tt = rand(rng, 1:T, 50)
             cc = @test_logs (:warn, r"constant") B._fit_weight(LogitLeastSquares(), rr, tt, T, 2; at = 1.0)
-            @test cc == [B.logit(expected); zeros(4)]
-            cm2 = @test_logs (:warn, r"constant") B._fit_weight(MaximumLikelihood(), rr, tt, T, 2; at = 1.0, solver = LBFGS())
-            @test cm2 == cc                                       # the maximum is at infinity: the constant is kept
+            @test cc == [B.logit(clamp(expected, 1e-6, 1 - 1e-6)); zeros(4)]
+            cm2 = @test_logs B._fit_weight(MaximumLikelihood(), rr, tt, T, 2; at = 1.0)
+            @test all(isfinite, cm2) && cm2 == paper_small_rain_probability(rr, tt, T, 2; b = 1.0)
+            @test maximum(abs, B.logistic.(SPSM.design_matrix(SPSM.TrigBasis(T, 2), tt) * cm2) .- expected) < 1e-8
         end
         # no amount at all
         c0 = @test_logs (:warn, r"constant") B._fit_weight(LogitLeastSquares(), Float64[], Int[], T, 1; at = 1.0)
         @test c0 == [0.0; zeros(2)]
+        @test B._fit_weight(MaximumLikelihood(), Float64[], Int[], T, 1; at = 1.0) == zeros(3)
+        @test B._fit_weight(MaximumLikelihood(), Float64[], Int[], T, 1; at = 1.0, reference = ref, shrinkage = 2.0) == ref
         # fewer usable days than coefficients still gives a least-squares fit
         c3 = B._fit_weight(LogitLeastSquares(), [0.5, 2.0, 0.5, 0.5, 2.0, 2.0], [10, 10, 20, 20, 30, 30], T, 2; at = 1.0)
         @test length(c3) == 5 && all(isfinite, c3)

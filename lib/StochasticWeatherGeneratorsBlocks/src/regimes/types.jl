@@ -60,7 +60,7 @@ end
 
 """
     Regimes(; K = 4, season = 1, init = SliceEM(...), em = (...), order_by = :wetness, criterion = BIC(),
-            estimator = BaumWelch(), ref_station = 1, additional_loss = nothing, emission = nothing)
+            estimator = BaumWelch(), ref_station = 1, additional_loss = nothing, emission = nothing, starts = 1)
     Regimes(hmm, path; stations = nothing)
     Regimes(frozen::FrozenRegimes)
     Regimes(g::FittedGenerator)
@@ -71,7 +71,8 @@ Regime source learned from the rain occurrence by a periodic HMM with `K` regime
 `z` column, or `(dates, z)`); `Regimes(g)` freezes the regimes of a fitted generator.
 `init` is a `SliceEM`, a `SmoothARPeriodicHMM` or, with `emission = Spatial()`, a `SmoothARPeriodicHMMSpatial`; `em`
 holds `maxiter`, `tol` and `robust`. `emission = nothing` makes the stations independent given the regime, and a
-[`Spatial`](@ref) ties them by a latent Gaussian field.
+[`Spatial`](@ref) ties them by a latent Gaussian field. With `starts > 1` and a `SliceEM` init, the HMM with independent
+stations is fitted from `starts` random starts and the one of largest loglikelihood is kept.
 """
 struct Regimes{KT,I,E,P,S} <: SWGC.AbstractRegimeSource
     K::KT
@@ -84,10 +85,13 @@ struct Regimes{KT,I,E,P,S} <: SWGC.AbstractRegimeSource
     ref_station::Int
     additional_loss::P
     emission::S
+    starts::Int
 end
 
 Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss) =
-    Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss, nothing)
+    Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss, nothing, 1)
+Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss, emission) =
+    Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss, emission, 1)
 
 const _EM_DEFAULT = (maxiter = 10_000, tol = 1e-3, robust = true)
 
@@ -116,7 +120,8 @@ function _check_em(em, default = _EM_DEFAULT)
 end
 
 function Regimes(; K = 4, season = 1, init = _default_init(), em = _EM_DEFAULT, order_by = :wetness,
-        criterion = BIC(), estimator = BaumWelch(), ref_station = 1, additional_loss = nothing, emission = nothing)
+        criterion = BIC(), estimator = BaumWelch(), ref_station = 1, additional_loss = nothing, emission = nothing,
+        starts = 1)
     K = _check_K(K)
     season = _check_season(season, "Regimes")
     (emission === nothing || emission isa Spatial) || throw(ArgumentError(
@@ -134,8 +139,12 @@ function Regimes(; K = 4, season = 1, init = _default_init(), em = _EM_DEFAULT, 
     estimator isa BaumWelch || not_available("Regimes(estimator = $(repr(estimator)))")
     (ref_station isa Integer && ref_station >= 1) ||
         throw(ArgumentError("ref_station must be a station index of at least 1, got $(repr(ref_station))"))
+    (starts isa Integer && !(starts isa Bool) && starts >= 1) ||
+        throw(ArgumentError("starts must be an integer of at least 1, got $(repr(starts))"))
+    starts > 1 && !_is_sliceem(init) && throw(ArgumentError(
+        "starts = $starts needs a SliceEM init: a given $(nameof(typeof(init))) is a single start"))
     return Regimes(K, season, init, _check_em(em), order_by, criterion, estimator, Int(ref_station), additional_loss,
-        emission)
+        emission, Int(starts))
 end
 
 # ---------------------------------------------------------------- frozen regimes

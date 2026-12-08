@@ -37,7 +37,7 @@ version 1 is removed.
   `SeasonalProbability`, `LogitLeastSquares`, `MaximumLikelihood`, `CurveTarget`, `EGPD` and `Spatial`, with `Uniform`
   from Distributions. Requires Blocks 1.1.
 - [`StochasticWeatherGeneratorsSpaceTime`](lib/StochasticWeatherGeneratorsSpaceTime) (`ConditionalField`,
-  `PairwiseCensored`, `GneitingMatern`) is not a dependency of this package: load it next to it with
+  `PairwiseCensored`, `GneitingMatern`, `ForwardSampler`, `GibbsSampler`) is not a dependency of this package: load it next to it with
   `using StochasticWeatherGenerators, StochasticWeatherGeneratorsSpaceTime`. It keeps the nonlinear solvers and the
   Bessel functions out of the load time of `using StochasticWeatherGenerators`. It is in the CI and TagBot matrices, and in
   the test and documentation environments.

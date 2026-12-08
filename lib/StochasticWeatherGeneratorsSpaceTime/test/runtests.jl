@@ -2,9 +2,9 @@ using StochasticWeatherGeneratorsSpaceTime
 using StochasticWeatherGeneratorsBlocks
 using Test, Dates, Random, Statistics, LinearAlgebra
 using Distributions
-using SpecialFunctions: gamma
+using SpecialFunctions: erf, gamma
 using OptimizationOptimJL: LBFGS, NelderMead
-import Aqua, CSV, ForwardDiff, JSON
+import Aqua, CSV, ForwardDiff, JSON, LineSearches
 import Optimization
 import SmoothPeriodicStatsModels as SPSM
 import StochasticWeatherGeneratorsBlocks as Blocks

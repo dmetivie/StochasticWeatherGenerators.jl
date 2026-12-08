@@ -7,7 +7,14 @@
     @testset "PairwiseCensored" begin
         e = PairwiseCensored()
         @test e.maxdist === 2 // 3 && e.maxlag == 10 && e.σ² == 1.0 && e.threshold_clamp == 6.0 && e.maxiters == 100
-        @test e.nchunks == 16 && e.solver === nothing && e.adtype === nothing && e.given === :occurrence
+        @test e.nchunks == 16 && e.solver === nothing && e.adtype === nothing && e.given === :occurrence && e.reltol === 1e-12
+        @test PairwiseCensored(reltol = nothing).reltol === nothing && PairwiseCensored(reltol = 1).reltol === 1.0
+        @test PairwiseCensored(reltol = 1f-6).reltol === Float64(1f-6)
+        # the codepaper's solver, or the error that asks for OptimizationOptimJL
+        s = ST.default_covariance_solver()
+        @test s isa LBFGS && s.linesearch! isa LineSearches.BackTracking && s == ST.default_covariance_solver()
+        err = try ST._default_covariance_solver(nothing) catch ex ex end
+        @test err isa ArgumentError && occursin("OptimizationOptimJL", err.msg)
         @test e.start == [280.0, 2 / 3, 1.0, 0.5, 0.1, 0.5] && e.lower == [200.0, 0.1, 0.0, 0.0, 0.0, 0.1]
         @test e.upper == [1000.0, 10.0, 1.0, 1.0, 10.0, 10.0]
         # the defaults are copies
@@ -21,17 +28,31 @@
         for kw in (:maxdist => 0, :maxdist => -1 // 2, :maxdist => NaN, :maxdist => Inf, :maxdist => true, :maxdist => "2/3",
             :maxlag => -1, :maxlag => 1.5, :maxlag => true, :start => [1.0, 2.0], :start => fill(NaN, 6),
             :lower => [300.0, 0.1, 0.0, 0.0, 0.0, 0.1], :upper => [270.0, 10.0, 1.0, 1.0, 10.0, 10.0], :lower => fill(Inf, 6),
-            :σ² => 0, :σ² => -1.0, :threshold_clamp => 0, :maxiters => 0, :nchunks => 0, :given => :regime)
+            :σ² => 0, :σ² => -1.0, :threshold_clamp => 0, :maxiters => 0, :nchunks => 0, :given => :regime,
+            :reltol => 0, :reltol => -1e-12, :reltol => NaN, :reltol => Inf, :reltol => true, :reltol => "1e-12")
             @test_throws ArgumentError PairwiseCensored(; kws(kw)...)
         end
         # start on a bound is allowed (the codepaper's has α = 1 on its upper bound)
         @test PairwiseCensored(start = [200.0, 0.1, 0.0, 0.0, 0.0, 0.1]).start[1] == 200.0
     end
 
+    @testset "the samplers" begin
+        @test ForwardSampler() === ForwardSampler()
+        @test GibbsSampler().sweeps == 3 && GibbsSampler(sweeps = 1).sweeps == 1 && GibbsSampler(2) === GibbsSampler(sweeps = 2)
+        @test GibbsSampler(sweeps = Int32(4)).sweeps === 4
+        for bad in (0, -1, 2.5, true, "3", nothing)
+            @test_throws ArgumentError GibbsSampler(sweeps = bad)
+            @test_throws ArgumentError GibbsSampler(bad)
+        end
+    end
+
     @testset "ConditionalField" begin
         c = ConditionalField()
         @test c.structure === GneitingMatern && c.lag == 10 && c.estimator == PairwiseCensored() && c.threshold === :pdry
         @test c.ties === :none && c.resolution == 0.1 && c.clamp == 1e-6 && c.distances === nothing
+        @test c.sampler === ForwardSampler() && ConditionalField(truth).sampler === ForwardSampler()
+        @test ConditionalField(sampler = GibbsSampler()).sampler === GibbsSampler(sweeps = 3)
+        @test ConditionalField(truth; sampler = GibbsSampler(sweeps = 1)).sampler === GibbsSampler(1)
         @test ConditionalField(lag = 0).lag == 0 && ConditionalField(ties = :jitter).ties === :jitter
         # a given structure is not fitted
         f = ConditionalField(truth)
@@ -41,7 +62,8 @@
         for kw in (:lag => -1, :lag => 2.5, :ties => :rank, :threshold => :pwet, :resolution => 0, :resolution => NaN,
             :clamp => 0, :clamp => 0.5, :clamp => -1e-6, :estimator => nothing, :estimator => LBFGS(), :distances => [1.0 2.0],
             :distances => [0.0 1.0; 2.0 0.0], :distances => [1.0 0.0; 0.0 0.0], :distances => [0.0 NaN; NaN 0.0],
-            :distances => [0.0 -1.0; -1.0 0.0], :distances => "far")
+            :distances => [0.0 -1.0; -1.0 0.0], :distances => "far", :sampler => :gibbs, :sampler => GibbsSampler,
+            :sampler => nothing, :sampler => 3)
             @test_throws ArgumentError ConditionalField(; kws(kw)...)
         end
         @test_throws ArgumentError ConditionalField(Float64)
@@ -72,13 +94,28 @@
         @test sprint(show, PairwiseCensored(maxdist = 0.5, maxiters = 5, solver = LBFGS())) ==
               "PairwiseCensored(maxdist = 0.5, maxiters = 5, solver = LBFGS())"
         @test sprint(show, PairwiseCensored(solver = LBFGS(m = 3))) == "PairwiseCensored(solver = #= LBFGS(…) =# nothing)"
+        @test sprint(show, PairwiseCensored(reltol = nothing)) == "PairwiseCensored(reltol = nothing)"
+        @test sprint(show, PairwiseCensored(reltol = 1e-8, maxiters = 5)) == "PairwiseCensored(maxiters = 5, reltol = 1.0e-8)"
+        @test PairwiseCensored(reltol = nothing) != PairwiseCensored() && hash(PairwiseCensored(reltol = nothing)) != hash(PairwiseCensored())
         @test sprint(show, ConditionalField(lag = 3, resolution = 0.5, clamp = 1e-3)) ==
               "ConditionalField(GneitingMatern; lag = 3, resolution = 0.5, clamp = 0.001)"
+        # the sampler, printed when it is not the forward one
+        g = ConditionalField(sampler = GibbsSampler())
+        @test g == ConditionalField(sampler = GibbsSampler(3)) && hash(g) == hash(ConditionalField(sampler = GibbsSampler(3)))
+        @test g != ConditionalField() && g != ConditionalField(sampler = GibbsSampler(sweeps = 4))
+        @test hash(g) != hash(ConditionalField(sampler = GibbsSampler(sweeps = 4)))
+        @test sprint(show, g) == "ConditionalField(GneitingMatern; sampler = GibbsSampler())"
+        @test sprint(show, ConditionalField(truth; lag = 2, sampler = GibbsSampler(sweeps = 5))) ==
+              "ConditionalField(GneitingMatern(1.0, 100.0, 0.8, 0.9, 0.7, 0.5, 0.6); lag = 2, sampler = GibbsSampler(sweeps = 5))"
+        @test sprint(show, ConditionalField(sampler = ForwardSampler())) == "ConditionalField(GneitingMatern)"
+        @test sprint(show, ForwardSampler()) == "ForwardSampler()" && sprint(show, GibbsSampler()) == "GibbsSampler()"
         for x in (ConditionalField(), a, ConditionalField(lag = 3, resolution = 0.5, clamp = 1e-3, ties = :jitter),
-            ConditionalField(truth), ConditionalField(truth; distances = h, lag = 2),
+            ConditionalField(truth), ConditionalField(truth; distances = h, lag = 2), g, ForwardSampler(), GibbsSampler(sweeps = 7),
+            ConditionalField(truth; sampler = GibbsSampler(sweeps = 1), ties = :jitter),
             ConditionalField(distances = h, estimator = PairwiseCensored(maxdist = 0.4, maxlag = 5, start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8],
                 lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1], upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], σ² = 2.0, threshold_clamp = 5.0,
-                maxiters = 7, nchunks = 4, solver = NelderMead()), threshold = :pdry), PairwiseCensored(maxdist = 3 // 5))
+                maxiters = 7, nchunks = 4, solver = NelderMead()), threshold = :pdry), PairwiseCensored(maxdist = 3 // 5),
+            PairwiseCensored(reltol = nothing), PairwiseCensored(reltol = 1e-8))
             @test eval(Meta.parse(repr(x))) == x
         end
         # a structure prints with every digit, and with five in the REPL
@@ -164,6 +201,14 @@
         # the stream of the block, when no noise is given
         @test isequal(sim(Xoshiro(8), nothing), U1)
         @test !isequal(sim(Xoshiro(9), nothing), U1)
+        # the Gibbs sampler of the spec, from the stream of the block or the generator given; an injected field is kept
+        simg(rng, noise) = Blocks.simulate_amount_levels!(rng, fill(NaN, D, L), ConditionalField(truth; sampler = GibbsSampler(sweeps = 2)),
+            θ, Blocks.AmountSimData(O, M, pdry[:, w], z[w], n2t[w], noise))
+        Xg = ST.simulate_latent_field_gibbs(Xoshiro(8), truth, h, Y[:, w], pdry[:, w]; lag = 10, sweeps = 2)
+        Ug = simg(Xoshiro(8), nothing)
+        @test all(Ug[s, n] == level(Xg[s, n], pdry[s, n]) for s in 1:D, n in 1:L if Y[s, n]) && all(isnan, Ug[.!Y[:, w]])
+        @test isequal(simg(Xoshiro(1), Xoshiro(8)), Ug) && !isequal(Ug, U1)
+        @test isequal(simg(Xoshiro(1), X), U)
         # the levels are those of rain_amounts: the quantile at the level is the amount
         laws = fill(Gamma(2.0, 3.0), 2, D, 366)
         Rs = ST.rain_amounts(Xs, Y[:, w], z[w], n2t[w], pdry[:, w], laws)
@@ -232,6 +277,14 @@
         Xn = ST.latent_field(cp.R, Y, z, n2t, pd, laws)
         @test θn.copula.structure == ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower,
             upper = est.upper, maxiters = 3, solver = LBFGS()) && θn.copula.structure != θ.copula.structure
+        # an estimator without a solver takes the codepaper's, not the one of the fit, with its own tolerance
+        est0 = PairwiseCensored(maxiters = 3, start = est.start, reltol = 1e-3)
+        θ0 = Blocks.fit_block(Rain(occurrence = Occurrence(from = :data), amount = margins,
+            copula = ConditionalField(GneitingMatern; distances = h, estimator = est0)), ctx(rng = Xoshiro(8)))
+        fitn(solver, reltol) = ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower, upper = est.upper,
+            maxiters = 3, solver, reltol)
+        @test θ0.copula.structure == fitn(ST.default_covariance_solver(), 1e-3)
+        @test θ0.copula.structure != fitn(LBFGS(), 1e-3)
         # the log-likelihood of the block covers the margins and the occurrence only
         @test SWGC.loglikelihood(b, θ) == θ.occurrence.loglik + θ.amount_loglik && Blocks.nparams(b, θ) == θ.occurrence.dof + θ.amount_dof
 
@@ -267,6 +320,17 @@
             @test o3.values.RR == Blocks.simulate_block_noise(b, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2).values.RR
             @test all(isfinite, o3.values.RR) && size(o3.derived[:pdry]) == (D, 60) && all(0 .≤ o3.derived[:pdry] .≤ 1)
             @test all(o3.values.RR[.!o3.derived[:occurrence]] .== 0) && all(o3.values.RR[o3.derived[:occurrence]] .> 0)
+            # the Gibbs sampler: the fitted field is the same, the spec chooses how it is drawn
+            bg = Rain(occurrence = Occurrence(from = :data), amount = margins,
+                copula = ConditionalField(GneitingMatern; ties = :jitter, distances = h, estimator = est, sampler = GibbsSampler(sweeps = 1)))
+            outg = Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2,
+                noise = (occurrence = Y[:, w], amount = Xoshiro(11)))
+            Xgg = ST.simulate_latent_field_gibbs(Xoshiro(11), θ.copula.structure, h, Y[:, w], pw; lag = 10, sweeps = 1)
+            @test outg.values.RR == sim((occurrence = Y[:, w], amount = Xgg)).values.RR && outg.values.RR != Rw
+            @test all(outg.values.RR[.!Y[:, w]] .== 0) && all(outg.values.RR[Y[:, w]] .> 0)
+            og = Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2)
+            @test og.values.RR == Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2).values.RR
+            @test og.derived[:occurrence] == o3.derived[:occurrence] && og.values.RR != o3.values.RR
         end
     end
 end

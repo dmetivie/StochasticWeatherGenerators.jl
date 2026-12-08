@@ -145,6 +145,30 @@
         @test_throws ArgumentError Seasonal(EGPD; pooled_maxiters = 0)
         @test_throws ArgumentError Seasonal(EGPD; tolerance_scale = :total)
         @test_throws ArgumentError Seasonal(EGPD; solve_kwargs = Dict(:a => 1))
+        # the shrinkage toward the pooled fit, which it needs
+        @test s.shrinkage === 0.0 && s.harmonic_shrinkage === (;)
+        sh = Seasonal(EGPD; season = 2, pooled_maxiters = 10, shrinkage = 1, harmonic_shrinkage = (ξ = 10,))
+        @test sh.shrinkage === 1.0 && sh.harmonic_shrinkage === (ξ = 10.0,)
+        @test Seasonal(EGPD; harmonic_shrinkage = (ξ = 0.0,)).harmonic_shrinkage == (ξ = 0.0,)   # no pull: no pooled fit needed
+        for kw in ((shrinkage = 1.0,), (harmonic_shrinkage = (ξ = 1.0,),), (shrinkage = 1e-300,))
+            err = try Seasonal(EGPD; kw...) catch e e end
+            @test err isa ArgumentError && occursin("pooled_maxiters", err.msg)
+        end
+        for kw in ((shrinkage = -1.0,), (shrinkage = NaN,), (shrinkage = Inf,), (shrinkage = true,), (shrinkage = "1",),
+                   (harmonic_shrinkage = (ζ = 1.0,),), (harmonic_shrinkage = (ξ = -1.0,),), (harmonic_shrinkage = (ξ = NaN,),),
+                   (harmonic_shrinkage = [1.0],), (harmonic_shrinkage = (ξ = "1",),))
+            @test_throws ArgumentError Seasonal(EGPD; pooled_maxiters = 10, kw...)
+        end
+        @test sh != Seasonal(EGPD; season = 2, pooled_maxiters = 10, shrinkage = 1) && hash(sh) != hash(Seasonal(EGPD; season = 2))
+        # the weights of the coefficients [κ; σ; ξ], the constant of each first: those of the paper code
+        n = 5
+        @test B._shrinkage_weights(sh) == [fill(1.0, 2n + 1); fill(1.0 + 10.0, n - 1)]
+        @test B._shrinkage_weights(Seasonal(EGPD; season = (κ = 0, σ = 1, ξ = 2), pooled_maxiters = 10, shrinkage = 0.5,
+            harmonic_shrinkage = (σ = 2.0,))) == [0.5, 0.5, 2.5, 2.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+        @test B._shrinkage_weights(Seasonal(EGPD; season = 2)) === nothing
+        @test B._shrinkage_weights(Seasonal(EGPD; harmonic_shrinkage = (ξ = 0.0,))) === nothing
+        @test B._shrinkage_weights(Seasonal(EGPD; season = 1, pooled_maxiters = 10, harmonic_shrinkage = (ξ = 3.0,))) ==
+              [0, 0, 0, 0, 0, 0, 0, 3, 3]
         # a family without a `seasonal_family` declaration says how to add one
         err = try Seasonal(Uniform) catch e e end
         @test err isa ArgumentError && occursin("seasonal_family", err.msg)
@@ -161,12 +185,21 @@
     end
 
     @testset "SeasonalProbability and estimators" begin
-        @test SeasonalProbability().season == 1 && SeasonalProbability().estimator == LogitLeastSquares()
-        @test SeasonalProbability(season = 0, estimator = MaximumLikelihood()).estimator == MaximumLikelihood()
+        @test SeasonalProbability().season == 1 && SeasonalProbability().estimator == MaximumLikelihood()
+        @test SeasonalProbability().shrinkage === 0.0 && SeasonalProbability(shrinkage = 2).shrinkage === 2.0
+        @test SeasonalProbability(season = 0, estimator = LogitLeastSquares()).estimator == LogitLeastSquares()
         @test_throws ArgumentError SeasonalProbability(season = -1)
         @test_throws ArgumentError SeasonalProbability(estimator = :ls)
         @test_throws ArgumentError SeasonalProbability(estimator = Seasonal)
+        for bad in (-1.0, NaN, Inf, true, "1", nothing)
+            @test_throws ArgumentError SeasonalProbability(shrinkage = bad)
+        end
+        # least squares has no shrinkage
+        err = try SeasonalProbability(estimator = LogitLeastSquares(), shrinkage = 1.0) catch e e end
+        @test err isa ArgumentError && occursin("MaximumLikelihood", err.msg)
+        @test SeasonalProbability(estimator = LogitLeastSquares(), shrinkage = 0).shrinkage == 0.0
         @test SeasonalProbability(season = 2) == SeasonalProbability(season = 2) && SeasonalProbability(season = 2) != SeasonalProbability()
+        @test SeasonalProbability(shrinkage = 1.0) != SeasonalProbability() && hash(SeasonalProbability(shrinkage = 1.0)) != hash(SeasonalProbability())
         @test LogitLeastSquares() == LogitLeastSquares() && LogitLeastSquares() != MaximumLikelihood()
     end
 
@@ -210,6 +243,12 @@
             Regimes(K = 3, emission = Spatial()), Regimes(emission = Spatial(R0 = 250.0, QMC_m = 10, tdist = 0.5, maxiter = 3,
                 maxiters_R = 20, tol = 1e-4, QMC_E = 2, robust = true, season = 2)),
             Regimes(K = 2, emission = Spatial(distances = [0.0 1.5; 1.5 0.0])), Spatial(), Spatial(solver = LBFGS()),
+            Regimes(K = 3, starts = 5), Regimes(K = 2:4, starts = 2, emission = nothing),
+            Seasonal(EGPD; season = 2, pooled_maxiters = 50, shrinkage = 1.0, harmonic_shrinkage = (ξ = 10.0,)),
+            Seasonal(EGPD; pooled_maxiters = 50, harmonic_shrinkage = (κ = 0.5, ξ = 2.0)),
+            SeasonalProbability(season = 2, shrinkage = 3.0), SeasonalProbability(estimator = LogitLeastSquares()),
+            Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2, pooled_maxiters = 50, shrinkage = 0.5); at = 1.0,
+                weight = SeasonalProbability(season = 2, shrinkage = 0.5)),
         ]
         for x in specs
             @test roundtrip(x) == x
@@ -217,6 +256,11 @@
         end
         @test repr(Spatial()) == "Spatial()" && repr(Regimes(K = 4, emission = Spatial())) == "Regimes(emission = Spatial())"
         @test repr(Seasonal(EGPD)) == "Seasonal(EGPD)" && repr(CurveTarget(:κ)) == "CurveTarget(:κ)"
+        @test repr(Regimes(starts = 5)) == "Regimes(starts = 5)" && repr(SeasonalProbability(shrinkage = 2.0)) ==
+              "SeasonalProbability(shrinkage = 2.0)"
+        @test repr(SeasonalProbability(estimator = LogitLeastSquares())) == "SeasonalProbability(estimator = LogitLeastSquares())"
+        @test repr(Seasonal(EGPD; pooled_maxiters = 9, shrinkage = 1.0, harmonic_shrinkage = (ξ = 2.0,))) ==
+              "Seasonal(EGPD; pooled_maxiters = 9, shrinkage = 1.0, harmonic_shrinkage = (ξ = 2.0,))"
         @test repr(Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)) == "Spliced(Uniform(0.1, 1.0), Seasonal(EGPD); at = 1.0)"
         # the weight is printed whenever it is not the one the tail implies, and when it is not the default
         @test !occursin("weight", repr(Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)))

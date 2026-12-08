@@ -1,0 +1,36 @@
+{
+  "call": "pairwise_loglikelihood(GneitingMatern(1.0, θ...), X_jit, quantile.(Normal(), pdry), h); fit_covariance(X, threshold, h, COV_START; lower = COV_LOWER, upper = COV_UPPER, maxiters = 100), LBFGS(linesearch = BackTracking()) and reltol = 1e-12",
+  "layout": "parameters are [c, a, α, β, δ, ν] with σ² = 1; short = days 1:365 of X_jit (fixtures/latent.json) with the true pdry, pipeline = X_hat with pdry_hat[:, 1:365] (fixtures/pipeline.json); nchunks = 16 (4 threads)",
+  "nthreads": 4,
+  "points": {
+    "start": [280.0,0.6666666666666666,1.0,0.5,0.1,0.5],
+    "truth": [100.0,0.8,0.9,0.7,0.5,0.6],
+    "interior1": [300.0,1.0,0.7,0.4,0.3,0.8],
+    "interior2": [450.0,2.5,0.9,0.2,0.6,1.5]
+  },
+  "loglikelihood": {
+    "start": 7128.949650540089,
+    "truth": 11677.029283845503,
+    "interior1": -9760.843263369037,
+    "interior2": -228210.9946701342
+  },
+  "bit_identical_to_fixtures": {
+    "start": true,
+    "truth": true,
+    "interior1": true,
+    "interior2": true
+  },
+  "start": [280.0,0.6666666666666666,1.0,0.5,0.1,0.5],
+  "lower": [200.0,0.1,0.0,0.0,0.0,0.1],
+  "upper": [1000.0,10.0,1.0,1.0,10.0,10.0],
+  "maxiters": 100,
+  "reltol": 1.0e-12,
+  "short": {
+    "theta": [200.00000000211554,2.888919509122521,0.6964918403836315,6.396760687905067e-17,9.999999935766736,0.27358894052678234],
+    "loglikelihood": 3411.616324516443
+  },
+  "pipeline": {
+    "theta": [200.00000001637687,3.1586041115493635,0.589311456766714,5.6710763394712526e-12,9.99999999065404,0.23262743988577192],
+    "loglikelihood": -4862.740143951765
+  }
+}

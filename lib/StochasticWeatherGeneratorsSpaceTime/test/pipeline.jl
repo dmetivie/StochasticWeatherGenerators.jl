@@ -7,9 +7,10 @@
     D, N = size(Y)
     T, K = 366, 2
     seeded(s) = (Random.seed!(s); copy(Random.default_rng()))
+    # the margins of the fixtures: the probability of the body by least squares, as in the codepaper then
     margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
         maxiters = 2000, pooled_maxiters = 1000, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)); at = 1.0,
-        weight = SeasonalProbability(season = 2))
+        weight = SeasonalProbability(season = 2, estimator = LogitLeastSquares()))
     caches(laws) = (laws = permutedims(laws, (1, 3, 2)), expmix = nothing, mixtures = nothing)   # K×D×T to K×T×D
     amount_data(; R = R, days = 1:N, pdry = pdry, z = z, laws, amount = margins, θamount = nothing) =
         Blocks.AmountFitData(R, BitMatrix(R .> 0), days, pdry, z, n2t, K, T, amount, θamount, caches(laws))
@@ -90,7 +91,8 @@
         days = 1:365
         pd = fill(NaN, D, N)
         pd[:, days] = pdry_hat[:, days]
-        field = ConditionalField(GneitingMatern; ties = :jitter, distances = h, estimator = PairwiseCensored(solver = LBFGS()))
+        # the fixtures were made with LBFGS() and the solver's own tolerance
+        field = ConditionalField(GneitingMatern; ties = :jitter, distances = h, estimator = PairwiseCensored(solver = LBFGS(), reltol = nothing))
         ctxf(rng) = Blocks.FitContext(cp.wd; name = :RR, z = ẑ, K, past = cp.past, solver = LBFGS(), rng)
         laws_ref = Blocks.rain_distributions(fixmargins(ref), T; a = 0.1, b = 1.0)
         a_ref = amount_data(; days, pdry = pd, z = ẑ, laws = laws_ref)
@@ -110,6 +112,29 @@
             @test isapprox(θ, refθ; rtol = 1e-6, atol = 1e-8)
             @test θf.loglik ≈ S7["covariance"]["loglikelihood"] rtol = 1e-6
             @test θf.npairs == (9, 24) && θf.lag == 10 && θf.distances == h
+        end
+        # the default estimator: the solver and the tolerance of the paper code at d025421
+        S = readfix_d025421("covariance.json")["pipeline"]
+        refd = Float64.(S["theta"])
+        θd = Blocks.fit_amount_dependence(ConditionalField(GneitingMatern; ties = :jitter, distances = h),
+            ctxf(seeded(S7["seed"])), amount_data(; days, pdry = pd, z = ẑ, laws = laws_ref))
+        m = θd.structure
+        θ = [m.c, m.a, m.α, m.β, m.δ, m.ν]
+        @info "E2E covariance fit with the defaults (d025421): largest absolute and relative differences against the codepaper" maximum(abs.(θ .- refd)) maximum(abs.(θ .- refd) ./ abs.(refd))
+        @test isapprox(θ, refd; rtol = 1e-6, atol = 1e-8)
+        @test θd.loglik ≈ S["loglikelihood"] rtol = 1e-8
+    end
+
+    @testset "the Gibbs sampler through a Rain block (G1, d025421)" begin
+        for run in readfix_d025421("gibbs.json")["runs"]
+            w = run["first"]:run["last"]
+            b = Rain(occurrence = Occurrence(from = :data), amount = margins,
+                copula = ConditionalField(truth; distances = h, sampler = GibbsSampler(sweeps = run["sweeps"])))
+            past = w.start == 1 ? cp.past : (RR = Float64.(Y[:, w.start-1:w.start-1]),)
+            out = Blocks.simulate_block_noise(b, truth_params(run["lag"]); dates = cp.dates[w], z = z[w], past,
+                noise = (occurrence = Y[:, w], amount = seeded(run["seed"])), name = :RR, K)
+            @test out.derived[:occurrence] == Y[:, w]
+            @test isapprox(out.values.RR, fixarray(run["R"]); rtol = 1e-12)
         end
     end
 end

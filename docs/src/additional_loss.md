@@ -86,4 +86,4 @@ prior(phi, θ, p) = sum(abs2, θ) / (2 * 2.0^2)
 RegimeHMM(TX = Temperature(additional_loss = prior))
 ```
 
-A covariate GLM or GAM needs the covariates of a later release, and shrinking cells towards each other needs a joint fit: see the [deferred models](models/rain.md#Deferred-models).
+A covariate GLM or GAM needs the covariates of a later release, and shrinking cells towards each other needs a joint fit: see the [deferred models](models/rain.md#Deferred-models). The cells of `Spliced` amounts can already be shrunk towards the fit of their station with the regimes pooled, with the `shrinkage` of `Seasonal` and `SeasonalProbability` (see [the spliced margins](models/rain.md#Spliced-margins)).

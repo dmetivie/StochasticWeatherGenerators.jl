@@ -239,7 +239,7 @@ We will then simulate the `TN` conditionally to the `TX`
 """
 
 @time "Fit TN residuals" θ_ΔT = fit_TN.(data_stations, 1, T; solver) # 1 is the degree
-θ_cor = cor_groupbyTXTN.(data_stations, T; solver)
+θ_cor = cor_groupbyTXTN.(data_stations, T; solver);
 
 #!nb # !!! note
 #!nb #     `fit_TN` returns one `TimeVaryingFit` per hidden state, which carries its own

@@ -11,6 +11,8 @@ the codepaper's (`docs/design/09-stage-c-plan.md` §4).
   and the SHA-256 of every file (decision D41).
 - `make_codepaper.jl`: the driver, steps S0 to S7 of the plan.
 - `fixtures/`: what the driver writes (`-text` in `.gitattributes`, so the bytes survive a checkout).
+- `david_proj_d025421/`, `make_codepaper_d025421.jl`, `fixtures_d025421/`: the model files of the codepaper at d025421,
+  and the supplementary fixtures of what changed since (below).
 
 ## Environment
 
@@ -114,3 +116,26 @@ are marked `SWG`.
   the true regimes on about 79 % of the days (`agreement_with_truth`).
 - The active-pair `gaussian_field.jl` and the committed one of 1f782e0 agree bitwise on `pairwise_loglikelihood` and
   on the short `fit_covariance` (`bit_identical_to_1f782e0` in `covariance.json`).
+
+## Supplementary fixtures of d025421
+
+The codepaper changed after the snapshot of `david_proj/` (see `david_proj_d025421/SNAPSHOT.md`). `fixtures/` stays as
+it is; the parts that changed are checked against `fixtures_d025421/`, which `make_codepaper_d025421.jl` writes from the
+d025421 files on the data and intermediate arrays of `fixtures/`:
+
+```sh
+julia --threads=4 --project=test/reference/codepaper/david_proj test/reference/codepaper/make_codepaper_d025421.jl
+```
+
+It runs in the environment of `david_proj/`, with 4 threads, in about a minute.
+
+| File | Holds |
+|---|---|
+| `margins.json` | `fit_margins` of `fit_real_data.jl` given the true regimes (pooled fit with 5000 iterations, each regime with 10 000 from it, the probability of the body by Newton's method), without shrinkage (`none`) and with `shrinkage = 1`, `ξ_shrinkage = 10` (`tame`); laws at the cells of `margins.json` |
+| `covariance.json` | `pairwise_loglikelihood` at the four points of `fixtures/covariance.json` (bit-identical to them), and `fit_covariance` (`LBFGS(linesearch = BackTracking())`, `reltol = 1e-12`) on days 1:365 of `X_jit` and on `X_hat` of `fixtures/pipeline.json` |
+| `gibbs.json` | `simulate_latent_field_gibbs` on the windows of `sampler.json` (seeds 21, 22, 23; lag 10 or 5; 3 or 1 sweeps), the forward draw that starts the sweeps, and the amounts |
+| `meta.json` | Julia version, thread count, package versions, SHA-256 of the d025421 files and of the inputs read from `fixtures/` |
+| `checksums.json` | SHA-256 of every other fixture |
+
+With the backtracking line search, both covariance fits end at the optimum of `fixtures/` (the same likelihood to
+1e-12); `a`, flat there, differs in its fifth digit.

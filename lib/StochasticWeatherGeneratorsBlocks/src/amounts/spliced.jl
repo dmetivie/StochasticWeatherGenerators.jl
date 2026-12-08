@@ -117,25 +117,28 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
             "station $(stations[s]) has $(length(wet[s])) wet day(s): too few to fit amounts"))
     end
     # the tail fitted to the excesses over `at` of the amounts `r` seen at `t`, those with `above`
-    fit_tail(r, t, above, start, maxiters) =
-        first(_fit_tail(tail, r[above] .- at, t[above], start, T; maxiters, solver))
-    pooled = nothing
-    if tail.pooled_maxiters !== nothing
-        pooled = Matrix{Float64}(undef, D, ntail)
-        Threads.@threads for s in 1:D
-            r, t = RR[s, wet[s]], n2t[wet[s]]
-            pooled[s, :] = fit_tail(r, t, r .> at, init, tail.pooled_maxiters)
-        end
+    fit_tail(r, t, above, start, maxiters; shrink = nothing) =
+        first(_fit_tail(tail, r[above] .- at, t[above], start, T; maxiters, solver, shrink))
+    # the fits of each station over all its regimes: the probability of the body by maximum likelihood, and the tail
+    # with `pooled_maxiters`; each regime starts from them, and is pulled toward them by the shrinkage
+    wpooled = m.weight.estimator isa MaximumLikelihood ? Vector{Vector{Float64}}(undef, D) : nothing
+    pooled = tail.pooled_maxiters === nothing ? nothing : Matrix{Float64}(undef, D, ntail)
+    Threads.@threads for s in 1:D
+        r, t = RR[s, wet[s]], n2t[wet[s]]
+        wpooled === nothing || (wpooled[s] = _fit_weight(m.weight.estimator, r, t, T, m.weight.season; at))
+        pooled === nothing || (pooled[s, :] = fit_tail(r, t, r .> at, init, tail.pooled_maxiters))
     end
     start(s) = pooled === nothing ? init : pooled[s, :]
+    sw = _shrinkage_weights(tail)
+    shrink(s) = sw === nothing ? nothing : _Shrinkage(sw, pooled[s, :])
     cells = [Int[n for n in wet[s] if ctx.z[n] == k] for k in 1:K, s in 1:D]
     weight, tailcoef = zeros(K, D, nw), zeros(K, D, ntail)
     Threads.@threads for I in CartesianIndices((K, D))
         k, s = Tuple(I)
         length(cells[k, s]) < 2 && continue
         r, t = RR[s, cells[k, s]], n2t[cells[k, s]]
-        weight[k, s, :] = _fit_weight(m.weight.estimator, r, t, T, m.weight.season; at, solver)
-        tailcoef[k, s, :] = fit_tail(r, t, r .> at, start(s), tail.maxiters)
+        weight[k, s, :] = _fit_body(m.weight, r, t, T, at, wpooled === nothing ? nothing : wpooled[s])
+        tailcoef[k, s, :] = fit_tail(r, t, r .> at, start(s), tail.maxiters; shrink = shrink(s))
     end
     # a cell with fewer than two wet amounts takes the fit of its station over all regimes (D10)
     fallback = Tuple{Int,Int}[(k, s) for s in 1:D for k in 1:K if length(cells[k, s]) < 2]
@@ -145,7 +148,7 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
               "the amounts of all regimes are used for it"
         if !haskey(allfit, s)
             r, t = RR[s, wet[s]], n2t[wet[s]]
-            allfit[s] = (_fit_weight(m.weight.estimator, r, t, T, m.weight.season; at, solver),
+            allfit[s] = (wpooled === nothing ? _fit_weight(m.weight.estimator, r, t, T, m.weight.season; at) : wpooled[s],
                 pooled === nothing ? fit_tail(r, t, r .> at, init, tail.maxiters) : pooled[s, :])
         end
         weight[k, s, :], tailcoef[k, s, :] = allfit[s]

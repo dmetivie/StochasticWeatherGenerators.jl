@@ -34,6 +34,18 @@
         @test_throws ArgumentError Regimes(criterion = :bic)
         @test_throws ArgumentError Regimes(ref_station = 0)
         @test_throws ArgumentError Regimes(ref_station = 1.0)
+        # the random starts of the HMM with independent stations
+        @test r.starts == 1 && Regimes(starts = 5).starts == 5 && Regimes(starts = Int8(2)).starts === 2
+        for bad in (0, -1, 2.5, true, "5", nothing)
+            @test_throws ArgumentError Regimes(starts = bad)
+        end
+        err = try Regimes(init = hmm, starts = 2) catch e e end
+        @test err isa ArgumentError && occursin("SliceEM", err.msg)
+        @test Regimes(init = hmm, starts = 1).starts == 1
+        @test Regimes(K = 2:3, starts = 3) != Regimes(K = 2:3) && Regimes(starts = 3) == Regimes(starts = 3)
+        # the positional forms of the earlier fields
+        @test Regimes(2, 1, r.init, r.em, :wetness, B.BIC(), B.BaumWelch(), 1, nothing).starts == 1
+        @test Regimes(2, 1, r.init, r.em, :wetness, B.BIC(), B.BaumWelch(), 1, nothing, nothing).starts == 1
     end
 
     @testset "reserved values raise not_available" begin
@@ -210,5 +222,31 @@ end
         @test R.K == R.selection[argmin([s.bic for s in R.selection])].K
         @test all(s -> s.bic ≈ -2 * s.loglikelihood + s.dof * log(N - 1), R.selection)
         @test R.K in (2, 3) && size(R.A) == (R.K, R.K, 366) && length(R.path) == N - 1
+        # the selected K keeps the starts of the spec
+        sel = B._with_selected_K(ProductGenerator(Regimes(K = 2:3, starts = 2); RR = Rain()), R)
+        @test B.product(sel).regimes.K == R.K && B.product(sel).regimes.starts == 2
+    end
+
+    @testset "random starts: the best of several independent fits" begin
+        em = (maxiter = 15, tol = 1e-3, robust = true)
+        init = SPSM.SliceEM([0], 1, 0.8)
+        R1, _ = B.fit_regimes(Regimes(; K = 2, init, em), wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        src3 = Regimes(; K = 2, init, em, starts = 3)
+        R3, _ = B.fit_regimes(src3, wd, (;), :RR => Rain(); seed = 1, solver = LBFGS())
+        # the starts are drawn in turn from the stream of the fit, so the first is the fit of one start
+        Y = Matrix{Bool}(Matrix{Float64}(wd[:RR]) .> 0)
+        Ypast, Yfit = Y[:, 1:1], Y[:, 2:end]
+        n2t = [SWGC.period_index(SWGC.Leap366(), d) for d in dts[2:end]]
+        rng = SWGC.stream(1, :fit, "regimes/K=2")
+        fits = [B._fit_hmm(B._regimes_start(rng, src3, 2, 3, 366, 1, Occurrence(), Yfit, n2t, Ypast), Yfit; n2t,
+            past = (; Y = Ypast), solver = LBFGS(), em...) for _ in 1:3]
+        ℓs = SWGC.loglikelihood.(fits)
+        @test length(unique(ℓs)) > 1    # the starts differ
+        @test R1.loglikelihood ≈ ℓs[1] rtol = 1e-12
+        @test R3.loglikelihood ≈ maximum(ℓs) rtol = 1e-12
+        @test R3.loglikelihood >= R1.loglikelihood
+        best = B._fit_independent(SWGC.stream(1, :fit, "regimes/K=2"), src3, 2, 3, 366, 1, Occurrence(), Yfit, n2t, Ypast;
+            solver = LBFGS())
+        @test B._hmm_coefs(best.model).B ≈ B._hmm_coefs(fits[argmax(ℓs)].model).B rtol = 1e-10
     end
 end

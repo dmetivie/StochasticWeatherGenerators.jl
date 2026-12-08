@@ -147,10 +147,11 @@ Base.show(io::IO, x::MomentMatching) = _show_call(io, "MomentMatching", (),
 Base.show(io::IO, x::TwoStage) = _show_call(io, "TwoStage", (), _changed(x, TwoStage(), (:decode,)))
 
 Base.show(io::IO, x::Seasonal) = _show_call(io, "Seasonal", (x.family,), _changed(x, Seasonal(x.family),
-    (:season, :init, :solver, :adtype, :maxiters, :pooled_maxiters, :tolerance_scale, :solve_kwargs, :additional_loss)))
+    (:season, :init, :solver, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :harmonic_shrinkage, :tolerance_scale,
+     :solve_kwargs, :additional_loss)))
 
 Base.show(io::IO, x::SeasonalProbability) = _show_call(io, "SeasonalProbability", (),
-    _changed(x, SeasonalProbability(), (:season, :estimator)))
+    _changed(x, SeasonalProbability(), (:season, :estimator, :shrinkage)))
 
 function Base.show(io::IO, x::Spliced)
     kws = Pair{Symbol,Any}[:at => x.at]
@@ -167,7 +168,7 @@ Base.show(io::IO, x::Spatial) = _show_call(io, "Spatial", (),
 
 function Base.show(io::IO, x::Regimes)
     kws = _changed(x, Regimes(), (:K, :season, :init, :em, :order_by, :criterion, :estimator, :ref_station,
-        :additional_loss, :emission))
+        :additional_loss, :emission, :starts))
     kws = [kw.first === :init && !_is_sliceem(kw.second) ?
            (:init => _Comment(", init = $(nameof(typeof(kw.second)))(K = $(_hmm_K(kw.second)))")) : kw for kw in kws]
     _show_call(io, "Regimes", (), kws)

@@ -11,7 +11,7 @@ using Distributions
 using LinearAlgebra
 using Random
 using Statistics
-using LogExpFunctions: logistic, logit
+using LogExpFunctions: log1pexp, logistic, logit
 using NearestCorrelationMatrix: nearest_cor, nearest_cor!
 import ADTypes
 using StatsBase: corspearman, cov2cor

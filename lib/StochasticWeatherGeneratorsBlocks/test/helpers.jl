@@ -99,8 +99,14 @@ const CPFIX = normpath(@__DIR__, "..", "..", "..", "test", "reference", "codepap
 
 cpfix(name) = JSON.parsefile(joinpath(CPFIX, name))
 
+# the supplementary fixtures of the codepaper at d025421 (`make_codepaper_d025421.jl`)
+cpfix_d025421(name) = JSON.parsefile(joinpath(CPFIX, "..", "fixtures_d025421", name))
+
 # an array of a fixture, `null` as NaN
 fixarray(d) = reshape(Float64[x === nothing ? NaN : x for x in d["data"]], Tuple(d["size"])...)
+
+# the coefficients `(; p, κ, σ, ξ)` of the margins of a fixture, each K × D × n
+fixmargins(d) = (; (Symbol(k) => fixarray(d[k]) for k in ("p", "κ", "σ", "ξ"))...)
 
 # the synthetic data of the codepaper: 6 stations, the first day is the day before the window
 function codepaper_data()
@@ -123,8 +129,9 @@ function codepaper_data()
 end
 
 # the margins of the paper (§2 of the plan) with the settings of the fixtures: degree 2, 2000 iterations, 1000 pooled
-function codepaper_margins(; maxiters = 2000, pooled_maxiters = 1000, weight = SeasonalProbability(season = 2))
+function codepaper_margins(; maxiters = 2000, pooled_maxiters = 1000,
+        weight = SeasonalProbability(season = 2, estimator = LogitLeastSquares()), shrinkage = 0.0, harmonic_shrinkage = (;))
     return Spliced(Uniform(0.1, 1.0),
         Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters, pooled_maxiters,
-            additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)); at = 1.0, weight)
+            shrinkage, harmonic_shrinkage, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)); at = 1.0, weight)
 end

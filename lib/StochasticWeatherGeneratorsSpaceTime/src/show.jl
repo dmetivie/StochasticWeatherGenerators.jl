@@ -84,6 +84,9 @@ function Base.show(io::IO, c::ConditionalField)
     print(io, ")")
 end
 
+Base.show(io::IO, ::ForwardSampler) = print(io, "ForwardSampler()")
+Base.show(io::IO, s::GibbsSampler) = print(io, "GibbsSampler(", s == GibbsSampler() ? "" : "sweeps = $(s.sweeps)", ")")
+
 # the parameters of the covariance in the order of `GneitingMatern`
 function Base.show(io::IO, m::GneitingMatern)
     print(io, "GneitingMatern(", join(repr.((m.σ², m.c, m.a, m.α, m.β, m.δ, m.ν)), ", "), ")")

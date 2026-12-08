@@ -1,7 +1,8 @@
 # The spatial emission of the learned regimes: stations tied by a latent Gaussian field, with a range per regime.
 #
-# Mirrors david_proj/fit_real_data.jl:53-82 (HMM_Spatial_codepaper 1f782e0 + working tree, snapshot sha256 aa245183…):
-# `dry_probability` and `fit_occurrences`, written for any memory and with the pieces of the engine.
+# Mirrors david_proj/fit_real_data.jl:58-100 (HMM_Spatial_codepaper d025421, sha256 5f55b180…): `dry_probability`,
+# `fit_independent` (`_fit_independent` in fit.jl) and `fit_occurrences`, written for any memory and with the pieces of the
+# engine.
 
 """
     Spatial(; R0 = 500.0, QMC_m = 30, tdist = 0.3, maxiter = 20, maxiters_R = 100, tol = 1e-3, QMC_E = 1,
@@ -83,8 +84,8 @@ end
 """
     fit_occurrences(rng, src::Regimes, sp::Spatial, occ::Occurrence, Y, Ypast, n2t, h, T; solver)
 
-Return `(spatial, independent)`: the spatial HMM of the occurrences `Y` fitted by EM from the HMM with independent
-stations, and that HMM's fit (`nothing` when `src.init` is a spatial HMM).
+Return `(spatial, independent)`: the spatial HMM of the occurrences `Y` fitted by EM from the best of `src.starts` HMMs
+with independent stations, and that HMM's fit (`nothing` when `src.init` is a spatial HMM).
 """
 function fit_occurrences(rng::AbstractRNG, src::Regimes, sp::Spatial, occ::Occurrence, Y::AbstractMatrix{Bool},
         Ypast::AbstractMatrix{Bool}, n2t::AbstractVector{<:Integer}, h::AbstractMatrix, T::Integer; solver)
@@ -101,8 +102,7 @@ function fit_occurrences(rng::AbstractRNG, src::Regimes, sp::Spatial, occ::Occur
         start = _new_spatial_hmm(c.a, c.A, c.B, c.R, T, h; QMC_m = sp.QMC_m, basis_A = m.basis_A, basis_B = m.basis_B,
             basis_R = m.basis_R)
     else
-        init = _regimes_start(rng, src, K, D, T, M, occ, Y, n2t, Ypast)
-        ind = _fit_hmm(init, Y; n2t, past = (; Y = Ypast), solver, src.em..., additional_loss = src.additional_loss)
+        ind = _fit_independent(rng, src, K, D, T, M, occ, Y, n2t, Ypast; solver)
         start = _spatial_start(ind.model, K, T, h, sp, dR)
     end
     spatial = _fit_spatial_hmm(start, Y; n2t, past = (; Y = Ypast), solver = something(sp.solver, solver),

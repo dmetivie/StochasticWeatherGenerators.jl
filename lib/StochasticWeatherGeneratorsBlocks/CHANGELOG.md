@@ -18,12 +18,20 @@
   `amount_dependence(x) == true`.
 - `Unsaved` and `encode_solver`, the placeholder of a solver that is not saved with a generator.
 - Fit and simulation of `Spliced` amounts: one fit per station and regime, the probability of the body by
-  `LogitLeastSquares` or `MaximumLikelihood`, the tail by `Seasonal` from a pooled start (`pooled_maxiters`) or from
+  `MaximumLikelihood` (the default, Newton's method from the fit of the station with the regimes pooled, as the paper
+  code at `d025421`) or `LogitLeastSquares`, the tail by `Seasonal` from a pooled start (`pooled_maxiters`) or from
   `init`, a cell with fewer than two wet amounts taking the fit of its station. `Seasonal(EGPD)` rescales the solver
   tolerances to the sum of the log-likelihood (`tolerance_scale = :sum`), so that its Nelder-Mead fit follows the
   iterations of the paper code. The functions of the paper code `rain_distributions`, `fit_egpd`, `fit_rain_margins`,
   `fit_small_rain_probability` and `MixedUniformEGPD` are in the module, not exported. `marginal` returns the cached
   `SplicedDistribution`.
+- Shrinkage toward the pooled fit of the station, as in the paper code at `d025421`: `Seasonal(…; shrinkage = λ,
+  harmonic_shrinkage = (ξ = w,))` adds `λ‖θ - θ_pooled‖²` to the loss of each regime, `w` more on the harmonics of `ξ`
+  (it needs `pooled_maxiters`), and `SeasonalProbability(shrinkage = λ)` subtracts it from the loglikelihood of the
+  probability of the body. Both are 0 by default, the fit of the paper.
+- `Regimes(starts = n)`: the HMM with independent stations is fitted from `n` random starts of its `SliceEM` init, drawn
+  in turn from the stream of the fit, and the one of largest loglikelihood is kept (also before a `Spatial` emission).
+  The default, 1, is a single start as before.
 - Learned spatial regimes: `Regimes(K; emission = Spatial(…))` fits the HMM with independent stations from `init`, builds
   the spatial HMM from it (initial range `R0`, ranges of the degree of the regimes unless `Spatial(season = …)`) and runs
   the spatial EM with the quasi-Monte-Carlo estimates seeded from the stream of the fit, so that the result does not
@@ -43,7 +51,8 @@
   spatial HMM with its distances and quasi-Monte-Carlo budget). Solvers and automatic-differentiation backends of the
   specs are saved as an `Unsaved("NelderMead()")` placeholder: a loaded generator simulates as usual and refitting it
   throws until the solver is passed again. Distributions of `Uniform`, `EGPD` and `Bernoulli` and a `CurveTarget` are
-  saved as fields; generators saved without the regime emission load with independent stations.
+  saved as fields; generators saved without the regime emission load with independent stations, and those saved without
+  `starts` or the shrinkage load with one start and no shrinkage.
 - Read-outs: `curve(g, v, :κ | :σ | :ξ | :splice; station)` for a spliced amount, `correlation(g, v; lag)` for a dependence
   in time, and `aic`/`aicc`/`bic` refuse a block with a composite likelihood.
 

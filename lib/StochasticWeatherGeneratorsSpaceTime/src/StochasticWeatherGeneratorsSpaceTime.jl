@@ -18,10 +18,10 @@ using Random: Random, AbstractRNG
 using SpecialFunctions: erf, gamma
 using TruncatedMVN: TruncatedMVN, TruncatedMVNormal
 
-export ConditionalField, PairwiseCensored, GneitingMatern
+export ConditionalField, PairwiseCensored, GneitingMatern, ForwardSampler, GibbsSampler
 
-public ConditionalFieldParams, covariance, simulate_latent_field, latent_field, rain_amounts, pairwise_loglikelihood, fit_covariance,
-    norm_cdf_2d_vfast
+public ConditionalFieldParams, covariance, simulate_latent_field, simulate_latent_field_gibbs, latent_field, rain_amounts,
+    pairwise_loglikelihood, fit_covariance, default_covariance_solver, norm_cdf_2d_vfast
 
 include("kernels.jl")
 include("gaussian_field.jl")
