@@ -49,8 +49,12 @@ struct Empirical{S} <: AbstractMargin
     end
 end
 Empirical(standardize::S) where {S} = Empirical{S}(standardize)
-Empirical(; standardize = nothing) =
-    Empirical(standardize === nothing ? nothing : _season_value(standardize, "standardize"; names = (:μ, :σ)))
+function Empirical(; standardize = nothing, kws...)
+    haskey(kws, :shrinkage) && throw(ArgumentError(
+        "an Empirical margin has no fitted curves to shrink; shrinkage is a keyword of Parametric(F; shrinkage = …)"))
+    isempty(kws) || throw(ArgumentError("Empirical takes the keyword standardize only, got $(join(keys(kws), ", "))"))
+    return Empirical(standardize === nothing ? nothing : _season_value(standardize, "standardize"; names = (:μ, :σ)))
+end
 
 # the parameter names of a family with a seasonal_family declaration
 function _family_names(F, what)
@@ -65,32 +69,36 @@ function _family_names(F, what)
 end
 
 """
-    Parametric(F; season = nothing)
+    Parametric(F; season = nothing, shrinkage = 0.0)
 
 The margin of the continuous family `F` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, … any family with a
 SmoothPeriodicStatsModels `seasonal_family`) per site, whose parameters are seasonal curves of each label.
 
 `season` is the season of the parameters (a degree, `Seasons(...)`, `Monthly()`, a basis or a NamedTuple per
-parameter); `nothing` takes the model's.
+parameter); `nothing` takes the model's. `shrinkage = λ` adds `λ‖θ - θ₀‖²` to the fit of each label at a site, with θ
+the coefficients of the label and θ₀ those of the site's fit over all labels, which also starts each label.
 """
 struct Parametric{F,S} <: AbstractMargin
     family::F
     season::S
-    function Parametric{F,S}(family::F, season::S) where {F,S}
+    shrinkage::Float64
+    function Parametric{F,S}(family::F, season::S, shrinkage = 0.0) where {F,S}
         (family isa Type && family <: ContinuousUnivariateDistribution) || throw(ArgumentError(
             "Parametric takes a continuous family such as Normal or Gamma, got $(repr(family)); for an atom at a " *
             "bound, wrap the margin in ZeroInflated(…)"))
         names = _family_names(family, "Parametric($(nameof(family)))")
         season === nothing || _season_value(season, "Parametric($(nameof(family)))"; names)
-        return new{F,S}(family, season)
+        (shrinkage isa Real && !(shrinkage isa Bool) && isfinite(shrinkage) && shrinkage >= 0) || throw(ArgumentError(
+            "shrinkage must be a finite nonnegative number, got $(repr(shrinkage))"))
+        return new{F,S}(family, season, shrinkage + 0.0)    # + 0.0 turns -0.0 into 0.0, so that hash agrees with ==
     end
 end
-Parametric(family::F, season::S) where {F,S} = Parametric{F,S}(family, season)
-function Parametric(family; season = nothing)
+Parametric(family::F, season::S, shrinkage = 0.0) where {F,S} = Parametric{F,S}(family, season, shrinkage)
+function Parametric(family; season = nothing, shrinkage = 0.0)
     F = family isa Union{DataType,UnionAll} ? Base.typename(family).wrapper : family
     F isa Type && F <: ContinuousUnivariateDistribution && season !== nothing &&
         (season = _season_value(season, "Parametric($(nameof(F)))"; names = _family_names(F, "Parametric")))
-    return Parametric(F, season)
+    return Parametric(F, season, shrinkage)
 end
 
 """

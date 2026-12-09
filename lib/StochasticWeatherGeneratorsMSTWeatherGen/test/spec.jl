@@ -23,6 +23,8 @@ end
         @test ZeroInflated(Empirical()).pool == NearestSites() && NearestSites === Blocks.NearestSites
         @test ZeroInflated(Empirical(); pool = nothing).pool === nothing
         @test ZeroInflated(Empirical(), 0.0, nothing).pool == NearestSites()
+        @test Parametric(Normal).shrinkage === 0.0 && Parametric(Normal; shrinkage = 2).shrinkage === 2.0
+        @test Parametric(Normal, nothing).shrinkage === 0.0 && Parametric(Normal, 1, 1e6).shrinkage === 1e6
         @test Window(0).L == 0 && Window(Int8(5)) == Window(5)
         @test MSTWeatherGen(variables = vars, order = 0x02, nodes = Int16(4)).order === 2
         # the seasons of the vocabulary of Blocks are accepted everywhere
@@ -61,6 +63,10 @@ end
         @test hash(ZeroInflated(Empirical())) == hash(ZeroInflated(Empirical(); pool = NearestSites(dry_fraction = 0.8)))
         @test ZeroInflated(Empirical()) != ZeroInflated(Empirical(); pool = nothing)
         @test ZeroInflated(Empirical()) != ZeroInflated(Empirical(); pool = NearestSites(maxdist = 100))
+        @test Parametric(Gamma; shrinkage = -0.0) == Parametric(Gamma) && hash(Parametric(Gamma; shrinkage = -0.0)) ==
+              hash(Parametric(Gamma))
+        @test Parametric(Gamma; shrinkage = 1) != Parametric(Gamma) && hash(Parametric(Gamma; shrinkage = 1)) !=
+              hash(Parametric(Gamma))
         @test hash(Empirical(standardize = 2)) == hash(Empirical(standardize = 2))
         @test MST.LabelPath(collect(p[1]), p[2]) == MST.LabelPath(collect(p[1]), copy(p[2]))
     end
@@ -73,7 +79,10 @@ end
         @test repr(ZeroInflated(Empirical(); pool = nothing)) == "ZeroInflated(Empirical(); pool = nothing)"
         @test repr(ZeroInflated(Empirical(); pool = NearestSites(min_values = 30, maxdist = 50))) ==
               "ZeroInflated(Empirical(); pool = NearestSites(min_values = 30, maxdist = 50.0))"
-        specs = [Empirical(), Empirical(standardize = 2), Empirical(standardize = (μ = 2, σ = 1)), Parametric(Normal),
+        @test repr(Parametric(Gamma; season = 1, shrinkage = 2)) == "Parametric(Gamma; season = 1, shrinkage = 2.0)"
+        @test repr(ZeroInflated(Parametric(Gamma; shrinkage = 0.5); pool = nothing)) ==
+              "ZeroInflated(Parametric(Gamma; shrinkage = 0.5); pool = nothing)"
+        specs = [Parametric(Normal; shrinkage = 1e-3), ZeroInflated(Parametric(Gamma; season = Monthly(), shrinkage = 10.0)),Empirical(), Empirical(standardize = 2), Empirical(standardize = (μ = 2, σ = 1)), Parametric(Normal),
             Parametric(Weibull; season = Monthly()), Parametric(Gamma; season = (α = 0, θ = 2)),
             Parametric(LogNormal; season = SPSM.CyclicBSplineBasis(366, 5)), ZeroInflated(Empirical()),
             ZeroInflated(Parametric(Exponential); lower = 0.5, season = 1), Window(0), Window(15),
@@ -148,6 +157,12 @@ end
             @test occursin("pool must be NearestSites(…) or nothing", message(() -> ZeroInflated(Empirical(); pool = bad)))
         end
         @test occursin("maxdist", message(() -> ZeroInflated(Empirical(); pool = NearestSites(maxdist = 0))))
+        for bad in (-1, -1e-300, NaN, Inf, true, "1", nothing, [1.0])
+            @test occursin("shrinkage must be a finite nonnegative number", message(() -> Parametric(Gamma; shrinkage = bad)))
+        end
+        @test occursin("Parametric(F; shrinkage", message(() -> Empirical(shrinkage = 1.0)))
+        @test occursin("no fitted curves", message(() -> Empirical(standardize = 2, shrinkage = 0.0)))
+        @test occursin("standardize only, got lower", message(() -> Empirical(lower = 0.0)))
         # the positional constructors validate as well
         @test_throws ArgumentError MSTWeatherGen(nothing, 1, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 1, 12)
         @test_throws ArgumentError MSTWeatherGen(nothing, FOUR, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 0, 12)
@@ -155,6 +170,7 @@ end
         @test_throws ArgumentError Parametric(Bernoulli, nothing)
         @test_throws ArgumentError ZeroInflated(Empirical(), Inf, nothing)
         @test_throws ArgumentError ZeroInflated(Empirical(), 0.0, nothing, 50)
+        @test_throws ArgumentError Parametric(Gamma, nothing, -1.0)
     end
 
     @testset "saved specs" begin
@@ -168,6 +184,11 @@ end
         tree = SWGC.to_plain(ZeroInflated(Empirical(); lower = 0.2, pool = nothing))
         delete!(tree["fields"], "pool")
         @test SWGC.from_plain(tree) == ZeroInflated(Empirical(); lower = 0.2)
+        # and one saved before `shrinkage` fits without it
+        @test plain(Parametric(Gamma; season = 2, shrinkage = 3.0)) == Parametric(Gamma; season = 2, shrinkage = 3.0)
+        tree = SWGC.to_plain(Parametric(Gamma; season = 2, shrinkage = 3.0))
+        delete!(tree["fields"], "shrinkage")
+        @test SWGC.from_plain(tree) == Parametric(Gamma; season = 2)
     end
 
     @testset "estimator" begin

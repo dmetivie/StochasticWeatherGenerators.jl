@@ -96,7 +96,8 @@ end
 function fit_margin(p::Parametric, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
     _check_size(Y, lab)
     D = size(Y, 1)
-    body = _parametric_curves(p.family, Matrix{Float64}(Y), lab, something(p.season, season), -Inf, 0.0; solver)
+    body = _parametric_curves(p.family, Matrix{Float64}(Y), lab, something(p.season, season), -Inf, 0.0; solver,
+        shrinkage = p.shrinkage)
     return FittedMargin(p, -Inf, zeros(lab.K, 366, D), fill(-Inf, lab.K, 366, D), body, nothing)
 end
 
@@ -108,7 +109,7 @@ function fit_margin(c::ZeroInflated, Y::AbstractMatrix, lab::Labels; season, dis
         empirical_tables(X, lab, _table_levels(season)...; lower = c.lower, distances, pool = c.pool)
     else
         _parametric_curves(c.margin.family, X, lab, something(c.margin.season, season), c.lower, c.lower; solver,
-            distances, pool = c.pool)
+            distances, pool = c.pool, shrinkage = c.margin.shrinkage)
     end
     return FittedMargin(c, c.lower, p0, quantile.(Normal(), p0), body, nothing)
 end
@@ -168,9 +169,9 @@ end
 
 # the seasonal law of family F of `y - shift` per site, given the labels, on the values above `lower`; with `lower`
 # finite, a dry (level, label) cell adds the values of the nearest sites by the rule of `pool`, each at the period index
-# of its day
+# of its day; `shrinkage` pulls each label toward the fit of the site's own values over all labels
 function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::Float64, shift::Float64; solver,
-        distances = nothing, pool = nothing)
+        distances = nothing, pool = nothing, shrinkage::Float64 = 0.0)
     solver = _solver(solver)
     b = season_basis(season)
     D, N = size(X)
@@ -198,7 +199,14 @@ function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::F
             end
         end
         m0 = _with_starts(SPSM.SmoothDistribution(F, 366; K, season = b), F, y, z, K; all = y[1:own])
-        isempty(y) ? m0 : _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y[1:own])
+        isempty(y) && return m0
+        loss = nothing
+        if shrinkage > 0 && own >= 2
+            θ0 = _site_coefficients(F, b, y[1:own], n2t[1:own], s, solver)
+            m0 = SPSM.SmoothDistribution(m0.family, m0.nT; K, init = [copy(θ0) for _ in 1:K])
+            loss = Blocks._Shrinkage(fill(shrinkage, length(θ0)), θ0)
+        end
+        _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y[1:own], loss)
     end
     first_law = models[1](1; state = 1)
     dists = Array{typeof(first_law),3}(undef, K, 366, D)
@@ -219,20 +227,34 @@ function _pool_levels(b)
     return [findfirst(==(g), groups) for g in key], length(groups)
 end
 
-# the fit of the seasonal law of one site, or the error that names the label whose fit fails: each label alone, from its
-# start in the fit of the site (that of the values `all` for a label with fewer than two values)
-function _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y)
+# the coefficients of the fit of site s over all its labels, on its values `y` at the period indices `n2t`
+function _site_coefficients(F, b, y, n2t, s, solver)
+    m1 = _with_starts(SPSM.SmoothDistribution(F, 366; K = 1, season = b), F, y, ones(Int, length(y)), 1)
+    m = try
+        _model(SPSM.fit_mle(m1, y; n2t, solver))
+    catch e
+        e isa DomainError || rethrow()
+        throw(_fit_error(F, nothing, s, e))
+    end
+    return SPSM.column(m.family.spec, m.ps, 1)
+end
+
+# the fit of the seasonal law of one site, with the additional `loss` of each label, or the error that names the label
+# whose fit fails: each label alone, from its start in the fit of the site (that of the values `all` for a label with
+# fewer than two values, the reference of the shrinkage `loss` when there is one)
+function _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y, loss = nothing)
     try
-        return _model(SPSM.fit_mle(m0, y, SPSM.OneHot(z, K); n2t, solver))
+        return _model(SPSM.fit_mle(m0, y, SPSM.OneHot(z, K); n2t, solver, additional_loss = loss))
     catch e
         e isa DomainError || rethrow()
         k = findfirst(1:K) do k
             sel = z .== k
             any(sel) || return false
-            m1 = _with_starts(SPSM.SmoothDistribution(F, 366; K = 1, season = b), F, y[sel], ones(Int, count(sel)), 1;
-                all)
+            m1 = SPSM.SmoothDistribution(F, 366; K = 1, season = b)
+            m1 = loss === nothing ? _with_starts(m1, F, y[sel], ones(Int, count(sel)), 1; all) :
+                 SPSM.SmoothDistribution(m1.family, m1.nT; K = 1, init = [copy(loss.ref)])
             try
-                _model(SPSM.fit_mle(m1, y[sel]; n2t = n2t[sel], solver))
+                _model(SPSM.fit_mle(m1, y[sel]; n2t = n2t[sel], solver, additional_loss = loss))
                 return false
             catch e1
                 e1 isa DomainError || rethrow()

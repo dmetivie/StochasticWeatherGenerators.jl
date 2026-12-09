@@ -54,8 +54,12 @@ end
 Base.show(io::IO, x::Empirical) =
     _show_call(io, "Empirical", (), x.standardize === nothing ? () : (:standardize => x.standardize,))
 
-Base.show(io::IO, x::Parametric) =
-    _show_call(io, "Parametric", (x.family,), x.season === nothing ? () : (:season => x.season,))
+function Base.show(io::IO, x::Parametric)
+    kws = Pair{Symbol,Any}[]
+    x.season === nothing || push!(kws, :season => x.season)
+    x.shrinkage == 0 || push!(kws, :shrinkage => x.shrinkage)
+    _show_call(io, "Parametric", (x.family,), kws)
+end
 
 function Base.show(io::IO, x::ZeroInflated)
     kws = Pair{Symbol,Any}[]

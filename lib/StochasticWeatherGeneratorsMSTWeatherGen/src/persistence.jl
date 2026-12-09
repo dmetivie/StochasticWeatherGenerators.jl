@@ -47,10 +47,11 @@ SWGC.to_plain(x::Empirical) = SWGC.to_plain(x, (standardize = _encode_season(x.s
 SWGC.from_plain(::Type{Empirical}, f::NamedTuple, v::VersionNumber) =
     Empirical(; standardize = _decode_season(f.standardize))
 
-SWGC.to_plain(x::Parametric) =
-    SWGC.to_plain(x, (family = Blocks.encode_field(x.family), season = _encode_season(x.season)))
-SWGC.from_plain(::Type{Parametric}, f::NamedTuple, v::VersionNumber) =
-    Parametric(Blocks.decode_field(f.family); season = _decode_season(f.season))
+SWGC.to_plain(x::Parametric) = SWGC.to_plain(x,
+    (family = Blocks.encode_field(x.family), season = _encode_season(x.season), shrinkage = x.shrinkage))
+# a file written before `shrinkage` fits without it
+SWGC.from_plain(::Type{Parametric}, f::NamedTuple, v::VersionNumber) = Parametric(Blocks.decode_field(f.family);
+    season = _decode_season(f.season), shrinkage = haskey(f, :shrinkage) ? f.shrinkage : 0.0)
 
 SWGC.to_plain(x::ZeroInflated) =
     SWGC.to_plain(x, (margin = x.margin, lower = x.lower, season = _encode_season(x.season), pool = x.pool))
