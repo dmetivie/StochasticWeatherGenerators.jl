@@ -19,10 +19,14 @@ select_in_range_df(data, start_Date, interval_Date, portion) = sort(findall(df -
 """
 function collect_data_ECA(STAID::Integer, path::String, var::String="RR"; skipto=19, header=18, url=false)
     file = url ? Base.download(string(path, @sprintf("STAID%06.d.txt", STAID))) : joinpath(path, string("ECA_blend_$(lowercase(var))/$(uppercase(var))_", @sprintf("STAID%06.d.txt", STAID)))
-    if isfile(file)
-        return CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
-    else
-        return @warn "STAID $STAID File does not exists $(file)"
+    try
+        if isfile(file)
+            return CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
+        else
+            return @warn "STAID $STAID File does not exists $(file)"
+        end
+    finally
+        url && rm(file; force=true)
     end
 end
 
@@ -158,6 +162,7 @@ end
 Impute missing and show warning for missings.
 It assumes that the first two columns are not numeric.
 - `impute_missing` expects a vector of column name(s) where to impute missing with `Impute.Interpolate` e.g. `impute_missing=[:TX]`.
+  The rows before the first and after the last non-missing value of such a column are dropped; a column with no value throws an `ArgumentError`.
 - `show_warning` in case of missing data. `false` for no column, `true` for all variables columns and for selected columns e.g. `show_warning = [:TX]`.
 """
 function clean_data(df::DataFrame; show_warning=false, impute_missing=[])
@@ -172,11 +177,12 @@ function clean_data(df::DataFrame; show_warning=false, impute_missing=[])
     end
     if length(impute_missing) > 0
         for c in impute_missing
+            # NOTE: Interpolate does not fill the leading and trailing missing values, so the rows outside the first and last non-missing value of `c` are dropped (`dropmissing!` would drop the rows missing in :QQ, etc. too)
+            first_ok = findfirst(!ismissing, df[!, c])
+            first_ok === nothing && throw(ArgumentError("cannot impute the column $c: all its values are missing"))
+            last_ok = findlast(!ismissing, df[!, c])
+            deleteat!(df, vcat(1:first_ok-1, last_ok+1:nrow(df)))
             impute!(df[!, c], Interpolate())
-            # NOTE:  Interpolate does not interpolate first values so I remove row by row (I could use `dropmissing!` but there are plenty of missing in :QQ, etc and I want to keep them)
-            while df[1, c] isa Missing
-                deleteat!(df, 1)
-            end
             disallowmissing!(df, c)
         end
     end

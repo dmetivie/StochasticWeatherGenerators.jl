@@ -126,6 +126,32 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test di.TX[10] ≈ (di.TX[9] + di.TX[11]) / 2
         @test_logs (:warn, "Missing col TX rows [10]") read_stations(INRAE(), [INRAE_FILE]; warn_missing = [:TX])
 
+        # missing values at the ends of an imputed column: the rows outside its first and last value are dropped
+        mktempdir() do dir
+            lines = readlines(INRAE_FILE)
+            first_row = findfirst(startswith("99999001;"), lines)
+            function blank_tx(name, rows)
+                out = copy(lines)
+                for r in rows
+                    fields = split(out[first_row+r-1], ';')
+                    fields[6] = ""
+                    out[first_row+r-1] = join(fields, ';')
+                end
+                path = joinpath(dir, name)
+                write(path, join(out, "\n"))
+                return path
+            end
+            trailing = read_stations(INRAE(), [blank_tx("trailing.csv", 58:60)]; impute = [:TX])
+            @test nrow(trailing) == 57 && trailing.DATE[end] == Date(1990, 2, 26) && !any(ismissing, trailing.TX)
+            @test trailing.TX[10] ≈ (trailing.TX[9] + trailing.TX[11]) / 2
+            both = read_stations(INRAE(), [blank_tx("both.csv", [1, 2, 60])]; impute = [:TX])
+            @test nrow(both) == 57 && both.DATE[1] == Date(1990, 1, 3) && both.DATE[end] == Date(1990, 2, 28)
+            @test !any(ismissing, both.TX) && both.QQ == df.QQ[3:59]
+            untouched = read_stations(INRAE(), [blank_tx("trailing.csv", 60)])   # without `impute` nothing is dropped
+            @test nrow(untouched) == 60 && ismissing(untouched.TX[end])
+            @test occursin("all its values are missing", message(() -> read_stations(INRAE(), [blank_tx("none.csv", 1:60)]; impute = [:TX])))
+        end
+
         # several files are stacked, in the order given
         mktempdir() do dir
             second = joinpath(dir, "INRAE_STATION_SECOND.csv")
