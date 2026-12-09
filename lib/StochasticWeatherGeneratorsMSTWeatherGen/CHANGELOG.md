@@ -87,6 +87,9 @@
   `LatentFactors.maps`, counted by `factor_bytes` and `show`), so every day has the law of its cell. The paper carries
   the state over, which gives the first day of a cell the covariance C_k(0) + W_k (C_k′(0) - C_k(0)) W_kᵀ: about 500
   instead of 1 for the latent rain of Marseille in summer, and three times the observed summer rain there.
+- The simulation adds 1e-8 to the diagonal of C_k(0) before it builds the factors and the maps, so that a covariance
+  singular in floating point (the rain of an almost always dry weather type, two sites at one place) simulates
+  accurately.
 - The tails of `Empirical` hold the mass of the atom: above the largest value, P(Y > y) = (1 - p₀)(1 - F(y)), where
   the R package left out p₀ and made the cdf jump at the data's ends.
 - The logistic tails are fitted to the plotting positions, which always have a solution, and below the smallest value the

@@ -39,6 +39,9 @@ The vignette becomes a tutorial that is not run, or only run very small.
   - At every change of cell (label, node), the latent state of the last M days is moved by the optimal transport
     map between the two cells' laws before the VAR step. This replaces the paper's carry-over (§7a). The latent
     state then has its cell's stationary law every day.
+  - The simulation adds a nugget of 1e-8 to the diagonal of C(0) before it builds the factors and the maps. Without
+    it, the dry type's singular rain covariance gave latent values up to 128 in the full tutorial.
+  - The maps are precomputed in the fit, for every change of cell the transitions allow.
   - Dry cells borrow values from their nearest sites: `NearestSites(; min_values = 50, dry_fraction = 0.8,
     maxdist = Inf)`, shared with the Blocks amount parts.
     - It is MSTWeatherGen's default, for `Empirical` and `Parametric` margins.

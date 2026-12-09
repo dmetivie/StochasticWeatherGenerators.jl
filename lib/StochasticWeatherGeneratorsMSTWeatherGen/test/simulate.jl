@@ -110,6 +110,24 @@ lagcov(Z, u) = (N = size(Z, 2); Z[:, u+1:N] * transpose(Z[:, 1:N-u]) / (N - u))
         end
     end
 
+    @testset "a covariance singular in floating point" begin
+        # two sites at one place make C(0) singular; with switches of label every few days, the field stays standard
+        # Gaussian and the two sites move together
+        hs = [0.0 0.0 15.0; 0.0 0.0 15.0; 15.0 15.0 0.0]
+        lab = MST.labels((dts[1:34], [fill(2, 30); fill(1, 4)]), dts[1:34])
+        R = MST.fitted_regimes(Window(30), lab)
+        z = repeat([fill(1, 7); fill(2, 5)], 2000)
+        tt = fill(10, length(z))
+        @test rank(ST.lag_covariances(MultivariateGneitingMatern(θ1), hs, 0)[1]) == 4
+        for M in (1, 2)
+            F = MST._with_cells(MST.latent_factors(cov, R, hs, M, 12), cov, hs, z, tt)
+            Z = MST.simulate_latent!(Xoshiro(M), Matrix{Float64}(undef, 6, length(z)), F, z, tt)
+            @test all(isfinite, Z) && maximum(abs, Z) < 6
+            @test maximum(abs, diag(lagcov(Z, 0)) .- 1) < 0.05
+            @test maximum(abs, Z[1, :] - Z[2, :]) < 1e-3 && maximum(abs, Z[4, :] - Z[5, :]) < 1e-3
+        end
+    end
+
     @testset "segments shorter than the order" begin
         z = repeat([1, 2], 50)
         lab = MST.labels((dts[1:100], z), dts[1:100])

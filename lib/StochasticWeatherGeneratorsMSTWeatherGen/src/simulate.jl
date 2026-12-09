@@ -169,6 +169,9 @@ end
 Build the factors of the vector autoregression of order `order` of the latent field for each (label, node) cell that
 the labels of `R` can visit, from the covariance `c` at the period index of the node, and the transport maps of the
 changes of cell that they can make.
+
+The lag-0 covariance gets `1e-8` on its diagonal, so that a covariance singular in floating point simulates
+accurately.
 """
 function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::Integer, nodes::Integer)
     τ, node = _nodes(c.season, nodes)
@@ -194,10 +197,21 @@ function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::I
     return LatentFactors(Int(order), τ, node, cell, factors, maps)
 end
 
+# the variance added to the diagonal of C(0) in the simulation, so that a covariance singular in floating point (a
+# smooth Matérn on a dense grid, two sites at one place) gives accurate factors and maps
+const NUGGET = 1e-8
+
+# the lag covariances C(0), …, C(order) of label k at period index t, with NUGGET on the diagonal of C(0)
+function _lag_covariances(c::CovarianceFit, k, t, h, order)
+    C = ST.lag_covariances(structure(c, k, t), h, order)
+    C[1] = C[1] + NUGGET * I
+    return C
+end
+
 # the regressions of label k at period index t on 0, …, order previous days, with the factors of their residuals, and
 # the covariance of `order` consecutive days
 function _cell_factors(c::CovarianceFit, k, t, h, order)
-    C = ST.lag_covariances(structure(c, k, t), h, order)
+    C = _lag_covariances(c, k, t, h, order)
     return [(W, _lower_factor(Σ)) for (W, Σ) in ST._regressions(C)], _stacked_covariance(C, order)
 end
 
@@ -235,7 +249,7 @@ function _with_cells(F::LatentFactors, c::CovarianceFit, h, z, t)
     cells = unique!(vcat(first.(missing_pairs), last.(missing_pairs)))
     Γ = Dict(map(cells) do i
         k, ν = Tuple(findfirst(==(i), F.cell))
-        i => _stacked_covariance(ST.lag_covariances(structure(c, k, F.nodes[ν]), h, F.order), F.order)
+        i => _stacked_covariance(_lag_covariances(c, k, F.nodes[ν], h, F.order), F.order)
     end)
     return LatentFactors(F.order, F.nodes, F.node, F.cell, F.factors, merge(F.maps, _maps(missing_pairs, Γ)))
 end
