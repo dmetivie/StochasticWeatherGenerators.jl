@@ -21,11 +21,12 @@ function SWGC.to_plain(x::PairwiseCensored)
     return SWGC.to_plain(x, (maxdist=_encode_maxdist(x.maxdist), pairs=x.pairs, maxlag=x.maxlag, start=x.start, lower=x.lower,
         upper=x.upper, σ²=x.σ², threshold_clamp=x.threshold_clamp, maxiters=x.maxiters, reltol=x.reltol, nchunks=x.nchunks,
         solver=Blocks.encode_solver(x.solver), adtype=Blocks.encode_solver(x.adtype), given=x.given,
-        bivariate_cdf=x.bivariate_cdf))
+        bivariate_cdf=x.bivariate_cdf, schedule=x.schedule))
 end
 
 function SWGC.from_plain(::Type{PairwiseCensored}, fields::NamedTuple, version::VersionNumber)
-    f = _saved_fields(PairwiseCensored, fields, version; added=(reltol=nothing, pairs=nothing, bivariate_cdf=nothing))
+    f = _saved_fields(PairwiseCensored, fields, version; added=(reltol=nothing, pairs=nothing, bivariate_cdf=nothing,
+        schedule=nothing))
     if !haskey(fields, :pairs)
         # a file written before `pairs`, when the defaults of the settings were the codepaper's values and not `nothing`
         f = merge(f, (start=_unless(f.start, COV_START), lower=_unless(f.lower, COV_LOWER), upper=_unless(f.upper, COV_UPPER),
@@ -34,7 +35,7 @@ function SWGC.from_plain(::Type{PairwiseCensored}, fields::NamedTuple, version::
     return PairwiseCensored(; maxdist=_decode_maxdist(f.maxdist), pairs=f.pairs, maxlag=f.maxlag, start=f.start,
         lower=f.lower, upper=f.upper, σ²=f.σ², threshold_clamp=f.threshold_clamp, maxiters=f.maxiters, reltol=f.reltol,
         nchunks=f.nchunks, solver=Blocks.decode_field(f.solver), adtype=Blocks.decode_field(f.adtype), given=f.given,
-        bivariate_cdf=f.bivariate_cdf)
+        bivariate_cdf=f.bivariate_cdf, schedule=f.schedule)
 end
 
 # `nothing` for a value equal to the default

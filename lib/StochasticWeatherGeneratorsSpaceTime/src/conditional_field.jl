@@ -37,7 +37,7 @@ end
 """
     PairwiseCensored(; maxdist = 2//3, pairs = nothing, maxlag = 10, start = nothing, lower = nothing, upper = nothing,
                      σ² = 1.0, threshold_clamp = 6.0, maxiters = 100, reltol = 1e-12, nchunks = 16, solver = nothing,
-                     adtype = nothing, given = nothing, bivariate_cdf = nothing)
+                     adtype = nothing, given = nothing, bivariate_cdf = nothing, schedule = nothing)
 
 The estimator of a latent Gaussian field: it maximizes the pairwise censored likelihood of the field.
 
@@ -51,7 +51,9 @@ the codepaper's `LBFGS(linesearch = BackTracking())`, which needs OptimizationOp
 `AutoForwardDiff()`. `given` is what the likelihood is conditioned on: `:occurrence` (the censoring pattern) or `:none`;
 `nothing` is the conditioning of the model, `:occurrence` for a `ConditionalField`. `bivariate_cdf` is the bivariate normal
 cdf of the pairs where both values are censored: `:tsay_ke`, the approximation [`norm_cdf_2d_vfast`](@ref), or `:genz`,
-[`norm_cdf_2d_genz`](@ref); `nothing` is that of the model, `:tsay_ke` for a `ConditionalField`.
+[`norm_cdf_2d_genz`](@ref); `nothing` is that of the model, `:tsay_ke` for a `ConditionalField`. `schedule` is the order
+of the steps of the fit: `:stepwise`, groups of parameters in turn, or `:joint`, all the parameters in one step; `nothing`
+is that of the model, `:joint` for a `ConditionalField`.
 """
 struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     maxdist::Union{Rational{Int},Float64}
@@ -69,11 +71,12 @@ struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     adtype::A
     given::Union{Nothing,Symbol}
     bivariate_cdf::Union{Nothing,Symbol}
+    schedule::Union{Nothing,Symbol}
 end
 
 function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=nothing, lower=nothing, upper=nothing, σ²=1.0,
     threshold_clamp=6.0, maxiters=100, reltol=1e-12, nchunks=16, solver=nothing, adtype=nothing, given=nothing,
-    bivariate_cdf=nothing)
+    bivariate_cdf=nothing, schedule=nothing)
     maxdist = _check_maxdist(maxdist)
     pairs === nothing || pairs isa _PairDesign ||
         throw(ArgumentError("pairs must be nothing, AllPairs(…) or SampledPairs(…), got $(repr(pairs))"))
@@ -83,6 +86,8 @@ function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=noth
         throw(ArgumentError("given must be nothing, :occurrence or :none, got $(repr(given))"))
     bivariate_cdf === nothing || bivariate_cdf in (:tsay_ke, :genz) ||
         throw(ArgumentError("bivariate_cdf must be nothing, :tsay_ke or :genz, got $(repr(bivariate_cdf))"))
+    schedule === nothing || schedule in (:stepwise, :joint) ||
+        throw(ArgumentError("schedule must be nothing, :stepwise or :joint, got $(repr(schedule))"))
     start, lower, upper = _check_settings("start", start), _check_settings("lower", lower), _check_settings("upper", upper)
     if !any(x -> x isa NamedTuple, (start, lower, upper))
         _check_box(something(start, COV_START), something(lower, COV_LOWER), something(upper, COV_UPPER))
@@ -90,7 +95,7 @@ function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=noth
     reltol === nothing || (reltol = _check_positive("reltol", reltol))
     return PairwiseCensored(maxdist, pairs, _check_count("maxlag", maxlag, 0), start, lower, upper, _check_positive("σ²", σ²),
         _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1), reltol,
-        _check_count("nchunks", nchunks, 1), solver, adtype, given, bivariate_cdf)
+        _check_count("nchunks", nchunks, 1), solver, adtype, given, bivariate_cdf, schedule)
 end
 
 # a start or a bound of the fit: `nothing`, 6 numbers `[c, a, α, β, δ, ν]`, or finite numbers by name
@@ -236,6 +241,9 @@ function _check_estimator(e::PairwiseCensored)
     e.given === :none && throw(ArgumentError(
         "a ConditionalField is conditioned on the occurrence of the rain block: its estimator needs given = :occurrence " *
         "(or nothing), got given = :none"))
+    e.schedule === :stepwise && throw(ArgumentError(
+        "a ConditionalField fits its six parameters in one step: its estimator needs schedule = :joint (or nothing), " *
+        "got schedule = :stepwise"))
     e.pairs === nothing || e.pairs isa AllPairs || throw(ArgumentError(
         "a ConditionalField scores all the pairs within a distance: its estimator needs pairs = AllPairs(…) (or nothing), " *
         "got $(repr(e.pairs))"))

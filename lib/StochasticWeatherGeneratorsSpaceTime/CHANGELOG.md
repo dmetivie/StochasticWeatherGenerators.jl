@@ -66,6 +66,10 @@
   starts drawn in turn from the generator and keeps the one with the smallest within-cluster sum of squares, as R's
   `kmeans(nstart = …)`, so that two centres seldom share a cluster. A design saved without it loads with `nstart = 1`, the
   single start of the versions without it.
+- `schedule`, a field of `PairwiseCensored`: the order of the steps of the fit, `:stepwise` (groups of parameters in
+  turn) or `:joint` (all the parameters in one step), `nothing` by default for the model's choice. A `ConditionalField`
+  fits its six parameters in one step: it takes `nothing` or `:joint`, refuses `:stepwise`, and its fit is unchanged. A
+  `PairwiseCensored` saved without it loads with `nothing`.
 
 ### Verified against the codepaper
 The tests compare with the fixtures of `test/reference/codepaper`, produced by `david_proj` of `HMM_Spatial_codepaper`
