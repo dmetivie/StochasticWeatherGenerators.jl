@@ -8,6 +8,8 @@ import SmoothPeriodicStatsModels as SPSM
 import StochasticWeatherGeneratorsBlocks as Blocks
 import StochasticWeatherGeneratorsCore as SWGC
 import StochasticWeatherGeneratorsMSTWeatherGen as MST
+import StochasticWeatherGeneratorsSpaceTime as ST
+using StochasticWeatherGeneratorsSpaceTime: MultivariateGneitingMatern
 
 include("helpers.jl")
 

@@ -16,13 +16,17 @@ using Statistics: mean
 import SmoothPeriodicStatsModels as SPSM
 import StochasticWeatherGeneratorsBlocks as Blocks
 import StochasticWeatherGeneratorsCore as SWGC
+import StochasticWeatherGeneratorsSpaceTime as ST
 using StochasticWeatherGeneratorsBlocks: Monthly, Seasons, season_basis
+using StochasticWeatherGeneratorsSpaceTime: PairwiseCensored, SampledPairs, AllPairs, MultivariateGneitingMatern,
+    censored_latent, censored_level
 
-export MSTWeatherGen, Empirical, Parametric, ZeroInflated, Window, Seasons, Monthly
+export MSTWeatherGen, Empirical, Parametric, ZeroInflated, Window, Seasons, Monthly, PairwiseCensored, SampledPairs,
+    AllPairs
 
 public AbstractMargin, LabelPath, Labels, labels, smooth_parts, WeatherTypes, transition_counts, fit_transitions,
     fitted_regimes, FittedMargin, EmpiricalTables, empirical_tables, ParametricCurves, Standardization, fit_margins,
-    fit_margin, fit_standardization, latent_field, from_latent!, from_latent
+    fit_margin, fit_standardization, latent_field, from_latent!, from_latent, covariance_settings
 
 include("types.jl")
 include("labels.jl")

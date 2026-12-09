@@ -194,40 +194,52 @@ _label_path(path) = LabelPath(Blocks._path_columns(path)...)
 
 const DEFAULT_SEASON = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)
 
+const DEFAULT_ESTIMATOR = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1)
+
 """
     MSTWeatherGen(; regimes = nothing, season = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11),
-                  variables, transitions = Window(30), order = 1, nodes = 12)
+                  variables, transitions = Window(30),
+                  estimator = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1),
+                  order = 1, nodes = 12)
 
 The multivariate space-time weather generator of Obakrim et al. (2025): given weather-type labels, a latent Gaussian
 field over the variables and sites with a Gneiting-Matérn covariance per label, and per-variable margins.
 
 - `regimes` is the label path, a table with a date and a `z` column or `(dates, z)`, labels 1 to K; `nothing` is one
   label.
-- `season` is the default season of every part: `0`, `Seasons(...)`, `Monthly()`, a degree or a basis.
+- `season` is the default season of every part: `0`, `Seasons(...)`, `Monthly()`, a degree or a basis. For the
+  covariance it may be a NamedTuple naming some parameters (`a₁`, `c_1`, or a group `c`, `ν`, `A`, `B`, `C`, `w`, `π¹`,
+  `π²`); the others are constant.
 - `variables` is a NamedTuple of margins, such as `(RR = ZeroInflated(Empirical()), TX = Parametric(Normal; season = 2))`.
 - `transitions` is `Window(L)` or a season value.
+- `estimator` fits the covariance of each label by the censored pairwise likelihood; its `start`, `lower` and `upper`
+  name parameters as the season does, and the bounds narrow the parameter space.
 - `order` is the order of the vector autoregression of the latent field, and `nodes` the number of period indices
   where smooth covariances are built for simulation.
 """
-struct MSTWeatherGen{R,S,V<:NamedTuple,T} <: SWGC.AbstractGenerator
+struct MSTWeatherGen{R,S,V<:NamedTuple,T,E} <: SWGC.AbstractGenerator
     regimes::R
     season::S
     variables::V
     transitions::T
+    estimator::E
     order::Int
     nodes::Int
-    function MSTWeatherGen{R,S,V,T}(regimes, season, variables, transitions, order, nodes) where {R,S,V<:NamedTuple,T}
+    function MSTWeatherGen{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes) where {R,S,
+            V<:NamedTuple,T,E}
         (regimes === nothing || regimes isa LabelPath) || throw(ArgumentError(
             "regimes must be nothing or a path, a table with a date and a z column or (dates, z), got a $(typeof(regimes))"))
         _season_value(season, "the model"; names = :any)
         _check_variables(variables, season)
+        season isa NamedTuple && _expand_names(season, length(variables), "the model season")
         transitions isa Window || _season_value(transitions, "transitions")
+        _check_estimator(estimator, length(variables))
         _check_count(order, "order")
         _check_count(nodes, "nodes")
-        return new{R,S,V,T}(regimes, season, variables, transitions, order, nodes)
+        return new{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes)
     end
 end
-function MSTWeatherGen(regimes, season, variables, transitions, order, nodes)
+function MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes)
     variables === nothing && throw(ArgumentError(
         "MSTWeatherGen needs `variables`, a NamedTuple of margins such as (RR = ZeroInflated(Empirical()), TX = Empirical())"))
     variables isa NamedTuple || throw(ArgumentError(
@@ -236,12 +248,101 @@ function MSTWeatherGen(regimes, season, variables, transitions, order, nodes)
     path = _label_path(regimes)
     s = _season_value(season, "the model"; names = :any)
     tr = transitions isa Window ? transitions : _season_value(transitions, "transitions")
-    return MSTWeatherGen{typeof(path),typeof(s),typeof(variables),typeof(tr)}(path, s, variables, tr,
-        _check_count(order, "order"), _check_count(nodes, "nodes"))
+    return MSTWeatherGen{typeof(path),typeof(s),typeof(variables),typeof(tr),typeof(estimator)}(path, s, variables, tr,
+        estimator, _check_count(order, "order"), _check_count(nodes, "nodes"))
 end
 
-MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing, transitions = Window(30), order = 1,
-    nodes = 12) = MSTWeatherGen(regimes, season, variables, transitions, order, nodes)
+MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing, transitions = Window(30),
+    estimator = DEFAULT_ESTIMATOR, order = 1, nodes = 12) =
+    MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes)
+
+# ---------------------------------------------------------------- covariance parameters and the estimator
+
+# the groups of the parameters of one variable or one pair of variables, which a name such as `c` stands for
+const _GROUPS = (:c, :ν, :A, :B, :C, :w, :π¹, :π²)
+
+# the names of the covariance parameters of `p` variables
+_parameter_names(p::Integer) = keys(ST.default_start(MultivariateGneitingMatern, p))
+
+# the group of a parameter name: `c` for `c_2`, `π¹` for `π¹_1_2`, the name itself for a temporal parameter
+_group(name::Symbol) = (s = String(name); occursin('_', s) ? Symbol(first(split(s, '_'))) : name)
+
+# the value of each parameter of `p` variables that the NamedTuple `nt` names, directly or by its group (a name
+# overrides its group)
+function _expand_names(nt::NamedTuple, p::Integer, what)
+    names = _parameter_names(p)
+    bad = [k for k in keys(nt) if !(k in names || k in _GROUPS)]
+    isempty(bad) || throw(ArgumentError(
+        "$what names $(join(repr.(bad), ", ")), which is not a covariance parameter of $p variable$(p == 1 ? "" : "s"); " *
+        "the parameters are $(join(names, ", ")), and the groups $(join(_GROUPS, ", ")) stand for all theirs"))
+    out = Dict{Symbol,Any}()
+    for n in names
+        haskey(nt, n) ? (out[n] = nt[n]) : haskey(nt, _group(n)) && (out[n] = nt[_group(n)])
+    end
+    return out
+end
+
+# the closed parameter space of a parameter, for a fixed value: the test and its description
+function _space(name::Symbol)
+    g = _group(name)
+    g in (:a₁, :a₂, :d₁, :d₂, :g₁, :g₂, :c, :ν) && return (x -> x > 0, "positive")
+    g in (:A, :B, :C) && return (x -> 0 <= x < 1, "in [0, 1)")
+    g === :w && return (x -> 0 <= x <= 1, "in [0, 1]")
+    g in (:π¹, :π²) && return (x -> -1 < x < 1, "in (-1, 1)")
+    return (x -> 0 < x <= 1, "in (0, 1]")
+end
+
+"""
+    covariance_settings(estimator, p) -> (lower, upper, start)
+
+Return the bounds of the covariance parameters of `p` variables, NamedTuples of the parameter space narrowed by the
+`lower` and `upper` of `estimator`, and the starting values that it gives, a NamedTuple of some parameters.
+"""
+function covariance_settings(e::PairwiseCensored, p::Integer)
+    names = _parameter_names(p)
+    space = ST.default_bounds(MultivariateGneitingMatern, p)
+    lo = e.lower === nothing ? Dict{Symbol,Any}() : _expand_names(e.lower, p, "lower")
+    hi = e.upper === nothing ? Dict{Symbol,Any}() : _expand_names(e.upper, p, "upper")
+    st = e.start === nothing ? Dict{Symbol,Any}() : _expand_names(e.start, p, "start")
+    lower, upper = Float64[], Float64[]
+    for n in names
+        l, u = Float64(get(lo, n, space[n][1])), Float64(get(hi, n, space[n][2]))
+        inside, desc = _space(n)
+        if l == u
+            inside(l) || throw(ArgumentError("lower = upper = $l fixes $n, which must be $desc"))
+        else
+            l < u || throw(ArgumentError("the lower bound $l of $n exceeds its upper bound $u"))
+            space[n][1] <= l && u <= space[n][2] || throw(ArgumentError(
+                "the bounds ($l, $u) of $n leave its parameter space $(space[n]); lower and upper only narrow it"))
+        end
+        if haskey(st, n)
+            s = Float64(st[n])
+            (l == u ? s == l : l < s < u) || throw(ArgumentError(
+                "the start $s of $n must lie " * (l == u ? "at its fixed value $l" : "strictly between its bounds $l and $u")))
+        end
+        push!(lower, l)
+        push!(upper, u)
+    end
+    start = NamedTuple{Tuple(n for n in names if haskey(st, n))}(Tuple(Float64(st[n]) for n in names if haskey(st, n)))
+    return NamedTuple{names}(Tuple(lower)), NamedTuple{names}(Tuple(upper)), start
+end
+
+function _check_estimator(e, p::Integer)
+    e isa PairwiseCensored || throw(ArgumentError(
+        "the estimator of MSTWeatherGen is PairwiseCensored(…), got $(repr(e))"))
+    e.given === nothing || e.given === :none || throw(ArgumentError(
+        "MSTWeatherGen fits the unconditional likelihood of its field: the estimator needs given = :none (or nothing), " *
+        "got given = $(repr(e.given))"))
+    e.σ² == 1 || throw(ArgumentError(
+        "the latent field of MSTWeatherGen has unit variance: the estimator needs σ² = 1, got σ² = $(e.σ²)"))
+    for (name, v) in ((:start, e.start), (:lower, e.lower), (:upper, e.upper))
+        v === nothing || v isa NamedTuple || throw(ArgumentError(
+            "the $name of the MSTWeatherGen estimator names the parameters, as in $name = (c = 50.0,); the vector " *
+            "[c, a, α, β, δ, ν] is that of a ConditionalField, got $(repr(v))"))
+    end
+    covariance_settings(e, p)
+    return e
+end
 
 function _check_count(n, what)
     (n isa Integer && !(n isa Bool) && n >= 1) || throw(ArgumentError("$what must be an integer of at least 1, got $(repr(n))"))

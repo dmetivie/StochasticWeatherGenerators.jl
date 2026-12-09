@@ -1,12 +1,5 @@
 # The margins of the variables and the latent Gaussian field: forward from the data, inverse for simulation.
 
-# ---------------------------------------------------------------- latent transform
-
-# The latent value of the level `u` of a margin above an atom p₀, and the level of a latent value `z`: the arithmetic
-# of SpaceTime's `censored_latent` and `censored_level`, which replace these two once SpaceTime 0.2 is a dependency.
-censored_latent(u, p₀) = quantile(Normal(), p₀ + (1 - p₀) * clamp(u, 1e-6, 1 - 1e-6))
-censored_level(z, p₀) = (cdf(Normal(), z) - p₀) / (1 - p₀)
-
 # ---------------------------------------------------------------- fitted margins
 
 """

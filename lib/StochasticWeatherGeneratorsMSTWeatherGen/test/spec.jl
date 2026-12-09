@@ -34,8 +34,8 @@ end
         b = SPSM.IndicatorBasis(t -> t <= 183 ? 1 : 2, 1:2)
         @test MSTWeatherGen(variables = (RR = ZeroInflated(Empirical()),), season = b).season === b
         # a model season per covariance parameter, with parts that have their own season
-        m = MSTWeatherGen(variables = (TX = Parametric(Normal; season = 1),), season = (a = 1, c = 0))
-        @test m.season == (a = 1, c = 0)
+        m = MSTWeatherGen(variables = (TX = Parametric(Normal; season = 1),), season = (a₁ = 1, c = 0))
+        @test m.season == (a₁ = 1, c = 0)
     end
 
     @testset "==, hash" begin
@@ -70,7 +70,7 @@ end
             MSTWeatherGen(variables = vars), MSTWeatherGen(variables = (TX = Empirical(),), season = Monthly(),
                 transitions = 0, order = 3, nodes = 5),
             MSTWeatherGen(variables = (TX = Parametric(Normal),), season = SPSM.TrigBasis(366, 2), transitions = Window(7)),
-            MSTWeatherGen(variables = (TX = Parametric(Normal; season = 1),), season = (a = 1, c = 0)),
+            MSTWeatherGen(variables = (TX = Parametric(Normal; season = 1),), season = (a₁ = 1, c = 0)),
             MSTWeatherGen(variables = vars, season = Seasons(COLD = (11, 12, 1, 2, 3), WARM = 4:10))]
         for s in specs
             @test Core.eval(SpecEval, Meta.parse(repr(s))) == s
@@ -100,9 +100,9 @@ end
         @test_throws ArgumentError MSTWeatherGen(variables = (TX = Empirical(standardize = 2),),
             season = SPSM.CyclicBSplineBasis(366, 6))
         # a model season per covariance parameter: the parts need their own
-        msg = message(() -> MSTWeatherGen(variables = (TX = Parametric(Normal),), season = (a = 1,)))
+        msg = message(() -> MSTWeatherGen(variables = (TX = Parametric(Normal),), season = (a₁ = 1,)))
         @test occursin("needs its own season", msg) && occursin("parameters of TX", msg)
-        msg = message(() -> MSTWeatherGen(variables = (RR = ZeroInflated(Parametric(Gamma; season = 1)),), season = (a = 1,)))
+        msg = message(() -> MSTWeatherGen(variables = (RR = ZeroInflated(Parametric(Gamma; season = 1)),), season = (a₁ = 1,)))
         @test occursin("atom p₀ of RR", msg)
         @test_throws ArgumentError MSTWeatherGen(variables = (TX = Empirical(),), season = (a = 0,))
         # transitions, order, nodes
@@ -133,11 +133,63 @@ end
         @test occursin("is one value", message(() -> ZeroInflated(Empirical(); season = (p = 1,))))
         @test occursin("takes a margin", message(() -> ZeroInflated(Gamma)))
         # the positional constructors validate as well
-        @test_throws ArgumentError MSTWeatherGen(nothing, 1, (TX = Empirical(),), Window(30), 1, 12)
-        @test_throws ArgumentError MSTWeatherGen(nothing, FOUR, (TX = Empirical(),), Window(30), 0, 12)
+        @test_throws ArgumentError MSTWeatherGen(nothing, 1, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 1, 12)
+        @test_throws ArgumentError MSTWeatherGen(nothing, FOUR, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 0, 12)
         @test_throws ArgumentError Empirical(-3)
         @test_throws ArgumentError Parametric(Bernoulli, nothing)
         @test_throws ArgumentError ZeroInflated(Empirical(), Inf, nothing)
+    end
+
+    @testset "estimator" begin
+        m = MSTWeatherGen(variables = vars)
+        @test m.estimator == PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1)
+        @test m.estimator.given === nothing && m.estimator.σ² == 1
+        e = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 4), maxlag = 2, start = (c_1 = 50.0,),
+            lower = (c = 10.0, A_2 = 0.0), upper = (A_2 = 0.0, α₁ = 0.8), maxiters = 5, given = :none)
+        a = MSTWeatherGen(variables = vars, estimator = e)
+        @test a != m && a == MSTWeatherGen(variables = vars, estimator = e) &&
+              hash(a) == hash(MSTWeatherGen(variables = vars, estimator = e))
+        @test Core.eval(SpecEval, Meta.parse(repr(a))) == a
+        @test occursin("estimator = PairwiseCensored(", repr(a)) && !occursin("estimator", repr(m))
+        # the bounds: the parameter space narrowed by name or by group, a name over its group
+        lower, upper, start = MST.covariance_settings(e, 3)
+        @test keys(lower) == keys(upper) == keys(ST.default_start(MultivariateGneitingMatern, 3))
+        @test lower.c_1 == lower.c_3 == 10.0 && upper.c_2 == Inf && lower.A_2 == upper.A_2 == 0.0
+        @test (lower.α₁, upper.α₁) == (0.0, 0.8) && (lower.π¹_1_3, upper.π²_2_3) == (-1.0, 1.0)
+        @test start == (c_1 = 50.0,)
+        _, _, start = MST.covariance_settings(PairwiseCensored(start = (c = 30.0, c_2 = 40.0, π¹ = 0.2)), 2)
+        @test start == (c_1 = 30.0, c_2 = 40.0, π¹_1_2 = 0.2)
+        # MSTWeatherGen fits the unconditional likelihood of a unit-variance field, with named settings
+        @test occursin("given = :none", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(given = :occurrence))))
+        @test occursin("unit variance", message(() -> MSTWeatherGen(variables = vars, estimator = PairwiseCensored(σ² = 2))))
+        @test occursin("names the parameters", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(start = [280.0, 2 / 3, 1.0, 0.5, 0.1, 0.5]))))
+        @test occursin("is PairwiseCensored", message(() -> MSTWeatherGen(variables = vars, estimator = :pairwise)))
+        msg = message(() -> MSTWeatherGen(variables = vars, estimator = PairwiseCensored(lower = (c_4 = 1.0,))))
+        @test occursin(":c_4", msg) && occursin("of 3 variables", msg) && occursin("c_3", msg)
+        @test occursin("leave its parameter space", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(upper = (α₁ = 1.5,)))))
+        @test occursin("leave its parameter space", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(lower = (π¹ = -2.0,)))))
+        @test occursin("exceeds its upper bound", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(lower = (c = 50.0,), upper = (c_2 = 10.0,)))))
+        @test occursin("strictly between", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(start = (w = 0.0,)))))
+        @test occursin("strictly between", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(start = (c_1 = 5.0,), lower = (c = 10.0,)))))
+        # lower = upper fixes a parameter, at a value of its closed parameter space
+        f = PairwiseCensored(lower = (A = 0.0, α₂ = 1.0), upper = (A = 0.0, α₂ = 1.0), start = (A_1 = 0.0,))
+        @test MSTWeatherGen(variables = vars, estimator = f).estimator == f
+        @test occursin("fixed value", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(lower = (A = 0.0,), upper = (A = 0.0,), start = (A_1 = 0.1,)))))
+        @test occursin("must be in [0, 1)", message(() -> MSTWeatherGen(variables = vars,
+            estimator = PairwiseCensored(lower = (B = 1.0,), upper = (B = 1.0,)))))
+        # a NamedTuple model season names covariance parameters as well
+        @test MSTWeatherGen(variables = (TX = Parametric(Normal; season = 1),), season = (c = 1, π¹ = 0, μ = 2)).season ==
+              (c = 1, π¹ = 0, μ = 2)
+        msg = message(() -> MSTWeatherGen(variables = (TX = Parametric(Normal; season = 1),), season = (a = 1,)))
+        @test occursin("the model season names :a", msg) && occursin("a₁", msg)
     end
 
     @testset "regimes path" begin
