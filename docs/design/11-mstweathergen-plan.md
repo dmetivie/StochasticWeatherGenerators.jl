@@ -20,6 +20,17 @@ The vignette becomes a tutorial that is not run, or only run very small.
   - Each variable gets a margin option: R's nonparametric transform or a parametric family (§4).
   - The SAFRAN data are converted once to CSV and committed, so nothing needs R or RData.jl (§9).
   - The tutorial's weather types are saved to a file (§9).
+- **Decided during the work:**
+  - The margin wrapper is `ZeroInflated`, since Distributions exports `Censored`.
+  - Φ₂ of the pairs where both values are censored is an option, `bivariate_cdf`:
+    - `:genz`, Genz's quadrature, accurate to about 1e-15, is the default of MSTWeatherGen;
+    - `:tsay_ke`, the approximation, stays the codepaper's default, so the codepaper path is unchanged.
+  - The `Window(L)` transitions count across season boundaries. A (label, level) cell without days takes the
+    label's fit over the year, as the margins do.
+  - The smooth-logit transitions have no penalty for now.
+  - `SampledPairs` takes `nstart`: k-means restarts, keeping the best.
+  - Simulation can impose the label path through Core's `given = (regime = z,)`. The transitions are only needed to
+    draw new paths.
 
 **What the R model is.** For each season and weather type, a latent Gaussian field Z over (variable × site) with
 unit variance. Each observation is Y = ψ(Z), a per-(season, type, variable, site) transform, with Y = 0 when Z is below
@@ -325,8 +336,8 @@ codepaper, with its documented bias. A later correction such as CHANGES.md §8.2
 
   Its K = 4 labels occur all year, so they work with any season.
 - **`README.md`** gives the source (MSTWeatherGen 08f525e, SAFRAN by Météo-France), the units, the row counts and
-  the SHA-256 of each file. **To confirm with you:** that the SAFRAN extract may be redistributed in SWG (Météo-France
-  open licence, already shipped in the GPL R package).
+  the SHA-256 of each file. The author confirmed that the SAFRAN extract may be redistributed in SWG (it already ships
+  in the GPL R package).
 - The files read with CSV.jl, as in the other tutorials, or with the standard library's `DelimitedFiles.readdlm`.
 
 ---
