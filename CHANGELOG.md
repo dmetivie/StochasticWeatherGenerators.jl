@@ -14,6 +14,8 @@ version 1 is removed.
 - `past` holds the past observations only, a table ending the day before the first simulated day; the hidden state of
   the first day is drawn from its law on that day, or imposed with `given`. A date as `past` is an error. The tutorials
   start from the observed days before the first simulated day, or from a burn-in when there are not enough of them.
+- The tutorial of `MSTWeatherGen` sets the rain at or below 0.1 mm to 0 before fitting: 0.1 mm is a common wet-day
+  threshold, and the resolution of the data.
 - Monorepo architecture: `StochasticWeatherGenerators` re-exports
   [`StochasticWeatherGeneratorsCore`](lib/StochasticWeatherGeneratorsCore) (data, `fit`, `simulate`, read-outs,
   persistence, climate indices), [`StochasticWeatherGeneratorsBlocks`](lib/StochasticWeatherGeneratorsBlocks)
