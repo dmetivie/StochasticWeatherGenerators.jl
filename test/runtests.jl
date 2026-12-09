@@ -390,8 +390,9 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test length(decoded.regime) == 23376
         @test decoded.regime == z.z && decoded.DATE == z.DATE
 
-        # a simulation from the end of the training period reproduces the wet frequency and the wet-day amounts
-        sims = simulate(g, Date(2020):Day(1):Date(2024, 12, 31); nsim = 3, seed = 3, past = Date(2019, 12, 31))
+        # a simulation from the last observed week reproduces the wet frequency and the wet-day amounts
+        lastweek = data[Date(2019, 12, 25).<=data.DATE.<=Date(2019, 12, 31), :]
+        sims = simulate(g, Date(2020):Day(1):Date(2024, 12, 31); nsim = 3, seed = 3, past = lastweek)
         out = DataFrame(sims)
         @test names(out) == ["member", "DATE", "STAID", "RR", "regime"]
         @test nrow(out) == 3 * 10 * 1827 && unique(out.STAID) == PRETRAINED_IDS
@@ -403,7 +404,7 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
             @test mean(s[s.>0]) ≈ mean(o[o.>0]) rtol = 0.15
         end
 
-        # the generator is saved with its regimes, and `past = Date` needs the training data, which is not saved
+        # the generator is saved with its regimes; `past` holds observations, never a date
         mktempdir() do dir
             file = joinpath(dir, "g.json")
             save_generator(file, g)
@@ -413,7 +414,7 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
             past = data[Date(2019, 12, 30).<=data.DATE.<=Date(2019, 12, 31), :]
             when = Date(2020):Day(1):Date(2020, 12, 31)
             @test isequal(DataFrame(simulate(g2, when; nsim = 2, seed = 4, past)), DataFrame(simulate(g, when; nsim = 2, seed = 4, past)))
-            @test occursin("training data", message(() -> simulate(g2, when; nsim = 1, seed = 4, past = Date(2019, 12, 31))))
+            @test occursin("not a date", message(() -> simulate(g2, when; nsim = 1, seed = 4, past = Date(2019, 12, 31))))
         end
     end
 

@@ -72,8 +72,8 @@ stream(c::SimContext, block = 0) = stream(c.seed, c.member, block)
 """
     past(ctx::SimContext)
 
-Return the initial state given to `simulate`: a [`WeatherData`](@ref) ending the day before the first date
-(stations in the generator's order), a date for the class to interpret, or `nothing`.
+Return the past observations given to `simulate`: a [`WeatherData`](@ref) ending the day before the first date
+(stations in the generator's order), or `nothing`.
 
 Experimental: may change in minor releases.
 """

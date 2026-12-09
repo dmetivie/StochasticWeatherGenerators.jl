@@ -148,10 +148,11 @@ end
         g2 = SWGC.fit(wd, SWGC.spec(g); solver = LBFGS(), seed = 1, verbose = false)
         @test g2[:RR].expmix == θ.expmix && SWGC.decode(g2).regime == SWGC.decode(g).regime
 
-        sims = SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 12, 31); nsim = 5, seed = 9, past = Date(2006, 12, 31))
+        past = wd[Date(2006, 12, 25):Day(1):Date(2006, 12, 31)]
+        sims = SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 12, 31); nsim = 5, seed = 9, past)
         RRs = sims[:RR]
         @test size(RRs) == (3, 365, 5) && all(>=(0), RRs) && any(>(0), RRs) && all(in(1:2), sims[:regime])
-        @test SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 12, 31); nsim = 5, seed = 9, past = Date(2006, 12, 31),
+        @test SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 12, 31); nsim = 5, seed = 9, past,
             threads = false)[:RR] == RRs
     end
 

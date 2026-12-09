@@ -123,23 +123,29 @@ const FAST = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3),
         @test occursin("latent factors: 8 (label, node) cells of order 1", repr(MIME"text/plain"(), g))
     end
 
-    @testset "given label path and past" begin
+    @testset "given label path, no past" begin
         sdts = collect(Date(2005):Day(1):Date(2005, 12, 31))
         z = [month(d) in 6:8 ? 2 : 1 for d in sdts]
-        sims = SWGC.simulate(g, sdts; nsim = 2, seed = 3, past = Date(2004, 12, 31), given = (regime = z,))
-        @test all(SWGC.regimes(sims) .== z)
-        @test_throws DimensionMismatch SWGC.simulate(g, sdts; nsim = 1, seed = 3, past = Date(2004, 12, 31),
-            given = (regime = z[1:end-1],))
-        @test_throws "values must be in 1:2" SWGC.simulate(g, sdts; nsim = 1, seed = 3, past = Date(2004, 12, 31),
+        sims = SWGC.simulate(g, sdts; nsim = 2, seed = 3, given = (regime = z,))
+        @test all(SWGC.regimes(sims) .== z) && SWGC.provenance(sims).burnin == 0
+        @test SWGC.simulate(g, sdts; nsim = 2, seed = 3, given = (regime = z,), threads = false)[:RR] == sims[:RR]
+        @test_throws DimensionMismatch SWGC.simulate(g, sdts; nsim = 1, seed = 3, given = (regime = z[1:end-1],))
+        @test_throws "values must be in 1:2" SWGC.simulate(g, sdts; nsim = 1, seed = 3,
             given = (regime = fill(3, length(z)),))
-        @test_throws "given = (regime = z,)" SWGC.simulate(g, sdts; nsim = 1, seed = 3, past = Date(2004, 12, 31),
+        @test_throws "given = (regime = z,)" SWGC.simulate(g, sdts; nsim = 1, seed = 3,
             given = (regime = z, TX = zeros(D, length(z))))
-        # past as a date of the label path: the first label follows its label
-        s1 = SWGC.simulate(g, Date(2001, 1, 1):Day(1):Date(2001, 1, 10); nsim = 2, seed = 3, past = Date(2000, 12, 31))
-        @test size(s1[:RR]) == (D, 10, 2)
-        @test_throws "not a date of the label path" SWGC.simulate(g, sdts; nsim = 1, seed = 3, past = Date(2004, 12, 31))
-        @test_throws "past as data is not available" SWGC.simulate(g, Date(2002, 1, 1):Day(1):Date(2002, 1, 5);
-            nsim = 1, seed = 3, past = data)
+        # past is refused, as data or as a date, with or without given
+        for past in (Date(2004, 12, 31), data[Date(2001, 12, 25):Day(1):Date(2001, 12, 31)])
+            @test_throws "MSTWeatherGen does not use `past`" SWGC.simulate(g, sdts; nsim = 1, seed = 3, past)
+            @test_throws "MSTWeatherGen does not use `past`" SWGC.simulate(g, sdts; nsim = 1, seed = 3, past,
+                given = (regime = z,))
+            @test_throws "MSTWeatherGen does not use `past`" rand(g, sdts; seed = 3, past)
+        end
+        # without burn-in, the first label follows the label climatology of the first day
+        R = SWGC.params(g).regimes
+        s1 = SWGC.simulate(g, Date(2001, 7, 1):Day(1):Date(2001, 7, 1); nsim = 4000, seed = 3, burnin = 0)
+        c = R.clim[2, SWGC.period_index(SWGC.Leap366(), Date(2001, 7, 1))]
+        @test abs(count(==(2), SWGC.regimes(s1)) / 4000 - c) < 4 * sqrt(c * (1 - c) / 4000) + 1e-12
     end
 
     @testset "saved seasons" begin

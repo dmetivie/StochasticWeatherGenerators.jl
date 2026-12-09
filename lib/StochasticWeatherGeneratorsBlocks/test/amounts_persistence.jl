@@ -187,9 +187,6 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         past = wd[dates(wd)[end]:Day(1):dates(wd)[end]]
         d2 = Date(2007, 1, 1):Day(1):Date(2007, 2, 15)
         @test SWGC.simulate(g2, d2; nsim = 2, seed = 4, past)[:RR] == SWGC.simulate(gs, d2; nsim = 2, seed = 4, past)[:RR]
-        # the training data is not saved, so a date as past needs a refit
-        err = try SWGC.simulate(g2, d2; nsim = 1, seed = 1, past = dates(wd)[end]) catch e e end
-        @test err isa ArgumentError && occursin("training data", err.msg)
         # the placeholder of the spatial solver must be replaced to fit again
         err = try SWGC.fit(wd, SWGC.spec(g2); seed = 1, solver = LBFGS(), verbose = false) catch e e end
         @test err isa ArgumentError && occursin("not saved", err.msg) && occursin("LBFGS()", err.msg)

@@ -6,7 +6,7 @@ using StochasticWeatherGeneratorsCore
 import StochasticWeatherGeneratorsCore as SWGC
 
 export SeasonalClimatology, CompositeToy, BrokenToy, MissingTolerantToy, ProbeToy, SlowToy, WeeklyToy, WeirdKindToy,
-    NoFitToy, BadResolveToy, LAST_CTX
+    NoFitToy, BadResolveToy, LAST_CTX, FreeStartToy
 
 # ---------------------------------------------------------------- SeasonalClimatology
 
@@ -164,6 +164,19 @@ function SWGC.simulate_member!(rng, buf, g::FittedGenerator{ProbeToy}, ctx)
     p = SWGC.period_indices(ctx)
     buf[:TX] .= p'
     SWGC.regimes(buf) .= SWGC.member(ctx)
+end
+
+"Has regimes and accepts `given` without `past`; it writes the given regimes and records the last context."
+struct FreeStartToy <: SWGC.AbstractGenerator end
+SWGC.requested_variables(::FreeStartToy) = [:TX]
+SWGC.capabilities(::FreeStartToy) = (regimes = true, given_without_past = true)
+SWGC.nregimes(::FittedGenerator{FreeStartToy}) = 3
+SWGC.fit_generator(data, alg::FreeStartToy; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
+function SWGC.simulate_member!(rng, buf, g::FittedGenerator{FreeStartToy}, ctx)
+    LAST_CTX[] = ctx
+    gv = SWGC.given(ctx)
+    SWGC.regimes(buf) .= haskey(gv, :regime) ? gv.regime : ones(Int, SWGC.nsteps(ctx))
+    buf[:TX] .= haskey(gv, :TX) ? gv.TX : zeros(size(buf[:TX]))
 end
 
 struct SlowToy <: SWGC.AbstractGenerator end

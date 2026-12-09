@@ -348,13 +348,13 @@ Each entry is `(data, simulations)`.
 md"""
 ## Simulation with the observed weather types
 
-`given = (regime = z,)` imposes the label path `z` of the simulated days, instead of drawing it from the transitions. It needs `past`, here the day before the first simulated day.
+`given = (regime = z,)` imposes the label path `z` of the simulated days, instead of drawing it from the transitions. MSTWeatherGen takes no `past`: the latent field of the first day is drawn from its law on that day.
 With the observed path, the simulations follow the sequence of weather types of the data period. The wet-day frequency per season, with the drawn and with the observed weather types:
 """
 
 z_obs = weather_types.z[first_day .<= weather_types.DATE .<= last_day]
 
-@time "Simulation given the weather types" sims_z = simulate(swg, sim_dates; nsim = nsim, seed = 2, past = first_day - Day(1), given = (regime = z_obs,))
+@time "Simulation given the weather types" sims_z = simulate(swg, sim_dates; nsim = nsim, seed = 2, given = (regime = z_obs,))
 
 @assert all(sims_z[:regime] .== z_obs)
 

@@ -16,8 +16,7 @@ end
 
 Fill the regime path `z` of the steps of `ctx` from the transition matrices of `R` and return `z`.
 
-The first regime is drawn from the transition row of the regime of `past` when it is a date of the regime path, else
-from the climatological frequency at the first period index.
+The first regime is drawn from the climatological frequency of the regimes at the first period index.
 """
 function simulate_regimes!(rng::AbstractRNG, z::AbstractVector{<:Integer}, R, ctx)
     K, L = R.K, length(z)
@@ -26,17 +25,7 @@ function simulate_regimes!(rng::AbstractRNG, z::AbstractVector{<:Integer}, R, ct
         return z
     end
     t = SWGC.period_indices(ctx)
-    pst = SWGC.past(ctx)
-    if pst isa Dates.AbstractTime
-        d = Date(pst)
-        i = Dates.value(d) - Dates.value(first(R.fulldates)) + 1
-        (1 <= i <= length(R.fullpath) && R.fulldates[i] == d) || throw(ArgumentError(
-            "past = $d is outside the regime path ($(first(R.fulldates)) … $(last(R.fulldates))); " *
-            "pass `past` as data or a date inside it"))
-        z[1] = _draw(rng, view(R.A, R.fullpath[i], :, SWGC.period_index(SWGC.calendar(ctx), d)))
-    else
-        z[1] = _draw(rng, view(R.clim, :, t[1]))
-    end
+    z[1] = _draw(rng, view(R.clim, :, t[1]))
     for n in 2:L
         z[n] = _draw(rng, view(R.A, z[n-1], :, t[n-1]))
     end

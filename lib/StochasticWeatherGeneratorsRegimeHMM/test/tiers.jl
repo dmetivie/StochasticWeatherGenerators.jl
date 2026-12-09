@@ -10,7 +10,7 @@
     @testset "T0: frozen regimes, default blocks" begin
         swg = fit(wd, RegimeHMM(regimes = frozen); solver = LBFGS(), seed = 1, verbose = false)
         @test keys(SWGC.spec(swg).blocks) == (:RR, :TX, :TN, :QQ, :ETPP)
-        sims = simulate(swg, 2007:2007; nsim = 3, seed = 50000, past = Date(2006, 12, 31))
+        sims = simulate(swg, 2007:2007; nsim = 3, seed = 50000, past = wd[Date(2006, 12, 25):Day(1):Date(2006, 12, 31)])
         @test size(sims[:RR]) == (3, 365, 3) && all(in(1:2), sims[:regime])
         @test all(sims[:TN] .< sims[:TX]) && all(>=(0), sims[:QQ]) && all(>=(0), sims[:RR])
     end

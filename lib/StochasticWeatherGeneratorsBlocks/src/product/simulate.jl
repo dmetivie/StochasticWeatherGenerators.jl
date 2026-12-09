@@ -20,26 +20,12 @@ function _past_from_data(pd::WeatherData, stns, M::Integer)
     return (; out...)
 end
 
-# the last `M` days up to the training day `d`
-function _past_from_training(training, d::Date, M::Integer)
-    training === nothing && throw(ArgumentError(
-        "`past = $d` needs the training data, which is not saved with the generator: refit after loading, " *
-        "or pass `past` as data"))
-    dts = SWGC.dates(training)
-    i = Dates.value(d) - Dates.value(first(dts)) + 1
-    (1 <= i <= length(dts) && dts[i] == d) || throw(ArgumentError(
-        "`past = $d` is not a training day ($(first(dts)) … $(last(dts)))"))
-    c = min(M, i)
-    return (; (v => Matrix{Float64}(training[v][:, i-c+1:i]) for v in SWGC.variables(training))...)
-end
-
 function _sim_past(g, ctx)
     prm = SWGC.params(g)
     pst = SWGC.past(ctx)
     pst === nothing && return (;)
     pst isa WeatherData && return _past_from_data(pst, SWGC.stations(ctx), prm.maxmemory)
-    pst isa Dates.AbstractTime && return _past_from_training(prm.training, Date(pst), prm.maxmemory)
-    throw(ArgumentError("`past` must be data or a date, got a $(typeof(pst))"))
+    throw(ArgumentError("`past` must be data, got a $(typeof(pst))"))
 end
 
 # the blocks that must be given when `v` is given, and the check that the parents of given blocks are given
@@ -115,7 +101,9 @@ end
 
 # a past given as a table, aligned later on the stations of the generator
 function _noise_past(g, past)
-    (past === nothing || past isa WeatherData || past isa Dates.AbstractTime) && return past
+    (past === nothing || past isa WeatherData) && return past
+    past isa Dates.AbstractTime && throw(ArgumentError(
+        "`past` takes the past observations, not a date: a table or a WeatherData ending the day before the first date"))
     info = SWGC.fitinfo(g)
     return WeatherData(past; calendar = info.calendar, crs = info.crs, verbose = false, algkinds = SWGC.kinds(g))
 end

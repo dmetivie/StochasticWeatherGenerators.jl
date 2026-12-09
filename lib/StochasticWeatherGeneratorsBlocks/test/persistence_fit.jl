@@ -128,10 +128,6 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
             @test s1[v] == s2[v]
         end
         @test all(s1[:TN] .< s1[:TX]) && all(s1[:RR] .>= 0)
-        # the training days are not saved: a date as past needs a refit
-        @test SWGC.simulate(g, days; nsim = 1, seed = 1, past = dts[end])[:TX] isa Array
-        err = try SWGC.simulate(g2, days; nsim = 1, seed = 1, past = dts[end]); nothing catch e; e end
-        @test err isa ArgumentError && occursin("training data", err.msg)
         # readouts survive
         @test SWGC.decode(g2).regime == SWGC.decode(g).regime && curve(g2, :TX, :μ; station = "1") == curve(g, :TX, :μ; station = "1")
         @test SWGC.bic(g2; by = :block) == SWGC.bic(g; by = :block) && SWGC.transitions(g2) == SWGC.transitions(g)

@@ -125,7 +125,7 @@ The composite log-likelihood of the label ``k`` sums the terms of the pairs whos
 
 ### Simulation
 
-1. **The labels.** They are drawn from the transitions, the first one from the label climatology of the first day. `simulate(g, dates; past, given = (regime = z,))` imposes the path `z` instead; then the transitions are not used. With `past`, a date of the label path, the first label is drawn given the label of that date.
+1. **The labels.** They are drawn from the transitions, the first one from the label climatology of the first day. `simulate(g, dates; given = (regime = z,))` imposes the path `z` instead; then the transitions are not used. MSTWeatherGen does not use `past` (an error): the first day is drawn from its law on that day, the label from the label climatology and the latent field from the stationary law of its cell.
 2. **The latent field.** It is a vector autoregression of order ``M`` = `order`, whose matrices change with the label ``k`` and the node ``\nu`` of the day:
 
    ```math

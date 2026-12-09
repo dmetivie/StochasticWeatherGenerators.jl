@@ -162,21 +162,25 @@ function simulate_latent!(rng::AbstractRNG, Z::AbstractMatrix{Float64}, F::Laten
     return Z
 end
 
+const _NO_PAST = "MSTWeatherGen does not use `past`: its first day is drawn from its law on day 1"
+
+# Core's `simulate`, with `past` refused before Core reads it, whether data or a date
+function SWGC.simulate(rng::AbstractRNG, g::_MSTFit, when; past = nothing, kw...)
+    past === nothing || throw(ArgumentError(_NO_PAST))
+    return @invoke SWGC.simulate(rng::AbstractRNG, g::SWGC.FittedGenerator, when::Any; kw...)
+end
+
 """
     simulate_member!(rng, buf, g::FittedGenerator{<:MSTWeatherGen}, ctx)
 
-Simulate one member: the labels (`given.regime`, or drawn from the transitions), the latent field by the vector
-autoregression of the visited (label, node) cells, then the values of the variables through their margins.
-
-`past` may be a date of the label path, from whose label the first label is drawn; the latent field starts from the
-stationary law of the first cell.
+Simulate one member: the labels (`given.regime`, or drawn from the transitions, the first one from the label
+climatology of the first day), the latent field by the vector autoregression of the visited (label, node) cells, then
+the values of the variables through their margins.
 """
 function SWGC.simulate_member!(rng, buf, g::_MSTFit, ctx)
     prm = SWGC.params(g)
-    pst, gv = SWGC.past(ctx), SWGC.given(ctx)
-    (pst === nothing || pst isa Dates.AbstractTime) || throw(ArgumentError(
-        "past as data is not available in this version of MSTWeatherGen: the latent field starts from its stationary " *
-        "law; pass past as a date (the day before the first simulated day), or simulate without past"))
+    gv = SWGC.given(ctx)
+    SWGC.past(ctx) === nothing || throw(ArgumentError(_NO_PAST))
     others = [k for k in keys(gv) if k !== :regime]
     isempty(others) || throw(ArgumentError(
         "conditioning MSTWeatherGen on $(join(others, ", ")) is not available in this version; `given` imposes the " *
@@ -186,7 +190,6 @@ function SWGC.simulate_member!(rng, buf, g::_MSTFit, ctx)
     if haskey(gv, :regime)
         copyto!(z, gv.regime)
     else
-        pst === nothing || _check_past_date(prm.regimes, Date(pst))
         Blocks.simulate_regimes!(SWGC.stream(ctx, "regimes"), z, prm.regimes, ctx)
     end
     F = _with_cells(prm.factors, prm.covariance, prm.distances, z, t)
@@ -194,12 +197,6 @@ function SWGC.simulate_member!(rng, buf, g::_MSTFit, ctx)
     simulate_latent!(SWGC.stream(ctx, "field"), Z, F, z, t)
     from_latent!(map(v -> buf[v], Tuple(keys(prm.margins))), prm.margins, Z, z, t)
     return nothing
-end
-
-function _check_past_date(R, d::Date)
-    (R.K == 1 || insorted(d, R.fulldates)) && return nothing
-    throw(ArgumentError("past = $d is not a date of the label path ($(first(R.fulldates)) … $(last(R.fulldates))); " *
-                        "pass a date of the path, or simulate without past"))
 end
 
 function Base.show(io::IO, ::MIME"text/plain", g::_MSTFit)

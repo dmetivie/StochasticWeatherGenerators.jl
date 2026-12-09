@@ -554,12 +554,14 @@ decode(swg_spa).regime == ẑ
 
 md"""
 Sample the spatial HMM model and output the sequence of hidden states and multi-site dry/wet.
-The simulations start from the state at the end of 2019-12-31 (`past`), the last day of the data.
+`past` holds the observations before the first simulated day: the rain of 1955-12-31, which covers the one day of memory. The past observations set the start; the hidden state of the first day is drawn from its law on 1 January.
 """
 
 Nb = 1000
 
-@time "Simulations Z, Y (spatial HMM)" sims_spa = simulate(swg_spa, 1956:2019; nsim=Nb, seed=123, past=Date(2019, 12, 31), eltype=Float32)
+past = obs[obs.DATE.==Date(1955, 12, 31), :] # the observations of the day before 1956
+
+@time "Simulations Z, Y (spatial HMM)" sims_spa = simulate(swg_spa, 1956:2019; nsim=Nb, seed=123, past=past, eltype=Float32)
 
 zs = sims_spa[:regime] # N × Nb
 
@@ -571,13 +573,15 @@ md"""
 We will compare to the WGEN model that propose Markov chain of order 4 for rain occurrences (fitted monthly) and laten gaussian model for multisite occurrences (fitted monthly).
 - Wilks, D. S. "Multisite generalization of a daily stochastic precipitation generation model". Journal of Hydrology, (1998). https://doi.org/10.1016/S0022-1694(98)00186-3.
 - Srikanthan, Ratnasingham, et Geoffrey G. S. Pegram. "A nested multisite daily rainfall stochastic generation model". Journal of Hydrology 2009. https://doi.org/10.1016/j.jhydrol.2009.03.025.
+
+Its memory of 4 days is longer than the one observed day before 1956, so it is simulated without `past`, from a burn-in year.
 """
 
 wgen_order = 4
 
 @time "Fit WGEN 4" wgen4 = fit(obs, WGEN(order=wgen_order); window=window, seed=1)
 
-@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=123, past=Date(2019, 12, 31), eltype=Float32)[:RO] .> 0
+@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=123, eltype=Float32)[:RO] .> 0
 
 md"""
 ### Non-spatial HMM simulations
@@ -590,7 +594,7 @@ model_ind = RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1)), RR=Rain(o
 
 swg_ind = fit(obs, model_ind; window=window, seed=1)
 
-@time "Simulations Z, Y (HMM_ind)" sims_ind = simulate(swg_ind, 1956:2019; nsim=Nb, seed=123, past=Date(2019, 12, 31), eltype=Float32)
+@time "Simulations Z, Y (HMM_ind)" sims_ind = simulate(swg_ind, 1956:2019; nsim=Nb, seed=123, past=past, eltype=Float32)
 
 zs_ind = sims_ind[:regime]
 

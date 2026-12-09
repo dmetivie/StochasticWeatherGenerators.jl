@@ -32,7 +32,8 @@ _classname(alg) = nameof(typeof(alg))
 
 Return the capabilities of class `alg` as a NamedTuple of `Bool`; an absent key means `false`.
 
-Known keys: `regimes`, `handles_missing`, `sequential_only`, `approximate_conditional`.
+Known keys: `regimes`, `handles_missing`, `sequential_only`, `approximate_conditional`, and `given_without_past`
+(`simulate` accepts `given` without `past`).
 Define it on the class instance or type.
 
 Experimental: may change in minor releases.

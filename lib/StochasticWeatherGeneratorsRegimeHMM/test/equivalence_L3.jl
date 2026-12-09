@@ -71,7 +71,9 @@ end
     @test nsim == 300
     g = fixture_generator()
     sdates = Date(2007, 1, 1):Day(1):Date(2008, 12, 31)
-    sims = simulate(g, sdates; nsim, seed = 2007, past = Date(2006, 12, 31))
+    # the last observed week: the past observations set the start, the first regime follows the climatology
+    past = fixture_data().wd[Date(2006, 12, 25):Day(1):Date(2006, 12, 31)]
+    sims = simulate(g, sdates; nsim, seed = 2007, past)
     @test size(sims[:RR]) == (3, length(sdates), nsim) && size(sims[:regime]) == (length(sdates), nsim)
     @test all(in(1:2), sims[:regime])
 
@@ -91,7 +93,7 @@ end
     @test isempty(over6)
 
     # the same seed gives the same ensemble, whatever the threads
-    s2 = simulate(g, sdates[1:30]; nsim = 4, seed = 2007, past = Date(2006, 12, 31), threads = false)
-    s3 = simulate(g, sdates[1:30]; nsim = 4, seed = 2007, past = Date(2006, 12, 31))
+    s2 = simulate(g, sdates[1:30]; nsim = 4, seed = 2007, past, threads = false)
+    s3 = simulate(g, sdates[1:30]; nsim = 4, seed = 2007, past)
     @test s2[:TX] == s3[:TX] && s2[:RR] == s3[:RR] && s2[:regime] == s3[:regime]
 end

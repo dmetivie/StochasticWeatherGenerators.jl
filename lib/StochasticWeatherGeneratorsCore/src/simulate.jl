@@ -11,10 +11,12 @@ Simulate members of `g` over consecutive `dates`, or over whole `years` such as 
 - `seed` (any integer) fixes the output; `nothing` draws it from `rng`. Member `m` always gets the same stream,
   so the output does not depend on `nsim`, `members` or the number of threads.
 - `members = a:b` simulates only those members (within `1:nsim` when `nsim` is given).
-- `past` is the initial state: a table or [`WeatherData`](@ref) ending the day before the first date, or a date
-  that the class interprets. Without `past` or `given`, `burnin` (default 365) steps are simulated and dropped.
+- `past` holds the past observations: a table or [`WeatherData`](@ref) ending the day before the first date, such as
+  `past = data[Date(2019, 12, 25):Date(2019, 12, 31)]`. Latent states (regimes, weather types) never come from
+  `past`: the first one is drawn from its law on the first day, the climatological frequency of the regimes at its
+  period index. Without `past` or `given`, `burnin` (default 365) steps are simulated and dropped.
 - `given = (regime = z,)` imposes the regime path; a variable `given = (regime = z, TX = M)` needs the regime.
-  `given` needs `past`.
+  `given` needs `past`, unless the class declares the capability `given_without_past`.
 - `sink` is called on each partition (see [`partitions`](@ref), `chunk` included) instead of keeping the arrays;
   members are simulated in batches of `Threads.nthreads()` and `simulate` returns the provenance.
 - `eltype = Float32` halves the memory; classes still compute in `Float64`.
@@ -98,9 +100,12 @@ function _sim_past(g::FittedGenerator, past, simdates)
         algkinds = (; (v => k for (v, k) in zip(info.variables, info.kinds))...)
         pd = WeatherData(past; calendar = info.calendar, crs = info.crs, verbose = false, algkinds)
     elseif past isa Dates.AbstractTime
-        return past
+        throw(ArgumentError("`past` takes the past observations, not a date: a table or a WeatherData ending the day " *
+            "before the first simulated date, such as `past = data[Date(2019, 12, 25):Date(2019, 12, 31)]`. " *
+            "The latent states (regimes) do not come from `past`: the first one is drawn from its law on the first " *
+            "day, or imposed with `given = (regime = z,)`"))
     else
-        throw(ArgumentError("`past` must be a table, a WeatherData or a date, got a $(typeof(past))"))
+        throw(ArgumentError("`past` must be a table or a WeatherData, got a $(typeof(past))"))
     end
     typeof(pd.calendar) == typeof(info.calendar) ||
         throw(ArgumentError("`past` is on $(pd.calendar) but the generator on $(info.calendar)"))
@@ -115,7 +120,7 @@ end
 
 function _sim_given(g::FittedGenerator, given::NamedTuple, pst, nn)
     isempty(given) && return given
-    pst === nothing && throw(ArgumentError(
+    pst === nothing && !_hascap(g, :given_without_past) && throw(ArgumentError(
         "`given` needs `past`: the conditioned simulation starts from an observed state; pass `past = ...`"))
     hasreg = _hascap(g, :regimes)
     vars, names = simulated_variables(g), _simnames(g)

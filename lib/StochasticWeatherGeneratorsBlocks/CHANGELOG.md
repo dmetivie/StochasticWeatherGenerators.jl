@@ -76,6 +76,9 @@
 
 ### Changed
 - `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.
+- `past` holds observations only: a date is no longer accepted (it read the training data and the decoded regime of that
+  day), and `simulate_regimes!` always draws the first regime from the climatological frequency at the first period
+  index, unless `given` imposes the path.
 
 ## [1.0.0] - Unreleased
 

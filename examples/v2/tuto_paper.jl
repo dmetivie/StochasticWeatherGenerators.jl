@@ -522,10 +522,12 @@ Nb = 1_000
 
 md"""
 Simulate the years 1956 to 2019. The result `sims` holds one array per variable, of size `D × N × Nb` (stations, days, members), and the hidden states `sims[:regime]`, of size `N × Nb`.
-`past = Date(2019, 12, 31)` starts the simulation from the state at the end of that day of the data (its hidden state and its rain), so that the simulation of 1956 follows 31 December 2019. Without `past`, the first year would be simulated and dropped as a burn-in.
+`past` holds the observations before the first simulated day: here the rain of 1955-12-31, the day before the fit window, which covers the one day of memory of the occurrence. The past observations set the start; the hidden state of the first day is drawn from its law on that day, the frequency of the regimes on 1 January. Without `past`, the first year would be simulated and dropped as a burn-in.
 `eltype = Float32` halves the memory of the ensemble (the class still computes in `Float64`). The `seed` fixes the whole ensemble, whatever the number of threads.
 """
-@time "Simulations Z, Y, RR" sims = simulate(swg, 1956:2019; nsim=Nb, seed=1234, past=Date(2019, 12, 31), eltype=Float32)
+past = obs[obs.DATE.==Date(1955, 12, 31), :] # the observations of the day before 1956
+
+@time "Simulations Z, Y, RR" sims = simulate(swg, 1956:2019; nsim=Nb, seed=1234, past=past, eltype=Float32)
 
 md"""
 The hidden states, the dry/wet days and the rainfall amounts of the ensemble are:
@@ -545,13 +547,14 @@ We will compare to the WGEN model that propose Markov chain of order 4 for rain 
 - Srikanthan, Ratnasingham, et Geoffrey G. S. Pegram. "A nested multisite daily rainfall stochastic generation model". Journal of Hydrology 2009. https://doi.org/10.1016/j.jhydrol.2009.03.025.
 
 `WGEN` is another class of generator: like `RegimeHMM` it is fitted with `fit` on the same data and simulated with `simulate`. Its output is the occurrence `sims[:RO]`, 0.0 or 1.0.
+Its memory of 4 days is longer than the one observed day before 1956, so it is simulated without `past`, from a burn-in year.
 """
 
 wgen_order = 4
 
 @time "Fit WGEN 4" wgen4 = fit(obs, WGEN(order=wgen_order); window=window, seed=1)
 
-@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=1234, past=Date(2019, 12, 31), eltype=Float32)[:RO] .> 0
+@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=1234, eltype=Float32)[:RO] .> 0
 
 md"""
 ## Results

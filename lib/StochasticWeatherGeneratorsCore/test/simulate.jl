@@ -85,15 +85,16 @@
         @test SWGC.past(LAST_CTX[])[:TX] == last5[:TX]
         simulate(gp, sd; seed = 1, past = rows(t, findall(>=(Date(2001, 12, 1)), t.DATE)), threads = false)
         @test last(dates(SWGC.past(LAST_CTX[]))) == Date(2001, 12, 31)
-        # past as a date is passed through to the class
-        simulate(gp, sd; seed = 1, past = Date(2001, 12, 31), threads = false)
-        @test SWGC.past(LAST_CTX[]) == Date(2001, 12, 31) && SWGC.nburnin(LAST_CTX[]) == 0
-        @test_throws "takes `past` as data" simulate(g, sd; past = Date(2001, 12, 31))
+        # past holds observations: a date is refused, whatever its type, before the class sees it
+        @test_throws "takes the past observations, not a date" simulate(gp, sd; past = Date(2001, 12, 31))
+        @test_throws "data[Date(2019, 12, 25):Date(2019, 12, 31)]" simulate(g, sd; past = DateTime(2001, 12, 31))
+        @test_throws "not a date" simulate(gp, sd; past = Date(2001, 12, 31), given = (regime = ones(Int, N),))
+        @test_throws ArgumentError simulate(gp, sd; past = [Date(2001, 12, 31)])
         @test_throws "end the day before the first simulated date 2002-01-01" simulate(g, sd; past = data[Date(2001):Date(2001, 12, 30)])
         @test_throws "no data for stations 30" simulate(g, sd; past = SWGC._select_stations(last5, [1, 2]))
         @test_throws "`burnin` cannot be combined" simulate(g, sd; past = last5, burnin = 10)
         @test_throws "non-negative" simulate(g, sd; burnin = -1)
-        @test_throws "must be a table" simulate(g, sd; past = 3)
+        @test_throws "must be a table or a WeatherData" simulate(g, sd; past = 3)
         # past changes the start, not the stream
         s1 = simulate(g, sd; seed = 5, past = last5)
         @test s1[:TX] != simulate(g, sd; seed = 5)[:TX] && s1[:TX] == simulate(g, sd; seed = 5, past = last5)[:TX]
@@ -110,6 +111,14 @@
         free = simulate(gk, sd; nsim = 2, seed = 1)
         @test all(in(1:3), free[:regime]) && length(unique(free[:regime])) == 3
         @test_throws "`given` needs `past`" simulate(gk, sd; given = (regime = z,))
+        # a class with `given_without_past` starts the conditioned simulation without past, with no burn-in
+        gf = fit(data, FreeStartToy(); seed = 1)
+        sf = simulate(gf, sd; nsim = 2, seed = 1, given = (regime = z,), threads = false)
+        @test sf[:regime] == [z z] && SWGC.past(LAST_CTX[]) === nothing && SWGC.nburnin(LAST_CTX[]) == 0
+        @test simulate(gf, sd; seed = 1, given = (regime = z, TX = tx))[:TX][:, :, 1] == tx
+        @test_throws "values must be in 1:3" simulate(gf, sd; given = (regime = fill(4, N),))
+        @test_throws "`burnin` cannot be combined" simulate(gf, sd; given = (regime = z,), burnin = 3)
+        @test SWGC.nburnin((simulate(gf, sd; seed = 1, threads = false); LAST_CTX[])) == 365
         @test_throws "needs `given.regime`" simulate(gk, sd; past = last5, given = (TX = tx,))
         @test_throws "has 10 values for $N dates" simulate(gk, sd; past = last5, given = (regime = z[1:10],))
         @test_throws "values must be in 1:3" simulate(gk, sd; past = last5, given = (regime = fill(4, N),))

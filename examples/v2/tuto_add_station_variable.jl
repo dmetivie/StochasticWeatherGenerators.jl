@@ -263,8 +263,8 @@ md"""
 md"""
 ### Initial conditions
 
-The generator starts from the weather of the training data: `past = Date(1999, 12, 31)` is the state at the end of that day (the rain of the previous days, the last temperatures and the hidden state), and the simulation starts the next day.
-Without `past`, the first year is simulated and dropped (`burnin`).
+`past` holds the observations of the days before the first simulated day: they set the start, and the hidden state of the first day is drawn from its law on that day.
+The simulation starts in 1986, before Saint-Martin-de-Hinx has data, so no observed days precede it: without `past`, the first year is simulated and dropped (`burnin`).
 """
 
 md"""
@@ -279,7 +279,7 @@ NYEAR = 50
 
 year_start = 1986
 
-@time "Total simulation $NSIMU of $NYEAR years" sims = simulate(swg, year_start:(year_start+NYEAR-1); nsim=NSIMU, seed=50000, past=Date(1999, 12, 31))
+@time "Total simulation $NSIMU of $NYEAR years" sims = simulate(swg, year_start:(year_start+NYEAR-1); nsim=NSIMU, seed=50000)
 
 md"""
 ### Results

@@ -41,7 +41,7 @@ MarginLaw
 
 ## The simulation
 
-`simulate(g, dates; nsim, seed)` calls the method of `simulate_member!` below; `given = (regime = z,)`, with `past`, imposes the label path.
+`simulate(g, dates; nsim, seed)` calls the method of `simulate_member!` below; `given = (regime = z,)` imposes the label path. MSTWeatherGen does not use `past`: its first day is drawn from its law on day 1.
 
 ```@docs
 SWGC.simulate_member!(::Any, ::Any, ::_MSTFit, ::Any)

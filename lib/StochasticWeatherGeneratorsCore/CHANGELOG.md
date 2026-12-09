@@ -10,6 +10,9 @@
   `loglikelihood`, `dof`, `nobs`, `aic`, `aicc`, `bic(g; by)`, `likelihood_kind`, `g[:var]`).
 - `simulate([rng,] g, dates | years; nsim, seed, members, past, burnin, given, sink, chunk, threads, eltype)` and
   `rand`, returning a `WeatherSimulation` (lazy Tables.jl table, `partitions`, `members`, `member`, `provenance`).
+  `past` holds the past observations, a table or `WeatherData` ending the day before the first date; the latent states
+  never come from it, and a date is an `ArgumentError`. `given` needs `past` unless the class declares the capability
+  `given_without_past`.
 - Read-outs `transitions`, `correlation`, `regime_model`, `decode` for classes that provide them.
 - `save_generator` / `load_generator` (JSON with type tags, `to_plain`, `from_plain`, `register_type`; no `eval`).
 - Climate indices `longest_spell`, `pmf_spell`, `VCX3`, `monthly_agg`.

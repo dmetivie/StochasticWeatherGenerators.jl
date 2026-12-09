@@ -26,7 +26,8 @@ MSTParams(regimes, margins::NamedTuple, covariance::CovarianceFit, distances::Ab
 
 SWGC.requested_variables(m::MSTWeatherGen) = collect(Symbol, keys(m.variables))
 SWGC.likelihood_kind(::Type{<:MSTWeatherGen}) = :composite
-SWGC.capabilities(m::MSTWeatherGen) = m.regimes === nothing ? (;) : (regimes = true,)
+SWGC.capabilities(m::MSTWeatherGen) =
+    m.regimes === nothing ? (given_without_past = true,) : (regimes = true, given_without_past = true)
 SWGC.nregimes(g::_MSTFit) = g.spec.regimes === nothing ? nothing : SWGC.params(g).regimes.K
 
 """
@@ -38,7 +39,7 @@ variables and the latent field, then the covariance of each label by the censore
 """
 function SWGC.fit_generator(data::SWGC.WeatherData, m::MSTWeatherGen; past = nothing, seed = nothing, rng = nothing,
         solver = nothing, verbose::Bool = false, kw...)
-    # `past`, the data before the window, is not used: the fit sees the window only
+    # `past`, the data that `fit` finds before the window, is not used: the fit sees the window only
     coords = SWGC.coords(data)
     coords === nothing && throw(ArgumentError(
         "MSTWeatherGen needs the coordinates of the stations, for the distances of the latent field; give the data " *

@@ -26,12 +26,14 @@
   lag 0, then fits all the free coefficients in one step on all the lags (`:joint` in the `history`), in place of the
   two rounds of temporal and spatial steps. `schedule = nothing` is `:stepwise` (`DEFAULT_SCHEDULE`), the fit as before,
   bit for bit.
-- The simulation: the label path from the transitions (or `given = (regime = z,)`, with `past` a date), then the latent
+- The simulation: the label path from the transitions (or `given = (regime = z,)`, without `past`), then the latent
   field by a vector autoregression of order `order` on the factors of each (label, node) cell that the labels can
   visit (`latent_factors`, `LatentFactors`, `visited_labels`, `simulate_latent!`), built once and shared by the members;
   the nodes are the levels of an indicator season, else `nodes` evenly spaced period indices. The first `order` days
   come from the stationary law of the first cell, and the field carries on across changes of label or node. The output
-  does not depend on the number of threads; `show(g)` prints the memory of the factors.
+  does not depend on the number of threads; `show(g)` prints the memory of the factors. MSTWeatherGen does not use
+  `past`, as data or as a date (an `ArgumentError`): its first day is drawn from its law on day 1, and it declares
+  `given_without_past`.
 - Read-outs: `transitions(g)`, `covariance(g, k, t; lag)`, `marginal(g, v; label, station, t)` (a `MarginLaw` with
   `cdf` and `quantile`) and `parameters(g, k)`, the curves θ_k(t).
 - `save_generator`/`load_generator`: the spec with its season values, the margins as typed arrays and coefficients, the

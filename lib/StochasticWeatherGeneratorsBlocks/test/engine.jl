@@ -90,19 +90,14 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
         X = Float64.(wd[:TX])
         days = SWGC.params(g).blocks.TX.θ.days
         @test all(n -> any(j -> X[:, j] == sims[:TX][:, n, 1], days[zg[n]]), 1:365)
-        # the regime path follows the transition matrices, started from the regime of the past date
-        d0 = Date(2006, 12, 31)
-        k0 = z[findfirst(==(d0), dts)]
-        sims = SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 1, 1); nsim = 4000, seed = 3, past = d0)
-        p1 = SPSM.curve(hmm, :A)[k0, 1, SWGC.period_index(SWGC.Leap366(), d0)]
-        f1 = count(==(1), sims[:regime]) / 4000
-        @test abs(f1 - p1) < 4 * sqrt(p1 * (1 - p1) / 4000)
-        # without a regime in the past (a table) the first regime follows the climatology
+        # the past holds observations only: the first regime follows the climatology of the first day, whatever the
+        # regime of the last observed day
         t1 = SWGC.period_index(SWGC.Leap366(), Date(2007, 1, 1))
         sims = SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 1, 1); nsim = 4000, seed = 4, past = past)
         c1 = R.clim[1, t1]
         @test abs(count(==(1), sims[:regime]) / 4000 - c1) < 4 * sqrt(c1 * (1 - c1) / 4000) + 1e-12
-        @test_throws ArgumentError SWGC.simulate(g, spec_dates; nsim = 1, seed = 1, past = Date(2010, 1, 1))
+        @test_throws "not a date" SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 1, 1); nsim = 1, seed = 1,
+            past = Date(2006, 12, 31))
         # a conditioned variable needs the regimes
         @test_throws ArgumentError SWGC.simulate(g, spec_dates; nsim = 1, seed = 1, past, given = (TX = ones(3, 365),))
     end
@@ -130,9 +125,13 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
         @test bctx.past.TX == Matrix{Float64}(wd[:TX][:, end-2:end]) && size(bctx.past.RR) == (3, 3)
         @test bctx.z == ones(Int, 5) && bctx.K == 2 && bctx.n2t == [1, 2, 3, 4, 5] && bctx.noise === nothing
         @test all(sims[:RR] .== 1.0)
-        # past as a date comes from the training data
-        SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 1, 2); nsim = 1, seed = 2, past = Date(2006, 12, 31))
+        # a past longer than the memory is cut to its last maxmemory days, a shorter one is kept whole
+        SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 1, 2); nsim = 1, seed = 2,
+            past = wd[Date(2006, 12, 1):Day(1):Date(2006, 12, 31)])
         @test LAST_BCTX[].past.RR == Matrix{Float64}(wd[:RR][:, end-2:end])
+        SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 1, 2); nsim = 1, seed = 2,
+            past = wd[Date(2006, 12, 31):Day(1):Date(2006, 12, 31)])
+        @test LAST_BCTX[].past.RR == Matrix{Float64}(wd[:RR][:, end:end])
         # a missing day in the past is named
         bad = WeatherData((RR = [1.0 missing 2.0; 1.0 1.0 1.0; 1.0 1.0 1.0], TX = ones(3, 3)),
             Date(2006, 12, 29):Day(1):Date(2006, 12, 31); stations = stations(wd))
@@ -148,10 +147,11 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
         three = Date(2007, 1, 1):Day(1):Date(2007, 1, 3)
         out = B.simulate_noise(g, three; past = wd[d2], given = (regime = [1, 2, 1],), noise = (RR = 7.0,))
         @test out.regimes == [1, 2, 1] && all(out.values.RR .== 7.0) && size(out.values.TX) == (3, 3)
-        out2 = B.simulate_noise(g, three; past = Date(2006, 12, 31), given = (regime = [1, 2, 1],))
+        out2 = B.simulate_noise(g, three; past = wd[d2], given = (regime = [1, 2, 1],))
         @test all(out2.values.RR .== 1.0)
-        out3 = B.simulate_noise(g, three; past = Date(2006, 12, 31), given = (regime = [1, 2, 1],))
+        out3 = B.simulate_noise(g, three; past = wd[d2], given = (regime = [1, 2, 1],))
         @test out3.values.TX == out2.values.TX
+        @test_throws "not a date" B.simulate_noise(g, three; past = Date(2006, 12, 31), given = (regime = [1, 2, 1],))
         # a past given as a table
         tbl = (DATE = repeat(d2, 3), STAID = repeat(stations(wd), inner = 4), RR = ones(12), TX = ones(12))
         out4 = B.simulate_noise(g, three; past = tbl, given = (regime = [1, 2, 1],))
