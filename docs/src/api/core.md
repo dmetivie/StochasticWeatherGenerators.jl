@@ -74,8 +74,8 @@ A class is a subtype of `AbstractGenerator` that implements `resolve`, `fit_gene
 ```@docs
 AbstractGenerator
 resolve
-fit_generator
-simulate_member!
+fit_generator(::Any, ::Any)
+simulate_member!(::Any, ::Any, ::Any, ::Any)
 requested_variables
 declared_kinds
 capabilities

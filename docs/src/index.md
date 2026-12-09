@@ -37,6 +37,7 @@ The models are classes, swapped like solvers: `fit(data, RegimeHMM())` and `fit(
 Both are assembled from blocks, so a model can be read, changed and extended: see [Rainfall and regimes](models/rain.md) and [Temperature and other variables](models/others.md).
 The models are those of version 1 (code defects aside, see the [migration guide](migration.md)); the package is built so that new models are added without breaking these ones, see the [deferred models](models/rain.md#Deferred-models).
 The spatial rain model of the paper is built this way, a `RegimeHMM` with spatial regimes, `EGPD` amounts and a conditional rain field: see [the model](models/rain.md#The-spatial-rain-model-of-the-paper) and its [tutorial](examples/tuto_paper_rain_field.md).
+The multivariate space-time generator of [2024_obakrim_MultivariateSpacetimeStochastic](@citet), `MSTWeatherGen`, is a class of its own package, `StochasticWeatherGeneratorsMSTWeatherGen`: see [the model](models/mstweathergen.md) and its [tutorial](examples/tuto_mstweathergen.md).
 
 ### Install
 

@@ -1,0 +1,271 @@
+```@meta
+CurrentModule = StochasticWeatherGeneratorsMSTWeatherGen
+```
+
+# Several variables in space and time: MSTWeatherGen
+
+```@contents
+Pages = ["mstweathergen.md"]
+Depth = 3
+```
+
+[`MSTWeatherGen`](@ref) is the multivariate space-time weather generator of [2024_obakrim_MultivariateSpacetimeStochastic](@citet), written for the R package [MSTWeatherGen](https://github.com/Chair-Geolearning/MSTWeatherGen). The port follows the model and the paper, in the style of this package, with the defects of the R code fixed and listed [below](#Defects-of-the-R-code-fixed-by-the-port).
+Each day has a weather type, given as a path of labels. Given its weather type, the day of every variable at every site is a transform of one latent Gaussian field over the variables and the sites, with a space-time covariance of the weather type and the season. The simulation draws the weather types, then the field day by day by a vector autoregression, then the variables through their margins.
+
+The class is in its own package, because it needs the heavier dependencies of [SpaceTime](../api/spacetime.md). Load it next to the umbrella:
+
+```julia
+using StochasticWeatherGenerators, StochasticWeatherGeneratorsMSTWeatherGen
+
+model = MSTWeatherGen(
+    regimes     = weather_types,       # table (DATE, z), labels 1..K; nothing = one label
+    season      = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11),
+    variables   = (RR = ZeroInflated(Empirical()),         # zeros below a threshold
+                   FF = Empirical(standardize = 2),
+                   TX = Empirical(standardize = 2)),
+    transitions = Window(30),          # the paper's window counts
+    estimator   = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1),
+    order       = 1)                   # order M of the vector autoregression
+swg  = fit(obs, model; seed = 0)       # obs: DATE, STAID, LAT, LON and the variables
+sims = simulate(swg, 1990:2050; nsim = 10, seed = 1)
+```
+
+The [tutorial](../examples/tuto_mstweathergen.md) follows the vignette of the R package on its SAFRAN data, and the functions are in the [MSTWeatherGen](../api/mstweathergen.md) API page.
+
+## The model
+
+Write ``Y_n^{v,s}`` for the variable ``v \in \{1, \dots, p\}`` at the site ``s \in \{1, \dots, D\}`` on the day ``n``, ``z_n \in \{1, \dots, K\}`` for the label of the day and ``t_n \in \{1, \dots, 366\}`` for its period index (`n2t`, the day of the year on the 366-day calendar, February 29 included).
+
+### Weather types
+
+The labels are given as a path, a table of dates and labels `z` from 1 to `K` (`regimes`); they are not learned. A label is the same weather type all year: the weather types of the R package, computed per season, are labels that only occur in their season.
+The tutorial's labels are the Viterbi path of the rain-occurrence HMM of `RegimeHMM`; any classification works, as long as every data day has a label.
+
+The labels follow a Markov chain with the transition probabilities ``A_{ij}(t)`` of the period index ``t`` of the first day. `transitions(g)` is the `K × K × 366` array.
+
+- `Window(L)`, the default with `L = 30`, is the estimator of the paper: ``A_{ij}(t)`` is the frequency of the transitions ``i \to j`` between consecutive days whose first day is within `L` days of ``t`` on the cyclic 366-day calendar.
+- A season value fits the transitions per season level (counts per level for `Seasons(...)` or `Monthly()`) or as a seasonal multinomial logit of SmoothPeriodicStatsModels (an integer degree or a basis).
+
+A row without transitions takes the frequencies of the next-day labels of its window or level.
+
+### Margins
+
+The margin of a variable is its anamorphosis ``Y = \psi(Z)``, the map that turns a standard Gaussian ``Z`` into the variable [2012_chiles_GeostatisticsModelingSpatial](@cite), whose inverse is ``Z = \Phi^{-1}(F(Y))``. There is one margin per variable, site, label and period index:
+
+| Spec | The law ``F`` | Use |
+|:---|:---|:---|
+| [`Empirical`](@ref)`()` | the transform of the R package ("truncated ordered quantile normalization"): the plotting positions ``(r - 1/2)/n`` of the mid-ranks, linear between the data, and logistic tails beyond them, fitted by maximum likelihood | one table per (season level, label, site); needs an indicator or constant season |
+| `Empirical(standardize = d)` | the same, after removing a smooth daily mean and standard deviation per site, fitted by a seasonal Normal of degree `d` on all the days | variables that are not censored; replaces the moving averages of the R package |
+| [`Parametric`](@ref)`(F; season)` | a family with a SmoothPeriodicStatsModels `seasonal_family` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, ...), whose parameters are seasonal curves per label and site | any season |
+| [`ZeroInflated`](@ref)`(margin; lower = 0.0, season)` | an atom ``p_0`` at `lower`, and `margin` above it | rain, or any variable with an atom at a bound |
+
+Under `ZeroInflated`, the latent value of an observation ``y`` above `lower` is ``\Phi^{-1}\big(p_0 + (1 - p_0) F(y)\big)``, and the field is censored below the threshold ``T = \Phi^{-1}(p_0)`` on a day at `lower`. The probability ``p_0`` is a frequency per (label, season level), or a seasonal Bernoulli law given the labels. A censored `Empirical` cell with at least 80 % of its values at `lower` adds the values of its nearest sites until it holds 50 values above it, as the R package does. Without `ZeroInflated`, a zero is an ordinary value.
+A `Parametric` margin has no such pooling: each (label, site) cell is fitted on its own values. On the SAFRAN data of the vignette with `season = 1`, a zero-inflated `Gamma` fails in the cells where a label has only a few wet days (its shape goes to zero), while `LogNormal` fits every cell.
+
+### The latent Gaussian field
+
+Given the labels, the latent vector ``Z_n = (Z_n^{v,s})`` of the ``pD`` items (variable, site) is a Gaussian field with unit variances. Between the variables ``i`` and ``j`` at the distance ``h`` (km) and the time lag ``u`` (days), its covariance for the label ``k`` at the period index ``t`` is the multivariate Gneiting-Matérn function `MultivariateGneitingMatern` of [SpaceTime](../api/spacetime.md), with the parameters ``\theta_k(t)``:
+
+```math
+\begin{aligned}
+C_{ij}(h, u) &= \sqrt{w_i w_j}\, R^1_{ij}\, T_{ij}(u) + \sqrt{(1 - w_i)(1 - w_j)}\, R^2_{ij}\, S_{ij}(h, u), \\
+T_{ij}(u) &= \frac{\sqrt{(1 - C_i^2)(1 - C_j^2)}}{\tau_{ij}(u)}, \qquad
+S_{ij}(h, u) = n_{ij}\, \frac{M_{\nu_{ij}}\big(h / (c_{ij} \sqrt{\eta_{ij}(u)})\big)}{\eta_{ij}(u)\, \kappa_{ij}(u)}, \\
+\eta_{ij}(u) &= \psi(u; a_1, \alpha_1)^{\beta} - A_i A_j\, \psi(u; a_2, \alpha_2)^{-\beta}, \\
+\kappa_{ij}(u) &= \psi(u; d_1, \varepsilon_1)^{\delta} - B_i B_j\, \psi(u; d_2, \varepsilon_2)^{-\delta}, \\
+\tau_{ij}(u) &= \psi(u; g_1, \lambda_1)^{\mu} - C_i C_j\, \psi(u; g_2, \lambda_2)^{-\mu}, \qquad \psi(u; r, \alpha) = 1 + (|u|/r)^{2\alpha},
+\end{aligned}
+```
+
+where ``M_\nu`` is the Matérn correlation of smoothness ``\nu``, ``\nu_{ij} = (\nu_i + \nu_j)/2``, ``c_{ij}^{-2} = (c_i^{-2} + c_j^{-2})/2``, and ``n_{ij}`` is the normalization that makes ``C_{ii}(0, 0) = 1``.
+The first term is regional: it is the same at all the sites and only decays in time. The second is local: a Matérn function of the distance whose range grows with the lag, as in the class of [2002_gneiting_NonseparableStationaryCovariance](@citet).
+
+| Parameter | Number | Space | Role | R name |
+|:---|:---|:---|:---|:---|
+| `a₁, α₁, a₂, α₂, β` | shared | ranges > 0 (days), exponents in (0, 1] | the growth of the spatial range with the lag, ``\eta`` | `1/a1, b1, 1/a2, b2, c` |
+| `d₁, ε₁, d₂, ε₂, δ` | shared | as above | the decay in time of the local term, ``\kappa`` | `1/d1, e1, 1/d2, e2, f` |
+| `g₁, λ₁, g₂, λ₂, μ` | shared | as above | the decay in time of the regional term, ``\tau`` | `1/g1, l1, 1/g2, l2, m` |
+| `c_i` | per variable | > 0 (km) | the spatial range | `1/aii` |
+| `ν_i` | per variable | > 0 | the smoothness in space | `nuii` |
+| `A_i`, `B_i`, `C_i` | per variable | [0, 1) | the interaction of the variables in ``\eta``, ``\kappa`` and ``\tau`` | `Ai`, `Bi`, `Ci` |
+| `w_i` | per variable | [0, 1] | the weight of the regional term | in `beta1ij` |
+| `π¹_k_j`, `π²_k_j` | per pair ``k < j`` | (-1, 1) | the canonical partial correlations of the correlation matrices ``R^1`` and ``R^2`` | in `beta1ij`, `rho2ij` |
+
+The R code's `beta1ij` is ``\sqrt{w_i w_j}\, R^1_{ij} \sqrt{(1 - C_i^2)(1 - C_j^2)}`` and its `rho2ij` is ``\sqrt{(1 - w_i)(1 - w_j)}\, R^2_{ij}``. There are ``15 + 6p + p(p - 1)`` parameters: 39 for three variables.
+
+The function is a valid cross-covariance in two dimensions of space whenever ``R^1`` and ``R^2`` are correlation matrices: in its spectral form in space, the first bracket of ``\eta_{ij}(u) = [\psi_1^\beta - 1] + [1 - A_i A_j \psi_2^{-\beta}]`` is a variogram, and the exponential of the second expands into positive semi-definite terms of rank one; the same argument covers ``1/\kappa`` and ``1/\tau``. The parametrization keeps every ``\theta`` in this space, with unit variances, so the matrices are valid by construction.
+It is the form of the R code, which differs from the printed form of the paper (equations 7-10): the paper has an exponential regional term and divides by ``(\eta + 1)^{d/2}``, the code has a generalized Cauchy regional term and divides by ``\eta``. Both are valid.
+
+### The censored pairwise likelihood
+
+The covariance of each label is fitted by the composite likelihood of pairs [2011_varin_OverviewCompositeLikelihood](@cite) of the latent values, built from the data through the fitted margins. A pair joins the item ``a`` on the day ``n_1`` and the item ``b`` on the day ``n_2 \ge n_1``, at most `maxlag` days apart; the site pairs are drawn by the pair design of the estimator.
+Write ``z_a, z_b`` for the latent values, ``T_a, T_b`` for their thresholds on their own days, and ``\rho = C_{v_a v_b}(h_{ab}, n_2 - n_1)`` under ``\theta_k(t_{n_2})``, the parameters at the period index of the later day. The term of the pair is its exact bivariate law, unconditional:
+
+```math
+\ell_{ab}(\theta) =
+\begin{cases}
+\log \varphi_2(z_a, z_b; \rho) & \text{both observed,} \\
+\log \varphi(z_a) + \log \Phi\!\left(\dfrac{T_b - \rho z_a}{\sqrt{1 - \rho^2}}\right) & z_b \text{ censored,} \\
+\log \Phi_2(T_a, T_b; \rho) & \text{both censored.}
+\end{cases}
+```
+
+The composite log-likelihood of the label ``k`` sums the terms of the pairs whose two days have the label ``k``.
+
+- **The pairs of sites.** [`SampledPairs`](@ref StochasticWeatherGeneratorsSpaceTime.SampledPairs)`(ncenters, npartners)` is the design of the paper (equations 17-18): `ncenters` centres, the sites nearest to the k-means centroids of the coordinates (best of `nstart` starts), each paired with `npartners` sites drawn without replacement with the weight ``1/((h/\text{scale})^2 + 1)``, ``h`` in km. The pairs are drawn once from the fit stream (`seed`). [`AllPairs`](@ref StochasticWeatherGeneratorsSpaceTime.AllPairs)`(maxdist)` takes all the sites at most `maxdist` apart. A pair of sites gives every pair of variables, and a centre gives the pairs of its own variables on the same day.
+- **``\Phi_2``** of the pairs where both values are censored is the option `bivariate_cdf` of [`PairwiseCensored`](@ref StochasticWeatherGeneratorsSpaceTime.PairwiseCensored): `:genz`, the quadrature of [2004_genz_NumericalComputationRectangular](@citet), accurate to about ``10^{-15}``, is the default of MSTWeatherGen; `:tsay_ke`, an approximation, is the default of the conditional rain field.
+- **Seasons.** With an indicator or constant season, each (label, season level) is fitted on its own, on the pairs whose later day is in the level: the design is block-diagonal, so this is the fit per season of the R package. A level without days of the label takes the fit of the label over the year. With a smooth season, the coefficients of each label are fitted at once.
+
+### Simulation
+
+1. **The labels.** They are drawn from the transitions, the first one from the label climatology of the first day (or from the label of the date `past`, a date of the path). `simulate(g, dates; past, given = (regime = z,))` imposes the path `z` instead; then the transitions are not used.
+2. **The latent field.** It is a vector autoregression of order ``M`` = `order`, whose matrices change with the label ``k`` and the node ``\nu`` of the day:
+
+   ```math
+   Z_n = \sum_{m=1}^{M} B_{k,\nu,m}\, Z_{n-m} + L_{k,\nu}\, \varepsilon_n, \qquad \varepsilon_n \sim \mathcal{N}(0, I_{pD}).
+   ```
+
+   ``B_{k,\nu,m}`` and ``L_{k,\nu} L_{k,\nu}^\top`` solve the block Yule-Walker equations of the lag covariances ``C_k(0), \dots, C_k(M)`` at the period index of the node, the same regressions as the rain field of [SpaceTime](../api/spacetime.md). With an indicator season, the nodes are the season levels, so the matrices are exact; with a smooth season, they are `nodes` period indices spread over the year and each day takes the nearest. The first ``M`` days come from the stationary law of the first (label, node) cell, and the field then carries on across the changes of label and node.
+3. **The variables.** ``Y = \psi(Z)`` per variable, site, label and period index: `lower` at or below the threshold under `ZeroInflated`, and the standardization undone.
+
+Within a run of one label longer than ``M`` days, the autoregression reproduces ``C_k(h, u)`` exactly for ``u \le M``, across variables and sites; beyond ``M``, it extends it by the Markov property. The fit uses the lags up to `maxlag`, so `order ≥ maxlag` reproduces everything that is fitted; `fit` warns otherwise.
+
+### Seasonality through the period index
+
+Every seasonal quantity is a function of the period index `n2t`, through the [TimeVaryingParameters](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl) bases of SmoothPeriodicStatsModels. The `season` of the model is the default of every part; a part with its own `season` keeps it.
+
+| `season` | Basis | Meaning |
+|:---|:---|:---|
+| `0` | `ConstantBasis()` | one value all year |
+| [`Seasons`](@ref StochasticWeatherGeneratorsBlocks.Seasons)`(DJF = (12, 1, 2), …)` | `IndicatorBasis` | constant within groups of months (the seasons of the R package); the default |
+| [`Monthly`](@ref StochasticWeatherGeneratorsBlocks.Monthly)`()` | `IndicatorBasis` | constant within each month |
+| `d ≥ 1` | `TrigBasis(366, d)` | smooth daily, a trigonometric polynomial of degree `d` |
+| any basis | itself | e.g. `CyclicBSplineBasis(366, 8)` |
+| a NamedTuple | one per covariance parameter | e.g. `(c = 1,)`: only the ranges are seasonal, the others constant |
+
+| Part | Indicator or `0` | Smooth |
+|:---|:---|:---|
+| Transitions, `Window(L)` | counts of the consecutive days within `L` days of each period index | the same |
+| Transitions, a season value | counts per level | a seasonal multinomial logit given the path |
+| `Empirical` margins | one table per (level, label, site) | not available: use `Empirical(standardize = d)` with `season = 0` |
+| `Parametric` margins and ``p_0`` | a seasonal law per site given the labels (``p_0`` in closed form) | the same, smooth |
+| Covariance ``\theta_k(t)`` | one fit per (label, level) | one fit per label of the coefficients ``\beta_k``, with ``\theta_k(t) = \text{link}^{-1}(B(t)\beta_k)`` |
+
+Each covariance parameter has a link: a log for the ranges, `c` and `ν`, an interval for the exponents, `A`, `B`, `C`, `w` and the partial correlations, and a constant when the estimator fixes it (`lower = upper`). So ``\theta_k(t)`` is in the parameter space at every ``t``, and the covariance is valid at every period index.
+A smooth season needs every label in every month of the data, and costs much more to fit (see the [implementation notes](#Cost-of-smooth-seasons)).
+
+## Are the likelihood and the simulation sound?
+
+### Why the critique of the conditional rain field does not carry over
+
+The [conditional rain field](rain.md#The-conditional-rain-field) of the paper model conditions a Gaussian field on occurrences drawn by another model, the HMM. Two approximations follow: the forward simulator ignores the occurrences of the coming days, and the pairwise likelihood of a pair ignores the occurrences of the other sites and days, which biases the temporal parameters.
+
+MSTWeatherGen has no occurrence model: a zero is the field below its threshold. So:
+
+- **The likelihood is sound.** Each censored term is the exact bivariate law of the pair under the model, given the labels. Its score has mean zero, so the estimator is consistent, by the theory of composite likelihoods [2011_varin_OverviewCompositeLikelihood](@cite). Sampled pairs and short lags cost efficiency, not bias. Standard errors would need the Godambe sandwich; neither the R package nor the port gives them.
+- **The simulation is sound within a run of one label.** The field is unconditional given the labels, so drawing it day after day is exact, with no Gibbs sweeps.
+
+The fit and the simulator target the same model. The shared pairwise accumulator of SpaceTime keeps both kernels: `given = :none` for MSTWeatherGen, and `given = :occurrence` for the conditional rain field, with its approximations.
+
+### Where it is weaker
+
+- **(a) Switches of label.** After a switch from the label ``k'`` to the label ``k``, with ``M = 1``, the latent covariance of the day is
+
+  ```math
+  C_k(0) + B_k \big(C_{k'}(0) - C_k(0)\big) B_k^\top, \qquad B_k = C_k(1)\, C_k(0)^{-1},
+  ```
+
+  not ``C_k(0)``. It returns to ``C_k(0)`` geometrically, through the powers ``B_k^j``. The margins assume unit variances, so the quantiles are slightly off for a few days after a switch. A change of node with a smooth season is a smaller switch of the same kind. This is inherent to the scheme of the paper and is kept; the tests of the package check the formula.
+- **(b) The labels come from the data.** The weather types are clusters of the same variables (in the R package), or a decoded rain HMM (in the tutorial). Given its label, the field is therefore not Gaussian: the margins per label absorb the marginal effect, and the dependence fitted is the one within labels. The parameters are the pseudo-true values of the working model, which is fine for a generator; the consistency above holds for that working model.
+- **(c) Pairs of days across a switch.** The R package scores them with ``C_k(u)``, a covariance that the simulator never produces there. The port only keeps the pairs of days of the same label, so the fitted ``C_k(u)`` is what the autoregression reproduces within runs.
+- **(d) The R implementation breaks the exactness.** It drops the zeros of every variable, uses the thresholds of the wrong weather type on the pairs of days, and moment-matches ``R^2`` with the zeros as values. The port fixes the three (table below).
+- **(e) The ``\Phi_2`` of Tsay and Ke** is an approximation. It is an option (`bivariate_cdf = :tsay_ke`), not the default: MSTWeatherGen uses the quadrature of Genz.
+
+## What differs from the R package
+
+### Defects of the R code fixed by the port
+
+The references are to the [R code](https://github.com/Chair-Geolearning/MSTWeatherGen/tree/08f525e/R) at commit `08f525e`.
+
+| Defect of the R code (file:line) | The port |
+|:---|:---|
+| DJF windows: `factor(substr(dates, 6, 11))` sorts the MM-DD alphabetically (`Weather_types.R:236`) and `scale_data` smooths in the order of first appearance (`Transformation.R:286, 306-311`): February 29 neighbours December 1, and December 31 is not next to January 1 | a cyclic 366-day calendar |
+| Transitions counted between days that are not consecutive, as February 28 → December 1 of a calendar year (`Weather_types.R:201-208`) | consecutive days only |
+| Transitions looked up by the exact training date; any other date uses the last training date (`Weather_types.R:297-305`) | by period index |
+| At each change of season, the first ``M`` days repeat the last latent days of the previous season, reversed when ``M \ge 2`` (`Simulation_helper_functions.R:144-146`, `MSTWeatherGen.R:317`) | one continuous autoregression |
+| `by_season = FALSE` cannot simulate: `parm$wt` is `NULL` (`MSTWeatherGen.R:147-150`) | `season = 0` is an ordinary season |
+| The exact zeros of **every** variable are dropped from the transform and from the likelihood (`Transformation.R:107-114, 412`; `Covariance_and_loglikelihood.R:551-554`); the vignette data has 52 cell-days with `TX = 0.0` °C | zeros are special only under `ZeroInflated` |
+| The extrapolated tails lack the rescaling by ``f_0`` of the interior (`Transformation.R:193-215, 243-258` against `:33`) | the same rescaling |
+| Unit variances not enforced: `nearPD(cr - ax)` may change the diagonal, and nothing bounds `beta1ii` ≤ ``1 - C_i^2`` (`Covariance_and_loglikelihood.R:219`) | by the parametrization |
+| ``R^2`` moment-matched to correlations pooled over all the weather types, with the zeros as 0 (`GRF_helper_functions.R:679-683, 699`) | ``R^2`` by the pairwise likelihood per label |
+| Pairs of days use the thresholds of the weather type ``k`` for the earlier day, whatever its type (`GRF_helper_functions.R:405`) | each day's own thresholds |
+| A random penalty `abs(rnorm(1)) * 1e20` (`Covariance_and_loglikelihood.R:534, 589`); Nelder-Mead with 100 iterations on about 40 parameters | deterministic, links, automatic differentiation |
+| `loglik_spatial`: an `else if` chain that keeps one case only, the threshold 0 instead of ``T``, and no `log` in the both-censored term (`:644-652`) | all the censored terms |
+| The initial draw `chol(cov0) %*% z` uses the upper factor; the burn-in reads `wt[1:20]`; `(M+1):num_steps` counts down for short segments (`Simulation_helper_functions.R:149, 176-184`) | the stationary start |
+| AR fallback: `$bk$Bk` partially matches `Bk_0`; `j = 0` and `K + 1` are out of range (`:111-117`) | no fallback needed |
+| Transform fallback: `order(...)` gives ranks, `next` in a `while` loops forever, `fit$coefficients` is `coef` (`Transformation.R:417-431, 475-477`) | not needed |
+| Transition rows with no successor are 0/0 = `NaN` (`Weather_types.R:211`) | a fallback row |
+| `names_weather_types` is ignored by the clustering (`Weather_types.R:77`) | the weather types are given |
+| `names[1]` is renamed "Precipitation" (`MSTWeatherGen.R:60-61`); the seasons must be named `s1` to `s9` (`Simulation_helper_functions.R:311`); `filter_season_data` reorders the data but not the dates (`Other_helper_functions.R:127`) | free names |
+
+`scale_data` also skips the standardization, with a warning, when the data cover 5 years or fewer (`Transformation.R:281`), so the vignette's run on 2018-2021 is not standardized even with `scale = TRUE`. `Empirical(standardize = d)` always standardizes.
+
+### Modelling choices kept
+
+- The weather types are common to the domain.
+- The covariance is the form of the R code rather than the printed form of the paper (see [above](#The-latent-Gaussian-field)).
+- The cross-covariances are symmetric: ``C_{ij}(h, u) = C_{ji}(h, u)``.
+- The estimation is stepwise, on a sampled design of pairs.
+- The simulation is the regime-switching autoregression, with the variance after a switch of (a).
+
+### Decisions taken during the port
+
+- **``\Phi_2``**: Genz's quadrature is the default of MSTWeatherGen (`bivariate_cdf = :genz`); Tsay and Ke's approximation stays the default of the conditional rain field, whose results are unchanged.
+- **k-means restarts**: `SampledPairs(nstart = 10)` runs the k-means of the centres from 10 starts and keeps the best, as R's `kmeans(nstart)` can.
+- **The label path in simulation**: drawn from the transitions, or imposed with `given = (regime = z,)`; the transitions are only needed to draw new paths.
+- **`Window(L)`** counts the transitions across the season boundaries, and a (label, season level) cell without days takes the fit of the label over the year, as the margins do.
+- **Smooth transitions** (a season value with a smooth basis) are fitted without a penalty.
+- **The names**: the margin wrapper is `ZeroInflated`, since Distributions exports `Censored`; "anamorphosis" is the word of the docs, not a type.
+- **Smaller changes**: the window is `Window(30)` as in the paper (the R code uses about ±15 days); the weights of the pair design use the distance in km with `scale`, where the R code uses degrees; above the largest value, ``P(Y > y) = (1 - p_0)(1 - F(y))``, with the mass of the atom; the logistic tails are fitted to the plotting positions; tied values take the same level; dry sites pool their nearest sites by great-circle distance; the range `c` starts at half the median distance of the pairs of sites rather than 1 km.
+
+## Implementation notes
+
+### The fit
+
+`fit` runs the steps in order: the labels of the data days, the transitions, the margins and the latent field, then the covariance of each label (or each (label, season level) cell) by the stepwise schedule of the R package, in link space:
+
+1. a Matérn start per variable ``v``: ``(c_v, \nu_v)`` of the Matérn correlation alone, on the pairs of the same variable at lag 0;
+2. a spatial step at lag 0, on `w`, `π¹`, `π²`, `C`, `c` and `ν`;
+3. twice: a temporal step on all the lags (the 15 shared parameters, `A`, `B` and `C`), then the spatial step on all the lags.
+
+Each step runs the solver of the estimator (by default `LBFGS` with a backtracking line search, [`default_covariance_solver`](@ref StochasticWeatherGeneratorsSpaceTime.default_covariance_solver)) with ForwardDiff gradients, for at most `maxiters` iterations; it is deterministic. The starts are those of the R code moved inside the bounds, with `c` at half the median distance of the pairs; `start`, `lower` and `upper` of the estimator name parameters (`c_2`) or groups (`c`). `fitinfo(g)` and the `history` of the [`CovarianceFit`](@ref) record each step.
+
+### Numerical safeguards
+
+- A structure with a smoothness ``\nu > 50`` scores ``-\infty``: the Bessel function takes ``\lfloor \nu \rfloor`` recurrence steps, so a far step of the solver would run for ever. A point where the special functions raise a numerical error (`DomainError`, `InexactError` or `OverflowError`) also scores ``-\infty``; other errors propagate.
+- The objective of each step is divided by the absolute value of its start, so that the first quasi-Newton step stays near the start in link space. A step that ends on a worse or non-finite value keeps its start.
+- The fit warns when some of its steps stop before converging, and `show` of the [`CovarianceFit`](@ref) gives their number.
+- A weight `w` fixed at 0 or 1 is moved inside ``(0, 1)`` by a rounding under automatic differentiation: ``\sqrt{w_i w_j}`` has no derivative there, and its zero partials would give `NaN`.
+- The thresholds are clamped to ``\pm 6`` (`threshold_clamp`).
+
+### Cost of smooth seasons
+
+The pairs of a season level share one covariance structure, so a fit with `Seasons` or `Monthly()` evaluates one structure per (label, level) cell.
+With a smooth season, the likelihood of a label evaluates one structure per period index of the later days of its pairs, up to 366, each with its own constants for every (pair of items, lag): up to 366 times the cost of a season level, so the fit is much slower. The structures are scored in batches of consecutive period indices, at most ``2^{15}`` (structure, pair of items, lag) at a time, which bounds the memory.
+`Seasons` is the fast route and the default.
+
+### The factors of the simulation
+
+The factors are built once per (label, node) cell that the transitions can visit, and shared by the members and the threads; a given path that visits another cell builds it for that simulation only. A cell holds, for ``m = 0, \dots, M``, the regression on ``m`` previous days (``pD \times m\,pD``) and the factor ``L`` (``pD \times pD``), so
+
+```math
+\frac{(M + 1)(M + 2)}{2}\, (pD)^2 \times 8 \text{ bytes}
+```
+
+per cell. At the size of the vignette (``p = 3``, ``D = 108``, ``M = 1``) a cell takes 2.4 MiB, and the 16 cells of 4 labels and 4 seasons 38 MiB. `show(g)` prints the memory of the factors.
+
+## References
+
+```@bibliography
+Pages = ["mstweathergen.md"]
+```

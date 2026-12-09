@@ -34,7 +34,8 @@ GibbsSampler
 
 ```@docs
 GneitingMatern
-covariance
+covariance(::GneitingMatern, ::Any, ::Any)
+covariance(::MultivariateGneitingMatern, ::Any, ::Any, ::Integer, ::Integer)
 ```
 
 ## The multivariate covariance

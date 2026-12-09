@@ -47,6 +47,8 @@ Each model these pages used to list as a to-do has a place in the architecture: 
 | State-of-the-art temperature models with good extremes | Coupling on the innovation scale and a site copula on the difference; non-Gaussian copulas | New values of `coupling` and `copula` of `Difference`; a new `AbstractDependence` subtype (Copulas.jl) |
 | Domain-specific models and other multivariate models [2018_sparks_IMAGEMultivariateMultisite, 2010_flecher_StochasticDailyWeather](@cite) | A seasonal, improved MSTWeatherGen on a space-time structure | `AbstractDependence` over (variable, site) indexes and the `structure` slot; a new class `…MSTWeatherGen` |
 
+The seasonal MSTWeatherGen is done, as a class of its own package: see [MSTWeatherGen](mstweathergen.md).
+
 ## References
 
 ```@bibliography
