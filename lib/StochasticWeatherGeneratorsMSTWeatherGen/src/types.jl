@@ -76,7 +76,8 @@ SmoothPeriodicStatsModels `seasonal_family`) per site, whose parameters are seas
 
 `season` is the season of the parameters (a degree, `Seasons(...)`, `Monthly()`, a basis or a NamedTuple per
 parameter); `nothing` takes the model's. `shrinkage = λ` adds `λ‖θ - θ₀‖²` to the fit of each label at a site, with θ
-the coefficients of the label and θ₀ those of the site's fit over all labels, which also starts each label.
+the coefficients of the label and θ₀ those of the site's fit over all labels, which also starts each label. A site with
+fewer than two values of its own takes θ₀ from the values it pools, with a warning.
 """
 struct Parametric{F,S} <: AbstractMargin
     family::F
@@ -214,7 +215,7 @@ const DEFAULT_ESTIMATOR = PairwiseCensored(pairs = SampledPairs(ncenters = 15, n
     MSTWeatherGen(; regimes = nothing, season = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11),
                   variables, transitions = Window(30),
                   estimator = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1),
-                  order = 1, nodes = 12)
+                  order = 1, nodes = 12, switch = :transport)
 
 The multivariate space-time weather generator of Obakrim et al. (2025): given weather-type labels, a latent Gaussian
 field over the variables and sites with a Gneiting-Matérn covariance per label, and per-variable margins.
@@ -230,6 +231,9 @@ field over the variables and sites with a Gneiting-Matérn covariance per label,
   name parameters as the season does, and the bounds narrow the parameter space.
 - `order` is the order of the vector autoregression of the latent field, and `nodes` the number of period indices
   where smooth covariances are built for simulation.
+- `switch` sets the latent state at a change of cell (label, season level or node): `:transport` moves the state of
+  the last `order` days to the stationary law of the new cell by the optimal transport map; `:carryover` keeps it, as
+  the paper does, which distorts the variance of the days after the change.
 """
 struct MSTWeatherGen{R,S,V<:NamedTuple,T,E} <: SWGC.AbstractGenerator
     regimes::R
@@ -239,8 +243,9 @@ struct MSTWeatherGen{R,S,V<:NamedTuple,T,E} <: SWGC.AbstractGenerator
     estimator::E
     order::Int
     nodes::Int
-    function MSTWeatherGen{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes) where {R,S,
-            V<:NamedTuple,T,E}
+    switch::Symbol
+    function MSTWeatherGen{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes,
+            switch) where {R,S,V<:NamedTuple,T,E}
         (regimes === nothing || regimes isa LabelPath) || throw(ArgumentError(
             "regimes must be nothing or a path, a table with a date and a z column or (dates, z), got a $(typeof(regimes))"))
         _season_value(season, "the model"; names = :any)
@@ -250,10 +255,11 @@ struct MSTWeatherGen{R,S,V<:NamedTuple,T,E} <: SWGC.AbstractGenerator
         _check_estimator(estimator, length(variables))
         _check_count(order, "order")
         _check_count(nodes, "nodes")
-        return new{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes)
+        _check_switch(switch)
+        return new{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes, switch)
     end
 end
-function MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes)
+function MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes, switch = :transport)
     variables === nothing && throw(ArgumentError(
         "MSTWeatherGen needs `variables`, a NamedTuple of margins such as (RR = ZeroInflated(Empirical()), TX = Empirical())"))
     variables isa NamedTuple || throw(ArgumentError(
@@ -263,12 +269,15 @@ function MSTWeatherGen(regimes, season, variables, transitions, estimator, order
     s = _season_value(season, "the model"; names = :any)
     tr = transitions isa Window ? transitions : _season_value(transitions, "transitions")
     return MSTWeatherGen{typeof(path),typeof(s),typeof(variables),typeof(tr),typeof(estimator)}(path, s, variables, tr,
-        estimator, _check_count(order, "order"), _check_count(nodes, "nodes"))
+        estimator, _check_count(order, "order"), _check_count(nodes, "nodes"), _check_switch(switch))
 end
 
 MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing, transitions = Window(30),
-    estimator = DEFAULT_ESTIMATOR, order = 1, nodes = 12) =
-    MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes)
+    estimator = DEFAULT_ESTIMATOR, order = 1, nodes = 12, switch = :transport) =
+    MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes, switch)
+
+_check_switch(s) = s isa Symbol && s in (:transport, :carryover) ? s :
+    throw(ArgumentError("switch must be :transport or :carryover, got $(repr(s))"))
 
 const _MSTFit = SWGC.FittedGenerator{<:MSTWeatherGen}
 

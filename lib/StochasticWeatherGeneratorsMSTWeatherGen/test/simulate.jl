@@ -108,6 +108,18 @@ lagcov(Z, u) = (N = size(Z, 2); Z[:, u+1:N] * transpose(Z[:, 1:N-u]) / (N - u))
                 @test maximum(abs, X[u+1] * transpose(X[1]) / reps - C[u+1]) < 0.05
             end
         end
+        # switch = :carryover keeps the state, builds no map, and gives the first day of label 1 the paper's covariance
+        F = MST._with_cells(MST.latent_factors(cov, R, h, 1, 12; switch = :carryover), cov, h, z, tt)
+        @test isempty(F.maps) && F.switch === :carryover && occursin("carry-over", repr(F))
+        X = Matrix{Float64}(undef, 6, reps)
+        Z = Matrix{Float64}(undef, 6, 34)
+        rng = Xoshiro(9)
+        for r in 1:reps
+            MST.simulate_latent!(rng, Z, F, z, tt)
+            X[:, r] = Z[:, 31]
+        end
+        @test maximum(abs, X * transpose(X) / reps - (C[1] + W * (C2[1] - C[1]) * transpose(W))) < 0.05
+        @test_throws "switch must be :transport or :carryover" MST.latent_factors(cov, R, h, 1, 12; switch = :keep)
     end
 
     @testset "a covariance singular in floating point" begin

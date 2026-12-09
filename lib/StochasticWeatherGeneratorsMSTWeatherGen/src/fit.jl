@@ -6,7 +6,7 @@
 
 The fitted parameters of an [`MSTWeatherGen`](@ref): the label `regimes` (a `Blocks.FittedRegimes`), the
 [`FittedMargin`](@ref) of each variable, the [`CovarianceFit`](@ref) of the latent field, the station `distances` (km),
-the `order` and `nodes` of the simulation and its [`LatentFactors`](@ref).
+the `order`, `nodes` and `switch` of the simulation and its [`LatentFactors`](@ref).
 """
 struct MSTParams{R,M<:NamedTuple,C<:CovarianceFit}
     regimes::R
@@ -15,12 +15,13 @@ struct MSTParams{R,M<:NamedTuple,C<:CovarianceFit}
     distances::Matrix{Float64}
     order::Int
     nodes::Int
+    switch::Symbol
     factors::LatentFactors
 end
 
 MSTParams(regimes, margins::NamedTuple, covariance::CovarianceFit, distances::AbstractMatrix, order::Integer,
-    nodes::Integer) = MSTParams(regimes, margins, covariance, Matrix{Float64}(distances), Int(order), Int(nodes),
-    latent_factors(covariance, regimes, distances, order, nodes))
+    nodes::Integer, switch::Symbol = :transport) = MSTParams(regimes, margins, covariance, Matrix{Float64}(distances),
+    Int(order), Int(nodes), switch, latent_factors(covariance, regimes, distances, order, nodes; switch))
 
 # ---------------------------------------------------------------- the class protocol
 
@@ -55,7 +56,7 @@ function SWGC.fit_generator(data::SWGC.WeatherData, m::MSTWeatherGen; past = not
     m.order < m.estimator.maxlag && @warn "MSTWeatherGen: the covariance is fitted on pairs up to maxlag = " *
                                           "$(m.estimator.maxlag) days apart, but the simulation keeps order = $(m.order) of them"
     cov = fit_covariance(Z, T, lab, h; season = m.season, estimator = m.estimator, coords, crs = data.crs, rng, verbose)
-    prm = MSTParams(R, margins, cov, h, m.order, m.nodes)
+    prm = MSTParams(R, margins, cov, h, m.order, m.nodes, m.switch)
     info = SWGC.FitInfo(data; loglikelihood = sum(cov.loglik), dof = _covariance_dof(cov), nobs = length(lab.z))
     return SWGC.FittedGenerator(m, prm, info)
 end

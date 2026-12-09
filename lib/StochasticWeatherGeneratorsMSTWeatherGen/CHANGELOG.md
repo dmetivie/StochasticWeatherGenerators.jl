@@ -74,8 +74,8 @@
   the default, compared, hashed and saved; a spec saved without it loads with the default.
 - `Parametric(F; season, shrinkage = 0.0)`: `shrinkage = λ` adds λ‖θ - θ₀‖² to the loss of the fit of each (label, site),
   θ₀ the coefficients of the fit of the site over all its labels on its own values, which also starts the fit of each
-  label (through the `additional_loss` of SmoothPeriodicStatsModels); a site with fewer than two values of its own fits
-  without it. It combines with `pool`; `shrinkage = 0` is the fit as before, bit for bit. It is printed, compared,
+  label (through the `additional_loss` of SmoothPeriodicStatsModels); a site with fewer than two values of its own
+  takes θ₀ from the values it pools, with a warning. It combines with `pool`; `shrinkage = 0` is the fit as before, bit for bit. It is printed, compared,
   hashed and saved, and a spec saved without it loads with 0. `Empirical` refuses it, and any keyword other than
   `standardize`, with an `ArgumentError`.
 - `latent_field`, `from_latent!` and `from_latent`: the (p·D)×N latent Gaussian values of the data, NaN at a censored
@@ -87,6 +87,7 @@
   `LatentFactors.maps`, counted by `factor_bytes` and `show`), so every day has the law of its cell. The paper carries
   the state over, which gives the first day of a cell the covariance C_k(0) + W_k (C_k′(0) - C_k(0)) W_kᵀ: about 500
   instead of 1 for the latent rain of Marseille in summer, and three times the observed summer rain there.
+  `MSTWeatherGen(...; switch = :carryover)` keeps the paper's scheme, for comparison; it builds no maps.
 - The simulation adds 1e-8 to the diagonal of C_k(0) before it builds the factors and the maps, so that a covariance
   singular in floating point (the rain of an almost always dry weather type, two sites at one place) simulates
   accurately.

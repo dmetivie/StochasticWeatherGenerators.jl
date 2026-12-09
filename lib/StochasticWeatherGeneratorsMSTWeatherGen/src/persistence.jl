@@ -68,10 +68,15 @@ SWGC.from_plain(::Type{WeatherTypes}, f::NamedTuple, v::VersionNumber) =
 
 function SWGC.to_plain(x::MSTWeatherGen)
     return SWGC.to_plain(x, (regimes = x.regimes, season = _encode_season(x.season), variables = x.variables,
-        transitions = _encode_transitions(x.transitions), estimator = x.estimator, order = x.order, nodes = x.nodes))
+        transitions = _encode_transitions(x.transitions), estimator = x.estimator, order = x.order, nodes = x.nodes,
+        switch = x.switch))
 end
 SWGC.from_plain(::Type{MSTWeatherGen}, f::NamedTuple, v::VersionNumber) = MSTWeatherGen(f.regimes,
-    _decode_season(f.season), f.variables, _decode_season(f.transitions), f.estimator, f.order, f.nodes)
+    _decode_season(f.season), f.variables, _decode_season(f.transitions), f.estimator, f.order, f.nodes,
+    _saved_switch(f))
+
+# a generator saved before `switch` transports the state
+_saved_switch(f::NamedTuple) = haskey(f, :switch) ? Symbol(f.switch) : :transport
 
 # ---------------------------------------------------------------- the fitted parameters
 
@@ -133,9 +138,9 @@ function _decode_regimes(f)
 end
 
 SWGC.to_plain(x::MSTParams) = SWGC.to_plain(x, (regimes = _encode_regimes(x.regimes), margins = x.margins,
-    covariance = x.covariance, distances = x.distances, order = x.order, nodes = x.nodes))
+    covariance = x.covariance, distances = x.distances, order = x.order, nodes = x.nodes, switch = x.switch))
 SWGC.from_plain(::Type{MSTParams}, f::NamedTuple, v::VersionNumber) = MSTParams(_decode_regimes(f.regimes), f.margins,
-    f.covariance, Matrix{Float64}(f.distances), Int(f.order), Int(f.nodes))
+    f.covariance, Matrix{Float64}(f.distances), Int(f.order), Int(f.nodes), _saved_switch(f))
 
 function _register_types()
     for T in (MSTWeatherGen, Empirical, Parametric, ZeroInflated, Window, LabelPath, WeatherTypes, MSTParams,

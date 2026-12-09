@@ -12,7 +12,8 @@ The factors of the vector autoregression of the latent field, per (label, node) 
 `factors[c][m + 1] = (W, L)` holds the regression `W` of a day on its `m` previous days (the most recent first) and a
 factor `L` with `L Lᵀ` its residual covariance, for `m = 0, …, order`; and `maps[(a, b)]` is the
 [`transport_map`](@ref) of the state of the last `order` days from the stationary law of cell `a` to that of cell `b`,
-for each change of cell that a simulated path can make (an empty matrix when the two laws are equal).
+for each change of cell that a simulated path can make (an empty matrix when the two laws are equal). With
+`switch = :carryover`, `maps` is empty and the state is kept at a change of cell.
 """
 struct LatentFactors
     order::Int
@@ -21,7 +22,9 @@ struct LatentFactors
     cell::Matrix{Int}
     factors::Vector{Vector{Tuple{Matrix{Float64},Matrix{Float64}}}}
     maps::Dict{Tuple{Int,Int},Matrix{Float64}}
+    switch::Symbol
 end
+LatentFactors(order, nodes, node, cell, factors, maps) = LatentFactors(order, nodes, node, cell, factors, maps, :transport)
 
 """
     factor_bytes(F::LatentFactors) -> Int
@@ -164,16 +167,18 @@ function _reachable_pairs(R, reach::BitMatrix, cell::Matrix{Int}, node::Vector{I
 end
 
 """
-    latent_factors(c::CovarianceFit, R::FittedRegimes, distances, order, nodes) -> LatentFactors
+    latent_factors(c::CovarianceFit, R::FittedRegimes, distances, order, nodes; switch = :transport) -> LatentFactors
 
 Build the factors of the vector autoregression of order `order` of the latent field for each (label, node) cell that
 the labels of `R` can visit, from the covariance `c` at the period index of the node, and the transport maps of the
-changes of cell that they can make.
+changes of cell that they can make (none with `switch = :carryover`).
 
 The lag-0 covariance gets `1e-8` on its diagonal, so that a covariance singular in floating point simulates
 accurately.
 """
-function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::Integer, nodes::Integer)
+function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::Integer, nodes::Integer;
+        switch::Symbol = :transport)
+    _check_switch(switch)
     τ, node = _nodes(c.season, nodes)
     K, nn = _nlabels(c), length(τ)
     R.K == K || throw(DimensionMismatch("the regimes have $(R.K) labels and the covariance $K"))
@@ -193,8 +198,9 @@ function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::I
     for (i, (k, ν)) in enumerate(todo)
         cell[k, ν] = i
     end
-    maps = _maps(_reachable_pairs(R, reach, cell, node, Int(order)), Γ)
-    return LatentFactors(Int(order), τ, node, cell, factors, maps)
+    maps = switch === :carryover ? Dict{Tuple{Int,Int},Matrix{Float64}}() :
+           _maps(_reachable_pairs(R, reach, cell, node, Int(order)), Γ)
+    return LatentFactors(Int(order), τ, node, cell, factors, maps, switch)
 end
 
 # the variance added to the diagonal of C(0) in the simulation, so that a covariance singular in floating point (a
@@ -242,8 +248,9 @@ function _with_cells(F::LatentFactors, c::CovarianceFit, h, z, t)
             push!(factors, first(_cell_factors(c, k, F.nodes[ν], h, F.order)))
             cell[k, ν] = length(factors)
         end
-        F = LatentFactors(F.order, F.nodes, F.node, cell, factors, F.maps)
+        F = LatentFactors(F.order, F.nodes, F.node, cell, factors, F.maps, F.switch)
     end
+    F.switch === :carryover && return F
     missing_pairs = unique!(filter(p -> !haskey(F.maps, p), _path_pairs(F, z, t)))
     isempty(missing_pairs) && return F
     cells = unique!(vcat(first.(missing_pairs), last.(missing_pairs)))
@@ -251,7 +258,7 @@ function _with_cells(F::LatentFactors, c::CovarianceFit, h, z, t)
         k, ν = Tuple(findfirst(==(i), F.cell))
         i => _stacked_covariance(_lag_covariances(c, k, F.nodes[ν], h, F.order), F.order)
     end)
-    return LatentFactors(F.order, F.nodes, F.node, F.cell, F.factors, merge(F.maps, _maps(missing_pairs, Γ)))
+    return LatentFactors(F.order, F.nodes, F.node, F.cell, F.factors, merge(F.maps, _maps(missing_pairs, Γ)), F.switch)
 end
 
 # one day x = Σⱼ Wⱼ S[:, j] + L ε over the m previous days, S[:, j] the state of the day j days back
@@ -281,7 +288,8 @@ Fill the latent field `Z` ((p·D)×N) of the labels `z` at the period indices `t
 stationary law of the cell of the first day, then each day from its `order` previous days by the factors of its cell.
 
 At each change of cell, the state of the last `order` days is first moved by the [`transport_map`](@ref) of the two
-cells, so that it follows the stationary law of the new cell; `Z` keeps the days as drawn.
+cells, so that it follows the stationary law of the new cell; `Z` keeps the days as drawn. With `F.switch =
+:carryover`, the state is kept.
 """
 function simulate_latent!(rng::AbstractRNG, Z::AbstractMatrix{Float64}, F::LatentFactors, z::AbstractVector{<:Integer},
         t::AbstractVector{<:Integer})
@@ -305,12 +313,14 @@ function simulate_latent!(rng::AbstractRNG, Z::AbstractMatrix{Float64}, F::Laten
     for n in M+1:N
         c = cellof(n)
         if c != cur
-            A = get(F.maps, (cur, c), nothing)
-            A === nothing && throw(ArgumentError("the change from cell $cur to cell $c on day $n has no transport map " *
-                                                 "in these factors"))
-            if !isempty(A)
-                mul!(s, A, vec(S))
-                copyto!(S, s)
+            if F.switch === :transport
+                A = get(F.maps, (cur, c), nothing)
+                A === nothing && throw(ArgumentError("the change from cell $cur to cell $c on day $n has no transport " *
+                                                     "map in these factors"))
+                if !isempty(A)
+                    mul!(s, A, vec(S))
+                    copyto!(S, s)
+                end
             end
             cur = c
         end
@@ -362,5 +372,6 @@ function Base.show(io::IO, ::MIME"text/plain", g::_MSTFit)
     invoke(show, Tuple{IO,MIME"text/plain",SWGC.FittedGenerator}, io, MIME"text/plain"(), g)
     F = SWGC.params(g).factors
     print(io, "\n  latent factors: ", length(F.factors), " (label, node) cells of order ", F.order, " and ",
-        length(F.maps), " maps of the changes of cell, ", round(factor_bytes(F) / 2^20; digits = 2), " MiB")
+        F.switch === :carryover ? "the state carried over at the changes of cell" :
+        string(length(F.maps), " maps of the changes of cell"), ", ", round(factor_bytes(F) / 2^20; digits = 2), " MiB")
 end

@@ -99,6 +99,20 @@ const FAST = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3),
     g = fits[FOUR]
     model = g.spec
 
+    @testset "switch = :carryover" begin
+        p = SWGC.params(g)
+        @test p.switch === :transport && !isempty(p.factors.maps)
+        pc = MST.MSTParams(p.regimes, p.margins, p.covariance, p.distances, p.order, p.nodes, :carryover)
+        @test isempty(pc.factors.maps) && pc.factors.cell == p.factors.cell &&
+              MST.factor_bytes(pc.factors) < MST.factor_bytes(p.factors)
+        saved = SWGC.from_plain(SWGC.to_plain(pc))
+        @test saved.switch === :carryover && isempty(saved.factors.maps)
+        # parameters saved before `switch` transport the state
+        tree = SWGC.to_plain(pc)
+        delete!(tree["fields"], "switch")
+        @test SWGC.from_plain(tree).switch === :transport
+    end
+
     @testset "read-outs" begin
         C = MST.covariance(g, 1, 100)
         @test size(C) == (2D, 2D) && C ≈ transpose(C) && all(diag(C) .≈ 1) && isposdef(Symmetric(C))

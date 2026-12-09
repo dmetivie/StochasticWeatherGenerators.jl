@@ -149,11 +149,15 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
             solver = LBFGS()).body
         S = shrunk(1e7, X)
         @test S.npooled == P.npooled && norm(coefs(S.models[1], 2) - θ1) < 1e-3 < norm(coefs(P.models[1], 2) - θ1)
-        # a site with fewer than two values of its own has no fit to shrink toward
+        # a site with fewer than two values of its own shrinks toward the fit of the values it pools, with a warning: a
+        # strong shrinkage gives its two labels the same law
         X1 = copy(X)
         X1[1, :] .= 0
         X1[1, two[10]] = 2.0
-        @test shrunk(5.0, X1).dists[:, :, 1] == shrunk(0.0, X1).dists[:, :, 1]
+        S1 = @test_logs (:warn, r"site 1 has 1 value above 0.0; the target of its shrinkage") match_mode=:any shrunk(1e7, X1)
+        P1 = shrunk(0.0, X1)
+        labelgap(m) = norm(coefs(m, 1) - coefs(m, 2))
+        @test labelgap(S1.models[1]) < 1e-3 < labelgap(P1.models[1])
     end
 
     @testset "Parametric: shrinkage toward the site" begin

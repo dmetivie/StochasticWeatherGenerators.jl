@@ -201,8 +201,12 @@ function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::F
         m0 = _with_starts(SPSM.SmoothDistribution(F, 366; K, season = b), F, y, z, K; all = y[1:own])
         isempty(y) && return m0
         loss = nothing
-        if shrinkage > 0 && own >= 2
-            θ0 = _site_coefficients(F, b, y[1:own], n2t[1:own], s, solver)
+        if shrinkage > 0 && length(y) >= 2
+            # the target is the site's fit on its own values, or on the values it pools when it has fewer than two
+            own >= 2 || @warn "MSTWeatherGen: site $s has $own value$(own == 1 ? "" : "s") above $lower; the target of " *
+                              "its shrinkage is fitted on the $(length(y)) values it pools"
+            n = own >= 2 ? own : length(y)
+            θ0 = _site_coefficients(F, b, y[1:n], n2t[1:n], s, solver)
             m0 = SPSM.SmoothDistribution(m0.family, m0.nT; K, init = [copy(θ0) for _ in 1:K])
             loss = Blocks._Shrinkage(fill(shrinkage, length(θ0)), θ0)
         end

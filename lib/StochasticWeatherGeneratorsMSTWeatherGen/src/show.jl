@@ -82,6 +82,7 @@ function Base.show(io::IO, x::MSTWeatherGen)
     x.estimator == DEFAULT_ESTIMATOR || push!(kws, :estimator => x.estimator)
     x.order == 1 || push!(kws, :order => x.order)
     x.nodes == 12 || push!(kws, :nodes => x.nodes)
+    x.switch === :transport || push!(kws, :switch => x.switch)
     _show_call(io, "MSTWeatherGen", (), kws)
 end
 
@@ -123,7 +124,7 @@ function Base.show(io::IO, c::CovarianceFit)
 end
 
 Base.show(io::IO, F::LatentFactors) = print(io, "LatentFactors(order ", F.order, ", ", length(F.factors), " cells, ",
-    round(factor_bytes(F) / 2^20; digits = 2), " MiB)")
+    F.switch === :carryover ? "carry-over, " : "", round(factor_bytes(F) / 2^20; digits = 2), " MiB)")
 
 function Base.show(io::IO, p::MSTParams)
     print(io, "MSTParams(", p.regimes.K, " labels, ", join(keys(p.margins), ", "), ", ")

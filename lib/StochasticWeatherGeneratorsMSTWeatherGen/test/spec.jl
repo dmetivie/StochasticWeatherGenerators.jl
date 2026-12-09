@@ -166,6 +166,12 @@ end
         # the positional constructors validate as well
         @test_throws ArgumentError MSTWeatherGen(nothing, 1, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 1, 12)
         @test_throws ArgumentError MSTWeatherGen(nothing, FOUR, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 0, 12)
+        for bad in (:keep, "carryover", nothing, missing, true)
+            @test occursin("switch must be :transport or :carryover", message(() -> MSTWeatherGen(variables = (TX = Empirical(),),
+                switch = bad)))
+        end
+        @test_throws ArgumentError MSTWeatherGen(nothing, FOUR, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 1, 12,
+            :paper)
         @test_throws ArgumentError Empirical(-3)
         @test_throws ArgumentError Parametric(Bernoulli, nothing)
         @test_throws ArgumentError ZeroInflated(Empirical(), Inf, nothing)
@@ -177,9 +183,14 @@ end
         plain(x) = SWGC.from_plain(SWGC.to_plain(x))
         for s in (ZeroInflated(Empirical()), ZeroInflated(Empirical(); pool = nothing),
                 ZeroInflated(Parametric(Gamma); lower = 0.1, pool = NearestSites(min_values = 5, maxdist = 30.0)),
-                MSTWeatherGen(variables = (RR = ZeroInflated(Empirical(); pool = NearestSites(dry_fraction = 0.9)),)))
+                MSTWeatherGen(variables = (RR = ZeroInflated(Empirical(); pool = NearestSites(dry_fraction = 0.9)),)),
+                MSTWeatherGen(variables = (TX = Empirical(),), switch = :carryover))
             @test plain(s) == s
         end
+        # a model saved before `switch` transports the state
+        tree = SWGC.to_plain(MSTWeatherGen(variables = (TX = Empirical(),), switch = :carryover))
+        delete!(tree["fields"], "switch")
+        @test SWGC.from_plain(tree) == MSTWeatherGen(variables = (TX = Empirical(),))
         # a spec saved before `pool` pools by R's rule
         tree = SWGC.to_plain(ZeroInflated(Empirical(); lower = 0.2, pool = nothing))
         delete!(tree["fields"], "pool")
@@ -202,6 +213,9 @@ end
               hash(a) == hash(MSTWeatherGen(variables = vars, estimator = e))
         @test Core.eval(SpecEval, Meta.parse(repr(a))) == a
         @test occursin("estimator = PairwiseCensored(", repr(a)) && !occursin("estimator", repr(m))
+        b = MSTWeatherGen(variables = vars, switch = :carryover)
+        @test b != m && Core.eval(SpecEval, Meta.parse(repr(b))) == b && occursin("switch = :carryover", repr(b)) &&
+              !occursin("switch", repr(m)) && m.switch === :transport
         # the bounds: the parameter space narrowed by name or by group, a name over its group
         lower, upper, start = MST.covariance_settings(e, 3)
         @test keys(lower) == keys(upper) == keys(ST.default_start(MultivariateGneitingMatern, 3))
