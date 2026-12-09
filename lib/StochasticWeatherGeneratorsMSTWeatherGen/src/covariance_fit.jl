@@ -244,7 +244,7 @@ function _guarded(ℓ, x::AbstractVector{T}) where {T}
         ℓ(x)
     catch e
         cause = e isa TaskFailedException ? e.task.exception : e
-        cause isa Union{DomainError,InexactError,OverflowError,ArgumentError} || rethrow()
+        cause isa Union{DomainError,InexactError,OverflowError} || rethrow()
         return T(-Inf)
     end
     return isfinite(v) ? v : oftype(v, -Inf)
@@ -425,5 +425,22 @@ function fit_covariance(Z::AbstractMatrix, T::AbstractMatrix, lab::Labels, dista
             history[k] = (days = count(inlabel), cells = cells)
         end
     end
-    return CovarianceFit(season, lower, upper, spec, β, loglik, (length(items_u0), length(items_u)), history)
+    fit = CovarianceFit(season, lower, upper, spec, β, loglik, (length(items_u0), length(items_u)), history)
+    n, total = _unconverged(fit)
+    n > 0 && @warn "MSTWeatherGen: $n of the $total covariance fit steps stopped before converging (maxiters = " *
+                   "$(e.maxiters)); raise maxiters in the estimator, or see the steps in `history`"
+    return fit
+end
+
+# the number of fit steps that did not converge, and the number of steps
+function _unconverged(c::CovarianceFit)
+    n = total = 0
+    for h in c.history
+        steps = haskey(h, :steps) ? h.steps : reduce(vcat, (cell.steps for cell in h.cells); init = Any[])
+        for s in steps
+            total += 1
+            s.converged || (n += 1)
+        end
+    end
+    return n, total
 end

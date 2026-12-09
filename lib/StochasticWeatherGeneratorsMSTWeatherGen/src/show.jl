@@ -101,7 +101,10 @@ end
 function Base.show(io::IO, c::CovarianceFit)
     print(io, "CovarianceFit(", _nvariables(c), " variables, ", _nlabels(c), " labels, season = ")
     _show_value(io, c.season)
-    print(io, ", ", size(c.β, 1), " coefficients per label)")
+    print(io, ", ", size(c.β, 1), " coefficients per label")
+    n, total = _unconverged(c)
+    n > 0 && print(io, ", ", n, " of ", total, " steps not converged")
+    print(io, ")")
 end
 
 Base.show(io::IO, F::LatentFactors) = print(io, "LatentFactors(order ", F.order, ", ", length(F.factors), " cells, ",

@@ -97,6 +97,19 @@ end
         @test MST.fit_covariance(Z, T, lab, h; season = FOUR, estimator = e, coords = xy, rng = Xoshiro(3)).β == c.β
     end
 
+    @testset "steps stopped early warn; only numerical errors score -Inf" begin
+        e1 = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 1)
+        c1 = @test_logs (:warn, r"steps stopped before converging") match_mode = :any MST.fit_covariance(Z, T, lab, h;
+            season = 0, estimator = e1, coords = xy, rng = Xoshiro(3))
+        n, total = MST._unconverged(c1)
+        @test 0 < n <= total
+        @test occursin("$n of $total steps not converged", repr(c1))
+        @test MST._guarded(x -> throw(DomainError(x[1])), [0.0]) == -Inf
+        @test MST._guarded(x -> throw(OverflowError("far step")), [0.0]) == -Inf
+        @test MST._guarded(x -> NaN, [0.0]) == -Inf
+        @test_throws ArgumentError MST._guarded(x -> throw(ArgumentError("a bug")), [0.0])
+    end
+
     @testset "a smooth season: one fit per label" begin
         lab1 = MST.labels(nothing, dts)
         e1 = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 3,
