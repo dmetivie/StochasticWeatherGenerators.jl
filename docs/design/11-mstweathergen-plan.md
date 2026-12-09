@@ -31,6 +31,24 @@ The vignette becomes a tutorial that is not run, or only run very small.
   - `SampledPairs` takes `nstart`: k-means restarts, keeping the best.
   - Simulation can impose the label path through Core's `given = (regime = z,)`. The transitions are only needed to
     draw new paths.
+  - `past` holds past observations only, in every model class.
+    - Latent states (regimes, weather types) never come from `past`. Their first value is drawn from the law on
+      day 1, the frequency of each regime at that period index, or imposed by `given`.
+    - The date form of `past` is removed.
+    - MSTWeatherGen uses no `past`. Its capability `given_without_past` lets `given` work without `past`.
+  - At every change of cell (label, node), the latent state of the last M days is moved by the optimal transport
+    map between the two cells' laws before the VAR step. This replaces the paper's carry-over (§7a). The latent
+    state then has its cell's stationary law every day.
+  - Dry cells borrow values from their nearest sites: `NearestSites(; min_values = 50, dry_fraction = 0.8,
+    maxdist = Inf)`, shared with the Blocks amount parts.
+    - It is MSTWeatherGen's default, for `Empirical` and `Parametric` margins.
+    - It is off by default in Blocks.
+    - `Parametric(F; shrinkage)` pulls each label's fit toward the site's fit over all labels.
+  - The covariance fit takes `schedule = :stepwise` (R's alternation, the default) or `:joint` (the two start
+    steps, then all parameters at once).
+  - The fit warns when steps stop before converging. Only numerical errors score −Inf during the fit.
+  - The tutorial sets rain ≤ 0.1 mm to 0, a common wet-day threshold that is also the data's resolution.
+  - ν keeps no upper bound for now. The author will test on other data first.
 
 **What the R model is.** For each season and weather type, a latent Gaussian field Z over (variable × site) with
 unit variance. Each observation is Y = ψ(Z), a per-(season, type, variable, site) transform, with Y = 0 when Z is below
