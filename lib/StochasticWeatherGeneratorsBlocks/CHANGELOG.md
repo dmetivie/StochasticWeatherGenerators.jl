@@ -61,6 +61,18 @@
   `starts` or the shrinkage load with one start and no shrinkage.
 - Read-outs: `curve(g, v, :κ | :σ | :ξ | :splice; station)` for a spliced amount, `correlation(g, v; lag)` for a dependence
   in time, and `aic`/`aicc`/`bic` refuse a block with a composite likelihood.
+- `NearestSites(; min_values = 50, dry_fraction = 0.8, maxdist = Inf)` (exported, re-exported by the umbrella), the
+  pooling of the dry cells of a margin: a cell with at least `dry_fraction` of its values at or below its lower bound and
+  fewer than `min_values` above it adds the values above the bound of its nearest sites, in order of distance and on the
+  same days, until it has `min_values`, from sites at most `maxdist` away (km, or the unit of X and Y for projected
+  data). Validated, printed as runnable code, `==`, `hash` and saved. `pooled_values(pool, X, s, days, above,
+  distances)` (public) is the rule, which the margins of MSTWeatherGen call as well.
+- `Mixture(…; pool)` and `Spliced(…; pool)`: with `pool = NearestSites(…)` a (regime, station) cell that meets the rule is
+  fitted on its wet amounts and those of its nearest stations on the days of the regime, each at the period index of its
+  day (both the probability of the body and the tail of a `Spliced` law); the occurrence, the number of observations and
+  the log-likelihood stay the station's own, and a cell that still has fewer than two amounts takes the fit of its
+  station as before. The default, `pool = nothing`, is the fit as before, bit for bit, and specs saved without `pool`
+  load with it.
 
 ### Changed
 - `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.

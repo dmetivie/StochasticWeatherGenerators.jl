@@ -56,12 +56,15 @@ The margin of a variable is its anamorphosis ``Y = \psi(Z)``, the map that turns
 |:---|:---|:---|
 | [`Empirical`](@ref)`()` | the transform of the R package ("truncated ordered quantile normalization"): the plotting positions ``(r - 1/2)/n`` of the mid-ranks, linear between the data, and logistic tails beyond them, fitted by maximum likelihood | one table per (season level, label, site); needs an indicator or constant season |
 | `Empirical(standardize = d)` | the same, after removing a smooth daily mean and standard deviation per site, fitted by a seasonal Normal of degree `d` on all the days | variables that are not censored; replaces the moving averages of the R package |
-| [`Parametric`](@ref)`(F; season)` | a family with a SmoothPeriodicStatsModels `seasonal_family` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, ...), whose parameters are seasonal curves per label and site | any season |
-| [`ZeroInflated`](@ref)`(margin; lower = 0.0, season)` | an atom ``p_0`` at `lower`, and `margin` above it | rain, or any variable with an atom at a bound |
+| [`Parametric`](@ref)`(F; season, shrinkage)` | a family with a SmoothPeriodicStatsModels `seasonal_family` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, ...), whose parameters are seasonal curves per label and site | any season |
+| [`ZeroInflated`](@ref)`(margin; lower = 0.0, season, pool)` | an atom ``p_0`` at `lower`, and `margin` above it | rain, or any variable with an atom at a bound |
 
 Under `ZeroInflated`, the latent value of an observation ``y`` above `lower` is ``\Phi^{-1}\big(p_0 + (1 - p_0) F(y)\big)``, and the field is censored below the threshold ``T = \Phi^{-1}(p_0)`` on a day at `lower`. The probability ``p_0`` is a frequency per (label, season level), or a seasonal Bernoulli law given the labels. Without `ZeroInflated`, a zero is an ordinary value.
 
 A censored cell with at least 80 % of its values at `lower` and fewer than 50 above it adds the values above `lower` of its nearest sites, on the days of its label, until it holds 50, as the R package does; ``p_0`` stays the site's own. The cell is a (season level, label, site) of an `Empirical` table, and a (label, site) of a `Parametric` fit, per level when the season of the margin is an indicator; a borrowed value keeps the period index of its day, for the seasonal curves. The field `npooled` of the fitted [`EmpiricalTables`](@ref) or [`ParametricCurves`](@ref) gives the number of sites of each cell.
+This rule is `ZeroInflated(…; pool = NearestSites())`, the default: `NearestSites(; min_values = 50, dry_fraction = 0.8, maxdist = Inf)` sets its two thresholds and the distance of the farthest site a cell may borrow from (in km for LAT and LON), and `pool = nothing` fits each cell on its own values. The amounts of the [rain blocks](rain.md) take the same `pool`.
+
+`Parametric(F; shrinkage = λ)` adds ``\lambda \lVert \theta - \theta_0 \rVert^2`` to the loss of the fit of each (label, site), ``\theta`` its coefficients and ``\theta_0`` those of the fit of the site over all its labels, on its own values, which also starts the fit of each label. A large ``\lambda`` pulls the curves of the labels toward those of the site, which tames the cells with few values; `shrinkage = 0`, the default, is the fit without it, and so is the fit of a site with fewer than two values of its own. It combines with `pool`, and an `Empirical` margin has no fit to shrink.
 On the SAFRAN data of the vignette with `season = 1`, a zero-inflated `Gamma` still fails at 9 of the 108 cells with this pooling (29 without), all for the driest weather type: three in four of its wet values are 0.1 mm, the resolution of the data, so the fit drives the shape of the law to zero, and `fit` names the label and the site. `LogNormal` raises no error, but for that weather type its ``\sigma(t)`` leaves ``[0.05, 10]`` in 33 cells (72 without pooling).
 
 ### The latent Gaussian field
@@ -227,7 +230,8 @@ The references are to the [R code](https://github.com/Chair-Geolearning/MSTWeath
 - **``\Phi_2``**: Genz's quadrature is the default of MSTWeatherGen (`bivariate_cdf = :genz`); Tsay and Ke's approximation stays the default of the conditional rain field, whose results are unchanged.
 - **k-means restarts**: `SampledPairs(nstart = 10)` runs the k-means of the centres from 10 starts and keeps the best, as R's `kmeans(nstart)` can.
 - **The label path in simulation**: drawn from the transitions, or imposed with `given = (regime = z,)`; the transitions are only needed to draw new paths.
-- **The pooling of dry cells** extends to the zero-inflated `Parametric` margins, which the R package does not have: the same rule, on the (label, site) cells of the fit.
+- **The pooling of dry cells** extends to the zero-inflated `Parametric` margins, which the R package does not have: the same rule, on the (label, site) cells of the fit. Its thresholds and a largest distance are options (`pool = NearestSites(…)`), and it can be turned off (`pool = nothing`).
+- **The shrinkage of the `Parametric` fits** toward the fit of their site over all labels (`shrinkage`) is not in the R package.
 - **`Window(L)`** counts the transitions across the season boundaries, and a (label, season level) cell without days takes the fit of the label over the year, as the margins do.
 - **Smooth transitions** (a season value with a smooth basis) are fitted without a penalty.
 - **The names**: the margin wrapper is `ZeroInflated`, since Distributions exports `Censored`; "anamorphosis" is the word of the docs, not a type.

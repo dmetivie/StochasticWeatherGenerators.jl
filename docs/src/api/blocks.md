@@ -45,6 +45,15 @@ SplicedParams
 bind_loss
 ```
 
+## Pooling of dry cells
+
+A (regime, station) cell of the amounts with few wet days has an unstable fit. With `pool = NearestSites()`, a [`Mixture`](@ref) or a [`Spliced`](@ref) law fits such a cell on its wet amounts and those of its nearest stations on the days of the same regime; the occurrence stays the station's own. The margins of [MSTWeatherGen](mstweathergen.md) pool their dry cells by the same rule and the same function.
+
+```@docs
+NearestSites
+pooled_values
+```
+
 ## Dependence between stations
 
 The `copula` of a [`Rain`](@ref) block is a dependence between the amounts of the stations: [`MultisiteGaussian`](@ref) here, or any dependence that follows the [amount-dependence protocol](#Amount-dependence-protocol), such as `ConditionalField` of [SpaceTime](spacetime.md).

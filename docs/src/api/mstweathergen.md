@@ -14,7 +14,7 @@ StochasticWeatherGeneratorsMSTWeatherGen
 
 ## The specification and the margins
 
-`Seasons` and `Monthly` are re-exported from [Blocks](blocks.md) ([`Seasons`](@ref StochasticWeatherGeneratorsBlocks.Seasons), [`Monthly`](@ref StochasticWeatherGeneratorsBlocks.Monthly)), and the estimator `PairwiseCensored` with its pair designs `SampledPairs` and `AllPairs` from [SpaceTime](spacetime.md) ([`PairwiseCensored`](@ref StochasticWeatherGeneratorsSpaceTime.PairwiseCensored), [`SampledPairs`](@ref StochasticWeatherGeneratorsSpaceTime.SampledPairs), [`AllPairs`](@ref StochasticWeatherGeneratorsSpaceTime.AllPairs)).
+`Seasons`, `Monthly` and `NearestSites` are re-exported from [Blocks](blocks.md) ([`Seasons`](@ref StochasticWeatherGeneratorsBlocks.Seasons), [`Monthly`](@ref StochasticWeatherGeneratorsBlocks.Monthly), [`NearestSites`](@ref StochasticWeatherGeneratorsBlocks.NearestSites)), and the estimator `PairwiseCensored` with its pair designs `SampledPairs` and `AllPairs` from [SpaceTime](spacetime.md) ([`PairwiseCensored`](@ref StochasticWeatherGeneratorsSpaceTime.PairwiseCensored), [`SampledPairs`](@ref StochasticWeatherGeneratorsSpaceTime.SampledPairs), [`AllPairs`](@ref StochasticWeatherGeneratorsSpaceTime.AllPairs)).
 
 ```@docs
 MSTWeatherGen

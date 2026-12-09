@@ -65,6 +65,17 @@
   `npooled`, and both print their number of pooled cells. A `ParametricCurves` saved without them loads with one level
   and no site pooled. A `Parametric` fit that fails (a `DomainError` of the family) raises an `ArgumentError` naming the
   label, the site and its number of values, with the advice of a smaller season or another family.
+- `ZeroInflated(margin; lower, season, pool = NearestSites())`: the pooling of the dry cells is the rule `NearestSites` of
+  StochasticWeatherGeneratorsBlocks (re-exported), through its `pooled_values`. Its default is the rule of the R package,
+  bit for bit; `NearestSites(; min_values, dry_fraction, maxdist)` sets the thresholds and the distance of the farthest
+  site a cell may borrow from, and `pool = nothing` fits each cell on its own values. `pool` is printed when it is not
+  the default, compared, hashed and saved; a spec saved without it loads with the default.
+- `Parametric(F; season, shrinkage = 0.0)`: `shrinkage = λ` adds λ‖θ - θ₀‖² to the loss of the fit of each (label, site),
+  θ₀ the coefficients of the fit of the site over all its labels on its own values, which also starts the fit of each
+  label (through the `additional_loss` of SmoothPeriodicStatsModels); a site with fewer than two values of its own fits
+  without it. It combines with `pool`; `shrinkage = 0` is the fit as before, bit for bit. It is printed, compared,
+  hashed and saved, and a spec saved without it loads with 0. `Empirical` refuses it, and any keyword other than
+  `standardize`, with an `ArgumentError`.
 - `latent_field`, `from_latent!` and `from_latent`: the (p·D)×N latent Gaussian values of the data, NaN at a censored
   `lower`, with their thresholds Φ⁻¹(p₀), and the inverse, which allocates nothing per day.
 

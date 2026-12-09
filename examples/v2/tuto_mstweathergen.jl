@@ -368,7 +368,7 @@ md"""
 
 Every seasonal quantity of the model is a function of the period index `t` (1 to 366). With `season = 1`, the parameters are trigonometric polynomials of degree 1 in `t` instead of constants per season: the margins, the dry probabilities, the transitions (unless `Window`) and the covariance parameters of each weather type change smoothly through the year.
 The `Empirical` margins have one table per season, so they need seasons: with a smooth season, the margins are parametric, here a zero-inflated LogNormal law for the rain, a Weibull law for the wind and a Normal law for the temperature, each with seasonal parameters per weather type and cell.
-A Gamma law for the rain still fails at 9 of the 108 cells: a cell where a weather type has only a few wet days adds the wet days of its nearest cells, as the `Empirical` tables do, but three in four wet days of the driest weather type have 0.1 mm, the resolution of the data, and the fit drives the shape of the law to zero. The LogNormal law raises no error there, but its seasonal scale degenerates in a third of the cells of that weather type.
+A Gamma law for the rain still fails at 9 of the 108 cells: a cell where a weather type has only a few wet days adds the wet days of its nearest cells, as the `Empirical` tables do (`ZeroInflated(…; pool = NearestSites())`, the default), but three in four wet days of the driest weather type have 0.1 mm, the resolution of the data, and the fit drives the shape of the law to zero. The LogNormal law raises no error there, but its seasonal scale degenerates in a third of the cells of that weather type.
 """
 
 smooth_model = MSTWeatherGen(regimes = weather_types, season = 1,
