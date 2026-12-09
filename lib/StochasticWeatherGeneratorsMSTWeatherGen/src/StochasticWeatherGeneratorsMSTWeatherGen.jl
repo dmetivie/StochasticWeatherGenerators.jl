@@ -1,7 +1,7 @@
 """
     StochasticWeatherGeneratorsMSTWeatherGen
 
-The multivariate space-time weather generator MSTWeatherGen (Obakrim, Benoit, Allard et al., 2025) as a model class of
+The multivariate space-time weather generator MSTWeatherGen (Obakrim, Benoit and Allard, 2025) as a model class of
 the StochasticWeatherGenerators packages: given weather-type labels, a latent Gaussian field over the variables and
 sites with per-variable margins.
 """
