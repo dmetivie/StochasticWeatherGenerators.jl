@@ -49,6 +49,7 @@ const EXPECTED_EXPORTS = Set([
     :MultisiteGaussian, :PairwiseRank, :PearsonResiduals, :MomentMatching, :Monthly, :TwoStage,
     :ProductGenerator, :expand, :curve,
     :Spliced, :Seasonal, :SeasonalProbability, :LogitLeastSquares, :MaximumLikelihood, :CurveTarget, :EGPD, :Spatial,
+    :NearestSites,
     # classes
     :RegimeHMM, :WGEN,
     # data

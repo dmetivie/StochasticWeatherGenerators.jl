@@ -29,7 +29,7 @@ using StochasticWeatherGeneratorsCore: WeatherData, WeatherSimulation, FittedGen
 using StochasticWeatherGeneratorsBlocks: Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1,
     Difference, MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage,
     ProductGenerator, expand, curve, Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood,
-    CurveTarget, EGPD, Spatial
+    CurveTarget, EGPD, Spatial, NearestSites
 using StochasticWeatherGeneratorsRegimeHMM: RegimeHMM
 using StochasticWeatherGeneratorsWGEN: WGEN
 using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
@@ -64,6 +64,7 @@ export Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1
 export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage
 export ProductGenerator, expand, curve
 export Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, CurveTarget, EGPD, Spatial
+export NearestSites
 
 # ## Classes
 export RegimeHMM, WGEN
