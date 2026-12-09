@@ -35,6 +35,7 @@ using .ToyBlocks
     include("monthly.jl")
     include("seasons.jl")
     include("pooling.jl")
+    include("pooling_fit.jl")
     include("spliced.jl")
     include("spliced_fit.jl")
     include("spliced_rain.jl")

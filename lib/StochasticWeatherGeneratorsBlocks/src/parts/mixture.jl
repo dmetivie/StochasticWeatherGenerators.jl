@@ -4,17 +4,21 @@
 const MIXTURE_FAMILIES = (Exponential, Gamma, Weibull, LogNormal)
 
 """
-    Mixture(D::Type{<:Distribution}, n; season = 1, em = (...), additional_loss = nothing)
-    Mixture(Ds::Type{<:Distribution}...; season = 1, em = (...), additional_loss = nothing)
+    Mixture(D::Type{<:Distribution}, n; season = 1, em = (...), additional_loss = nothing, pool = nothing)
+    Mixture(Ds::Type{<:Distribution}...; season = 1, em = (...), additional_loss = nothing, pool = nothing)
 
 The amount part of a [`Rain`](@ref): a mixture of `n` components of family `D`, or one component per family of `Ds`,
 with seasonal weights and parameters of degree `season`, fitted by EM.
+
+`pool = NearestSites(…)` fits a dry (regime, station) cell on its wet amounts and those of its nearest stations on the
+same days ([`NearestSites`](@ref)); the loglikelihood counts the station's own amounts only.
 """
 struct Mixture{F<:Tuple,E,P} <: AbstractPart
     families::F
     season::Int
     em::E
     additional_loss::P
+    pool::Union{Nothing,NearestSites}
 end
 
 const _MIXTURE_EM = (maxiter = 5000, tol = 2e-4, robust = true)
@@ -24,13 +28,14 @@ function Mixture(D::Type{<:Distribution}, n::Integer; kw...)
     return Mixture(ntuple(_ -> D, n)...; kw...)
 end
 
-function Mixture(Ds::Type{<:Distribution}...; season = 1, em = _MIXTURE_EM, additional_loss = nothing)
+function Mixture(Ds::Type{<:Distribution}...; season = 1, em = _MIXTURE_EM, additional_loss = nothing, pool = nothing)
     isempty(Ds) && throw(ArgumentError("a Mixture needs at least one component family"))
     for D in Ds
         any(F -> D <: F, MIXTURE_FAMILIES) ||
             not_available("Mixture with the family $(nameof(D)) (available: Exponential, Gamma, Weibull, LogNormal)")
     end
-    return Mixture(Ds, _check_season(season, "Mixture"), _check_em(em, _MIXTURE_EM), additional_loss)
+    return Mixture(Ds, _check_season(season, "Mixture"), _check_em(em, _MIXTURE_EM), additional_loss,
+        _check_pool(pool, "Mixture"))
 end
 
 has_additional_loss(m::Mixture) = m.additional_loss !== nothing
@@ -75,34 +80,44 @@ function _mixture_start(m::Mixture, T::Integer)
     return fam == (Exponential, Exponential) ? _mix_ini(T, m.season) : _mixture_hetero(fam, m.season, T)
 end
 
-# fit of the amount part: the mixture of each station and regime on the wet days of `F`, and the cached laws
+# fit of the amount part: the mixture of each station and regime on the wet days of `F`, with those of the nearest
+# stations for a dry cell when `m.pool` is given, and the cached laws
 function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange)
     D, K, T = size(RR, 1), ctx.K, ctx.T
     solver = _solver(ctx)
     mix0 = _mixture_start(m, T)
     C = length(m.families)
-    fit1(s, idx) = _fit_mixture(mix0, RR[s, idx]; n2t = ctx.n2t[idx], maxiter = m.em.maxiter, tol = m.em.tol,
+    fit1(v, from) = _fit_mixture(mix0, v; n2t = ctx.n2t[from], maxiter = m.em.maxiter, tol = m.em.tol,
         robust = m.em.robust, solver, additional_loss = m.additional_loss)
     fits = Matrix{Any}(undef, D, K)
     ll, nobs, dof = 0.0, 0, 0
+    days = m.pool === nothing ? nothing : [Int[n for n in F if ctx.z[n] == k] for k in 1:K]
+    dist = m.pool === nothing ? nothing : _site_distances(ctx.data)
     for s in 1:D
         pooled = nothing
         wetdays = [n for n in F if RR[s, n] > 0]
         for k in 1:K
             idx = [n for n in wetdays if ctx.z[n] == k]
-            if length(idx) < 2
+            v, from = days === nothing ? (RR[s, idx], idx) : pooled_values(m.pool, RR, s, days[k], >(0.0), dist)
+            if length(v) < 2
                 @warn "Rain $(ctx.name): regime $k has $(length(idx)) wet day(s) at station $(SWGC.stations(ctx.data)[s]); " *
                       "the amounts of all regimes are used for it"
                 if pooled === nothing
                     length(wetdays) >= 2 || throw(ArgumentError(
                         "station $(SWGC.stations(ctx.data)[s]) has $(length(wetdays)) wet day(s): too few to fit amounts"))
-                    pooled = fit1(s, wetdays)
+                    pooled = fit1(RR[s, wetdays], wetdays)
                     ll += _loglik_history(pooled[2])
                     nobs += length(wetdays)
                 end
                 mk = pooled[1]
+            elseif length(v) > length(idx)
+                # a cell with the amounts of other stations counts its own in the loglikelihood
+                mk = first(fit1(v, from))
+                mix = _mixtures(mk)
+                ll += sum(n -> logpdf(mix[ctx.n2t[n]], RR[s, n]), idx; init = 0.0)
+                nobs += length(idx)
             else
-                mk, h = fit1(s, idx)
+                mk, h = fit1(v, from)
                 ll += _loglik_history(h)
                 nobs += length(idx)
             end

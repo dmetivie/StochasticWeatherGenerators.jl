@@ -7,7 +7,8 @@ The pooling of the dry cells of a margin with the values of their nearest sites.
 
 A cell with at least `dry_fraction` of its values at or below its lower bound and fewer than `min_values` above it adds
 the values above the bound of its nearest sites, in order of distance and on the same days, until it has `min_values`.
-`maxdist` is the distance in km of the farthest site it may borrow from. The defaults are the rule of R's MSTWeatherGen.
+`maxdist` is the distance of the farthest site it may borrow from, in km (in the unit of X and Y for projected data).
+The defaults are the rule of R's MSTWeatherGen.
 """
 struct NearestSites
     min_values::Int
@@ -19,12 +20,19 @@ struct NearestSites
         (dry_fraction isa Real && !(dry_fraction isa Bool) && 0 <= dry_fraction <= 1) || throw(ArgumentError(
             "dry_fraction of NearestSites must be a number in [0, 1], got $(repr(dry_fraction))"))
         (maxdist isa Real && !(maxdist isa Bool) && maxdist > 0) || throw(ArgumentError(
-            "maxdist of NearestSites must be a positive distance in km (Inf for no limit), got $(repr(maxdist))"))
+            "maxdist of NearestSites must be a positive distance (Inf for no limit), got $(repr(maxdist))"))
         return new(Int(min_values), Float64(dry_fraction), Float64(maxdist))
     end
 end
 
 NearestSites(; min_values = 50, dry_fraction = 0.8, maxdist = Inf) = NearestSites(min_values, dry_fraction, maxdist)
+
+# the `pool` of a part `what`: a NearestSites or nothing
+function _check_pool(pool, what::AbstractString)
+    (pool === nothing || pool isa NearestSites) || throw(ArgumentError(
+        "pool of $what must be NearestSites(…) or nothing, got $(repr(pool))"))
+    return pool
+end
 
 """
     pooled_values(pool, X, s, days, above, distances) -> (values, from, own, nsites)
@@ -34,7 +42,7 @@ meets the rule of `pool`.
 
 `X` holds a row per site, `pool` is a [`NearestSites`](@ref) or `nothing`, and `above(y)` tells whether the value `y` is
 above the bound. `from` is the day of each value, `own` the number of the site's own values and `nsites` the number of
-sites read. `distances` (km) is needed only when the cell pools. A cell without days does not pool.
+sites read. `distances` is needed only when the cell pools. A cell without days does not pool.
 """
 function pooled_values(pool, X::AbstractMatrix, s::Integer, days, above, distances)
     vals, from = Float64[], Int[]
@@ -67,5 +75,5 @@ function _push_above!(vals, from, X, s, days, above)
     return nothing
 end
 
-# the distances between the stations of `data` in km, or `nothing` without coordinates
+# the distances between the stations of `data` (km, or the unit of X and Y), or `nothing` without coordinates
 _site_distances(data::WeatherData) = SWGC.coords(data) === nothing ? nothing : SWGC.distances(data)

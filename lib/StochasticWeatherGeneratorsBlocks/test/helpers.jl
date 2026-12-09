@@ -59,6 +59,7 @@ function spec_examples()
         ProductGenerator(), ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature()),
         ProductGenerator(Regimes(K = 3); RR = Rain(), TX = Temperature(season = 2), TN = Difference(:TX)),
         NearestSites(), NearestSites(min_values = 20, dry_fraction = 0.5, maxdist = 150.0),
+        Mixture(Exponential, 2; pool = NearestSites(min_values = 20)), Rain(amount = Mixture(Gamma, 2; pool = NearestSites())),
     ]
 end
 

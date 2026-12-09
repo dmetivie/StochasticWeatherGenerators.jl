@@ -31,6 +31,31 @@
         end
     end
 
+    @testset "the pool of Mixture and Spliced" begin
+        spliced(; kw...) = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0, kw...)
+        for (m0, mp) in ((Mixture(Exponential, 2), Mixture(Exponential, 2; pool = NearestSites())),
+                (spliced(), spliced(pool = NearestSites(maxdist = 30))))
+            @test m0.pool === nothing && mp.pool isa NearestSites
+            @test m0 != mp && hash(m0) != hash(mp)
+            @test !occursin("pool", repr(m0)) && occursin("pool = NearestSites(", repr(mp))
+            for x in (m0, mp)
+                @test Core.eval(ShowEval, Meta.parse(repr(x))) == x
+                @test SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(x)))) == x
+            end
+            # a file written before `pool` loads without pooling
+            tree = SWGC.to_plain(mp)
+            delete!(tree["fields"], "pool")
+            @test SWGC.from_plain(JSON.parse(JSON.json(tree))) == m0
+        end
+        @test repr(Mixture(Gamma, 2; pool = NearestSites())) == "Mixture(Gamma, 2; pool = NearestSites())"
+        @test repr(spliced(pool = NearestSites(min_values = 10))) ==
+              "Spliced(Uniform(0.1, 1.0), Seasonal(EGPD); at = 1.0, pool = NearestSites(min_values = 10))"
+        for bad in (true, 50, :nearest, (min_values = 50,))
+            @test occursin("pool of Mixture", message(() -> Mixture(Exponential, 2; pool = bad)))
+            @test occursin("pool of Spliced", message(() -> spliced(pool = bad)))
+        end
+    end
+
     # 4 sites on a line, at 0, 1, 2 and 4 km; 20 days
     dist = [abs(a - b) for a in [0.0, 1, 2, 4], b in [0.0, 1, 2, 4]]
     days = 1:20

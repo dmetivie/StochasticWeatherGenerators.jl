@@ -119,13 +119,17 @@ SWGC.from_plain(::Type{T}, fields::NamedTuple, version::VersionNumber) where {T<
     _spec_from_fields(T, fields, version)
 
 # the fields added since a spec was first saved, with the values that give the behaviour of the files without them:
-# independent stations and one start for the regimes, no shrinkage for the amounts
+# independent stations and one start for the regimes, no shrinkage and no pooling for the amounts
 SWGC.from_plain(::Type{Regimes}, fields::NamedTuple, version::VersionNumber) =
     _spec_from_fields(Regimes, merge((emission = nothing, starts = 1), fields), version)
 SWGC.from_plain(::Type{Seasonal}, fields::NamedTuple, version::VersionNumber) =
     _spec_from_fields(Seasonal, merge((shrinkage = 0.0, harmonic_shrinkage = (;)), fields), version)
 SWGC.from_plain(::Type{SeasonalProbability}, fields::NamedTuple, version::VersionNumber) =
     _spec_from_fields(SeasonalProbability, merge((shrinkage = 0.0,), fields), version)
+SWGC.from_plain(::Type{Mixture}, fields::NamedTuple, version::VersionNumber) =
+    _spec_from_fields(Mixture, merge((pool = nothing,), fields), version)
+SWGC.from_plain(::Type{Spliced}, fields::NamedTuple, version::VersionNumber) =
+    _spec_from_fields(Spliced, merge((pool = nothing,), fields), version)
 
 # ---------------------------------------------------------------- fitted parameters
 

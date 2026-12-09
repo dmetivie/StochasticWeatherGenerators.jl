@@ -115,7 +115,7 @@ Base.show(io::IO, x::Occurrence) = _show_call(io, "Occurrence", (),
 
 function Base.show(io::IO, x::Mixture)
     d = Mixture(Exponential, 1)
-    kws = _changed(x, d, (:season, :em, :additional_loss))
+    kws = _changed(x, d, (:season, :em, :additional_loss, :pool))
     fam = x.families
     if all(==(first(fam)), fam)
         _show_call(io, "Mixture", (first(fam), length(fam)), kws)
@@ -157,6 +157,7 @@ function Base.show(io::IO, x::Spliced)
     kws = Pair{Symbol,Any}[:at => x.at]
     auto = SeasonalProbability(season = x.tail.season isa Int ? x.tail.season : 1)
     x.weight == SeasonalProbability() && x.weight == auto || push!(kws, :weight => x.weight)
+    x.pool === nothing || push!(kws, :pool => x.pool)
     _show_call(io, "Spliced", (x.body, x.tail), kws)
 end
 

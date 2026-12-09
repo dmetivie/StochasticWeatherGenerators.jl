@@ -28,22 +28,25 @@ Distributions.maximum(d::SplicedDistribution) = d.at + maximum(d.tail)
 Base.rand(rng::AbstractRNG, d::SplicedDistribution) = quantile(d, rand(rng))
 
 """
-    Spliced(body, tail; at, weight = nothing)
+    Spliced(body, tail; at, weight = nothing, pool = nothing)
 
 The amount part of a [`Rain`](@ref): a wet-day amount lies in `body`, a distribution on `[a, at]`, with the seasonal
 probability `weight`, and above `at` it follows `tail`, a [`Seasonal`](@ref) law of the excess over `at`.
 
 `tail` can be a distribution family, as in `Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)`. `weight = nothing` is a
-[`SeasonalProbability`](@ref) of the degree of the tail.
+[`SeasonalProbability`](@ref) of the degree of the tail. `pool = NearestSites(…)` fits the weight and the tail of a dry
+(regime, station) cell on its amounts of at least `a` and those of its nearest stations on the same days
+([`NearestSites`](@ref)); the loglikelihood counts the station's own amounts only.
 """
 struct Spliced{B,T,W} <: AbstractPart
     body::B
     tail::T
     at::Float64
     weight::W
+    pool::Union{Nothing,NearestSites}
 end
 
-function Spliced(body::ContinuousUnivariateDistribution, tail; at::Real, weight = nothing)
+function Spliced(body::ContinuousUnivariateDistribution, tail; at::Real, weight = nothing, pool = nothing)
     tail isa Type{<:Distribution} && (tail = Seasonal(tail))
     tail isa Seasonal || throw(ArgumentError(
         "tail must be a distribution family or a Seasonal(…), got $(repr(tail))"))
@@ -53,7 +56,7 @@ function Spliced(body::ContinuousUnivariateDistribution, tail; at::Real, weight 
     (isfinite(at) && at > 0) || throw(ArgumentError("at must be positive, got $at"))
     minimum(body) >= 0 || throw(ArgumentError("the body must lie on positive amounts, but its minimum is $(minimum(body))"))
     maximum(body) == at || throw(ArgumentError("the body must end at `at` = $at, but its maximum is $(maximum(body))"))
-    return Spliced(body, tail, Float64(at), weight)
+    return Spliced(body, tail, Float64(at), weight, _check_pool(pool, "Spliced"))
 end
 
 has_additional_loss(m::Spliced) = has_additional_loss(m.tail)
@@ -132,16 +135,26 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
     sw = _shrinkage_weights(tail)
     shrink(s) = sw === nothing ? nothing : _Shrinkage(sw, pooled[s, :])
     cells = [Int[n for n in wet[s] if ctx.z[n] == k] for k in 1:K, s in 1:D]
+    # the amounts of each cell and their days, with those of the nearest stations for a dry cell when `m.pool` is given
+    amounts = [(RR[s, cells[k, s]], cells[k, s]) for k in 1:K, s in 1:D]
+    if m.pool !== nothing
+        days = [Int[n for n in F if ctx.z[n] == k] for k in 1:K]
+        dist = _site_distances(ctx.data)
+        for s in 1:D, k in 1:K
+            amounts[k, s] = pooled_values(m.pool, RR, s, days[k], y -> y >= a && y > 0, dist)[1:2]
+        end
+    end
     weight, tailcoef = zeros(K, D, nw), zeros(K, D, ntail)
     Threads.@threads for I in CartesianIndices((K, D))
         k, s = Tuple(I)
-        length(cells[k, s]) < 2 && continue
-        r, t = RR[s, cells[k, s]], n2t[cells[k, s]]
+        r, from = amounts[k, s]
+        length(r) < 2 && continue
+        t = n2t[from]
         weight[k, s, :] = _fit_body(m.weight, r, t, T, at, wpooled === nothing ? nothing : wpooled[s])
         tailcoef[k, s, :] = fit_tail(r, t, r .> at, start(s), tail.maxiters; shrink = shrink(s))
     end
     # a cell with fewer than two wet amounts takes the fit of its station over all regimes (D10)
-    fallback = Tuple{Int,Int}[(k, s) for s in 1:D for k in 1:K if length(cells[k, s]) < 2]
+    fallback = Tuple{Int,Int}[(k, s) for s in 1:D for k in 1:K if length(first(amounts[k, s])) < 2]
     allfit = Dict{Int,Tuple{Vector{Float64},Vector{Float64}}}()
     for (k, s) in fallback
         @warn "Rain $(ctx.name): regime $k has $(length(cells[k, s])) wet day(s) at station $(stations[s]); " *
