@@ -57,9 +57,9 @@ function simulate(rng::AbstractRNG, g::FittedGenerator, when; nsim = nothing, se
 end
 
 """
-    rand([rng,] g::FittedGenerator, dates | years; kw...)
+    rand([rng,] g::FittedGenerator, when; kw...)
 
-Simulate one member of `g`; this is `simulate(rng, g, dates; nsim = 1, kw...)`.
+Simulate one member of `g` over consecutive dates or a range of years such as `2002:2003`; this is `simulate(rng, g, when; nsim = 1, kw...)`.
 """
 Base.rand(g::FittedGenerator, when::AbstractVector; kw...) = simulate(g, when; nsim = 1, kw...)
 Base.rand(rng::AbstractRNG, g::FittedGenerator, when::AbstractVector; kw...) =
@@ -140,6 +140,7 @@ function _sim_given(g::FittedGenerator, given::NamedTuple, pst, nn)
                 "`given.$k` is not a simulated variable; they are $(join(names, ", "))"))
             v isa AbstractMatrix || throw(ArgumentError("`given.$k` must be a stations × days matrix"))
             size(v) == (nd, nn) || throw(DimensionMismatch("`given.$k` is $(join(size(v), "×")), expected $nd×$nn"))
+            all(x -> x isa Real && isfinite(x), v) || throw(ArgumentError("`given.$k` has missing or non-finite values"))
             any(p -> p.first === vars[i], entries) && throw(ArgumentError("`given` names $(vars[i]) twice"))
             push!(entries, vars[i] => v)
         end

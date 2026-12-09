@@ -33,6 +33,12 @@
         @test VCX3((TX = v, DATE = dts); y_col = :TX, nb = 5) == VCX3(v, groups; nb = 5)
         @test VCX3((DATE = dts, TX = v); y_col = 2) == VCX3(v, groups)
         @test_logs (:warn, r"More than one date column") VCX3((D1 = dts, D2 = dts, TX = v))
+        @test VCX3((DATE = dts, STAID = fill(7, length(dts)), TX = v)) == VCX3(v, groups)   # the station column is not the value
+        @test VCX3((DATE = dts, STATION = fill("a", length(dts)), TX = v)) == VCX3(v, groups)
+        @test_throws "no value column" VCX3((DATE = dts, STAID = fill(7, length(dts))))
+        @test_throws "2 stations (column STAID); call `VCX3` on the rows of each station" VCX3(
+            (DATE = [dts; dts], STAID = repeat([1, 2], inner = length(dts)), TX = [v; v]))
+        @test_throws "stations" VCX3((DATE = [dts; dts], TX = [v; v], site = repeat(["a", "b"], inner = length(dts))); y_col = :TX)
         @test_throws "no date column" VCX3((TX = v,))
         @test_throws "Tables.jl table" VCX3(3)
     end

@@ -79,6 +79,16 @@
         fields = Dict{String,Any}(k => v for (k, v) in p["fields"] if k != "K")
         @test_throws "lacks fields K" SWGC.from_plain(merge(Dict{String,Any}(p), Dict{String,Any}("fields" => fields)))
         @test_throws "register_type(MissingTolerantToy)" save_generator(IOBuffer(), fit(t, MissingTolerantToy(); verbose = false))
+        mktempdir() do dir                                                               # a failed save keeps the file
+            path = joinpath(dir, "g.swg.json")
+            save_generator(path, g)
+            before = read(path)
+            @test_throws "register_type(MissingTolerantToy)" save_generator(path, fit(t, MissingTolerantToy(); verbose = false))
+            @test read(path) == before && load_generator(path)[:TX].σ == g[:TX].σ
+            missing_path = joinpath(dir, "absent.json")
+            @test_throws "register_type(MissingTolerantToy)" save_generator(missing_path, fit(t, MissingTolerantToy(); verbose = false))
+            @test !isfile(missing_path)
+        end
         src = read(joinpath(pkgdir(SWGC), "src", "persistence.jl"), String)
         @test !occursin(r"\beval\(|Meta\.parse|include_string", src)                       # never eval
     end

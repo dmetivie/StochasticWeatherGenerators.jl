@@ -249,7 +249,11 @@ function save_generator(io::IO, g::FittedGenerator)
     JSON.json(io, root)
     return nothing
 end
-save_generator(path::AbstractString, g::FittedGenerator) = open(io -> save_generator(io, g), path, "w")
+function save_generator(path::AbstractString, g::FittedGenerator)
+    s = sprint(save_generator, g)
+    write(path, s)
+    return nothing
+end
 
 """
     load_generator(path_or_io)

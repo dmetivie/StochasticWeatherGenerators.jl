@@ -54,11 +54,11 @@ end
 
 """
     VCX3(y, idxs; nb = 3)
-    VCX3(table; y_col = <first non-date column>, nb = 3)
+    VCX3(table; y_col = <first non-date, non-station column>, nb = 3)
 
 Return, for each group of indices in `idxs`, the maximum of the `nb`-day rolling mean of `y`.
 
-For a table the groups are the years of its date column.
+For a table of one station the groups are the years of its date column.
 """
 function VCX3(y::AbstractVector, idxs; nb::Integer = 3)
     nb >= 1 || throw(ArgumentError("`nb` must be positive, got $nb"))
@@ -68,6 +68,7 @@ VCX3(y::AbstractVector, idxs, nb::Integer) = VCX3(y, idxs; nb)
 
 function VCX3(table; y_col = nothing, nb::Integer = 3)
     d, y = _date_and_values(table, y_col, :VCX3)
+    _check_one_station(table)
     yrs = Dates.year.(d)
     groups = Dict{Int,Vector{Int}}()
     order = Int[]
@@ -76,6 +77,18 @@ function VCX3(table; y_col = nothing, nb::Integer = 3)
         push!(get!(groups, yr, Int[]), i)
     end
     return VCX3(y, [groups[yr] for yr in order]; nb)
+end
+
+_isstationcol(n) = _upper(n) in STATION_NAMES
+
+function _check_one_station(table)
+    cols = Tables.columns(table)
+    for n in Tables.columnnames(cols)
+        _isstationcol(n) || continue
+        k = length(unique(Tables.getcolumn(cols, n)))
+        k > 1 && throw(ArgumentError("the table holds $k stations (column $n); call `VCX3` on the rows of each station"))
+    end
+    return nothing
 end
 
 function _date_and_values(table, y_col, f)
@@ -87,7 +100,7 @@ function _date_and_values(table, y_col, f)
     count(isdate) > 1 && @warn "More than one date column; the first one, $(names[findfirst(isdate)]), is used."
     d = Tables.getcolumn(cols, names[findfirst(isdate)])
     if y_col === nothing
-        i = findfirst(!, isdate)
+        i = findfirst(j -> !isdate[j] && !_isstationcol(names[j]), eachindex(names))
         i === nothing && throw(ArgumentError("the table has no value column"))
         y = Tables.getcolumn(cols, names[i])
     else

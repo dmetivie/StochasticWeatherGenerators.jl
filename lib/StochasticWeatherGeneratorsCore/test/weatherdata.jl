@@ -63,6 +63,9 @@
         mid = (DATE = DateTime.(one.DATE), TX = one.TX)
         @test dates(WeatherData(mid)) == one.DATE
         @test_throws "aggregate to daily" WeatherData((DATE = DateTime.(one.DATE) .+ Hour(12), TX = one.TX))
+        anydates = Any[DateTime.(one.DATE) .+ Hour(12);]                          # an `Any` column is narrowed first
+        @test_throws "aggregate to daily" WeatherData((DATE = anydates, TX = one.TX))
+        @test dates(WeatherData((DATE = Any[DateTime.(one.DATE);], TX = one.TX))) == one.DATE
         @test_throws "missing values" WeatherData((DATE = [missing; one.DATE[2:end]], TX = one.TX))
         @test_throws ArgumentError WeatherData([1, 2, 3])
     end

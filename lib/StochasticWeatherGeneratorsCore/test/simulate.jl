@@ -126,6 +126,11 @@
         @test_throws "needs a generator with regimes" simulate(g, sd; past = last5, given = (regime = z,))
         @test_throws "not a simulated variable" simulate(gk, sd; past = last5, given = (regime = z, QQ = tx))
         @test_throws DimensionMismatch simulate(gk, sd; past = last5, given = (regime = z, TX = tx[:, 1:10]))
+        txbad = Matrix{Union{Missing,Float64}}(tx)
+        for bad in (NaN, Inf, missing)
+            txbad[2, 3] = bad
+            @test_throws "`given.TX` has missing or non-finite values" simulate(gk, sd; past = last5, given = (regime = z, TX = txbad))
+        end
         @test_throws "names TX twice" simulate(gk, sd; past = last5, given = (regime = z, TX = tx, TMAX = tx))
         @test_throws "`burnin` cannot be combined" simulate(gk, sd; past = last5, given = (regime = z,), burnin = 3)
         # a class without regimes may condition on a variable alone

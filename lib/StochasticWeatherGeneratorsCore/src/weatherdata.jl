@@ -201,6 +201,7 @@ end
 
 function _todates(col, name)
     any(ismissing, col) && throw(ArgumentError("the date column $name has missing values"))
+    isconcretetype(nonmissingtype(eltype(col))) || (col = identity.(col))   # narrow an `Any` column
     D = nonmissingtype(eltype(col))
     if D <: DateTime
         for d in col
