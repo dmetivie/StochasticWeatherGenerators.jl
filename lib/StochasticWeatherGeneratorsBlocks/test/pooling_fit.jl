@@ -46,6 +46,8 @@ end
         @test Mixture(Exponential, 2; em, pool = nothing) == m0
         strict = fit_amounts(Mixture(Exponential, 2; em, pool = NearestSites(min_values = 3)), pd)
         @test all(B._coef(strict[1][j]) == B._coef(f0[j]) for j in eachindex(f0)) && strict[2:4] == (ll0, n0, dof0)
+        # the number of stations each (regime, station) cell was fitted on: the dry cell reads 2, without pooling nothing
+        @test fit_amounts(mp, pd)[5] == [1 1 1; 2 1 1] && fit_amounts(m0, pd)[5] === nothing && strict[5] == ones(Int, 2, 3)
     end
 
     @testset "Mixture: a dry cell is stable with pooling" begin
@@ -90,8 +92,10 @@ end
         # no wet amount and no site near enough: the cell keeps the fallback
         pd0 = pool_data(own = Float64[])
         far = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites(maxdist = 0.5))
-        r0 = @test_logs (:warn, r"regime 2 has 0 wet day") fit_amounts(far, pd0)[1]
+        r0, _, _, _, n0far = @test_logs (:warn, r"regime 2 has 0 wet day") fit_amounts(far, pd0)
         @test r0.fallback == [(2, 1)] && r0.tailcoef == @test_logs((:warn,), fit_amounts(s0, pd0))[1].tailcoef
+        # the stations each cell was fitted on: a fallback cell reads its own station only
+        @test fit_amounts(sp, pd)[5] == [1 1 1; 2 1 1] && fit_amounts(s0, pd)[5] === nothing && n0far == ones(Int, 2, 3)
     end
 
     @testset "the occurrence, the coordinates and the block" begin
@@ -108,5 +112,11 @@ end
         @test θp.occurrence.P == θ0.occurrence.P && θp.occurrence.loglik == θ0.occurrence.loglik
         @test θp.amount_nobs == θ0.amount_nobs && θp.expmix[2][:, :, 2, 1] != θ0.expmix[2][:, :, 2, 1]
         @test θp.expmix[2][:, :, :, 2:3] == θ0.expmix[2][:, :, :, 2:3]
+        # the block records the stations of each cell and saves them; parameters saved before record no pooling
+        @test θp.amount_npooled == [1 1 1; 2 1 1] && θ0.amount_npooled === nothing
+        @test SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(θp)))).amount_npooled == θp.amount_npooled
+        tree = SWGC.to_plain(θp)
+        delete!(tree["fields"], "amount_npooled")
+        @test SWGC.from_plain(tree).amount_npooled === nothing
     end
 end

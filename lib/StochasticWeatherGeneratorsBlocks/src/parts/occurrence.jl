@@ -8,6 +8,9 @@ trigonometric seasonal curve of degree `season` or monthly tables (`Monthly()`).
 
 `from = :regimes` reuses the regime emission when it covers these stations, `:data` always refits.
 `copula` and `counting` apply to `Monthly()` tables only.
+
+In the simulation, the previous days of the first day come from `past`; when `past` holds fewer than `memory` days, the
+earlier ones are drawn at the wet frequency of each station.
 """
 struct Occurrence{S,C,P} <: AbstractPart
     memory::Int

@@ -137,11 +137,14 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
     cells = [Int[n for n in wet[s] if ctx.z[n] == k] for k in 1:K, s in 1:D]
     # the amounts of each cell and their days, with those of the nearest stations for a dry cell when `m.pool` is given
     amounts = [(RR[s, cells[k, s]], cells[k, s]) for k in 1:K, s in 1:D]
+    npooled = m.pool === nothing ? nothing : ones(Int, K, D)
     if m.pool !== nothing
         days = [Int[n for n in F if ctx.z[n] == k] for k in 1:K]
         dist = _site_distances(ctx.data)
         for s in 1:D, k in 1:K
-            amounts[k, s] = pooled_values(m.pool, RR, s, days[k], y -> y >= a && y > 0, dist)[1:2]
+            v, from, _, ns = pooled_values(m.pool, RR, s, days[k], y -> y >= a && y > 0, dist)
+            amounts[k, s] = (v, from)
+            length(v) >= 2 && (npooled[k, s] = ns)
         end
     end
     weight, tailcoef = zeros(K, D, nw), zeros(K, D, ntail)
@@ -174,5 +177,5 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
         end
         nobs += length(cells[k, s])
     end
-    return SplicedParams(weight, tails, tailcoef, pooled, p, laws, fallback), ll, nobs, K * D * (nw + ntail)
+    return SplicedParams(weight, tails, tailcoef, pooled, p, laws, fallback), ll, nobs, K * D * (nw + ntail), npooled
 end

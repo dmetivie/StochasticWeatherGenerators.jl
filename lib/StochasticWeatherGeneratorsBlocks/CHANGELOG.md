@@ -72,7 +72,8 @@
   day (both the probability of the body and the tail of a `Spliced` law); the occurrence, the number of observations and
   the log-likelihood stay the station's own, and a cell that still has fewer than two amounts takes the fit of its
   station as before. The default, `pool = nothing`, is the fit as before, bit for bit, and specs saved without `pool`
-  load with it.
+  load with it. `RainParams.amount_npooled[k, s]` records the number of stations each cell was fitted on (1 for its
+  own only; `nothing` without `pool`), and is saved.
 
 ### Changed
 - `Rain` takes `amount = Spliced(…)` besides `Mixture(…)`; its likelihood kind and capabilities follow its dependence.

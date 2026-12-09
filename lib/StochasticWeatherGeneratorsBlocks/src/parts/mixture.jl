@@ -93,12 +93,15 @@ function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
     ll, nobs, dof = 0.0, 0, 0
     days = m.pool === nothing ? nothing : [Int[n for n in F if ctx.z[n] == k] for k in 1:K]
     dist = m.pool === nothing ? nothing : _site_distances(ctx.data)
+    npooled = m.pool === nothing ? nothing : ones(Int, K, D)
     for s in 1:D
         pooled = nothing
         wetdays = [n for n in F if RR[s, n] > 0]
         for k in 1:K
             idx = [n for n in wetdays if ctx.z[n] == k]
-            v, from = days === nothing ? (RR[s, idx], idx) : pooled_values(m.pool, RR, s, days[k], >(0.0), dist)
+            v, from, _, ns = days === nothing ? (RR[s, idx], idx, length(idx), 1) :
+                             pooled_values(m.pool, RR, s, days[k], >(0.0), dist)
+            npooled === nothing || length(v) < 2 || (npooled[k, s] = ns)
             if length(v) < 2
                 @warn "Rain $(ctx.name): regime $k has $(length(idx)) wet day(s) at station $(SWGC.stations(ctx.data)[s]); " *
                       "the amounts of all regimes are used for it"
@@ -125,7 +128,7 @@ function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
             dof += length(_coef(mk))
         end
     end
-    return identity.(fits), ll, nobs, dof
+    return identity.(fits), ll, nobs, dof, npooled
 end
 
 # the laws of the fitted mixtures by period index: exponential mixtures as arrays of weights and scales, else as laws

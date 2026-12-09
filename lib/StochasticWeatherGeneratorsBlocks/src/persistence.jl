@@ -197,13 +197,15 @@ function SWGC.to_plain(x::RainParams)
     shape = x.amounts === nothing || spliced ? nothing : size(x.amounts)
     return SWGC.to_plain(x, (occurrence = x.occurrence, amounts = coefs, amounts_size = shape, expmix = nothing,
         mixtures = nothing, copula = x.copula, amount_loglik = x.amount_loglik, amount_nobs = x.amount_nobs,
-        amount_dof = x.amount_dof))
+        amount_dof = x.amount_dof, amount_npooled = x.amount_npooled))
 end
 function SWGC.from_plain(::Type{RainParams}, f::NamedTuple, v::VersionNumber)
     amounts = f.amounts === nothing || f.amounts isa SplicedParams ? f.amounts :
               (coefs = f.amounts, size = Tuple(Int.(f.amounts_size)))
+    # parameters saved before `amount_npooled` record no pooling
+    npooled = get(f, :amount_npooled, nothing)
     return RainParams(f.occurrence, amounts, nothing, nothing, f.copula, f.amount_loglik, Int(f.amount_nobs),
-        Int(f.amount_dof))
+        Int(f.amount_dof), npooled === nothing ? nothing : Matrix{Int}(npooled))
 end
 
 function SWGC.to_plain(x::AR1Params)
@@ -234,7 +236,7 @@ function _finish(b::Rain, θ::RainParams)
         sp = θ.amounts
         tails, p, laws = _spliced_caches(b.amount, sp.weight, sp.tailcoef, T)
         return RainParams(θ.occurrence, SplicedParams(sp.weight, tails, sp.tailcoef, sp.pooled, p, laws, sp.fallback),
-            nothing, nothing, θ.copula, θ.amount_loglik, θ.amount_nobs, θ.amount_dof)
+            nothing, nothing, θ.copula, θ.amount_loglik, θ.amount_nobs, θ.amount_dof, θ.amount_npooled)
     end
     coefs, (D, K) = θ.amounts.coefs, θ.amounts.size
     template = _mixture_start(b.amount, T)
@@ -246,7 +248,8 @@ function _finish(b::Rain, θ::RainParams)
     end
     amounts = identity.(amounts)
     expmix, mixtures = _mixture_caches(amounts, b.amount.families, T)
-    return RainParams(θ.occurrence, amounts, expmix, mixtures, θ.copula, θ.amount_loglik, θ.amount_nobs, θ.amount_dof)
+    return RainParams(θ.occurrence, amounts, expmix, mixtures, θ.copula, θ.amount_loglik, θ.amount_nobs, θ.amount_dof,
+        θ.amount_npooled)
 end
 
 function _finish(b::Variable, θ::AR1Params)

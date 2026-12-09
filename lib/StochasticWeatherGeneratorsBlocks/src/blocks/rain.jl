@@ -43,6 +43,9 @@ has_additional_loss(r::Rain) =
     RainParams
 
 The fitted parameters of a [`Rain`](@ref) block.
+
+`amount_npooled[k, s]` is the number of stations whose amounts the cell of regime `k` and station `s` was fitted on (1
+for its own only), or `nothing` when the amount part does not pool.
 """
 struct RainParams{A}
     occurrence::OccurrenceParams
@@ -53,7 +56,10 @@ struct RainParams{A}
     amount_loglik::Float64
     amount_nobs::Int
     amount_dof::Int
+    amount_npooled::Union{Nothing,Matrix{Int}}   # K×D
 end
+RainParams(occurrence, amounts, expmix, mixtures, copula, ll, nobs, dof) =
+    RainParams(occurrence, amounts, expmix, mixtures, copula, ll, nobs, dof, nothing)
 
 # groups of days of a dependence structure: the days of each regime, of each month, or all of them
 function _dependence_groups(by::Symbol, z, n2t, K::Integer)
@@ -73,13 +79,13 @@ function fit_block(b::Rain, ctx::FitContext)
         return RainParams(occ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
     end
     RR = observations(ctx, ctx.name)
-    amounts, ll, nobs, dof = _fit_amounts(b.amount, ctx, RR, F)
+    amounts, ll, nobs, dof, npooled = _fit_amounts(b.amount, ctx, RR, F)
     expmix, mixtures = b.amount isa Mixture ? _mixture_caches(amounts, b.amount.families, ctx.T) : (nothing, nothing)
     cop = nothing
     if b.copula !== nothing
         cop = fit_amount_dependence(b.copula, ctx, _amount_fit_data(b, ctx, RR, F, occ, amounts, expmix, mixtures))
     end
-    return RainParams(occ, amounts, expmix, mixtures, cop, ll, nobs, dof)
+    return RainParams(occ, amounts, expmix, mixtures, cop, ll, nobs, dof, npooled)
 end
 
 # what a dependence of the amounts sees when it fits: the amounts, the days of the fit and, when it needs them, the dry
