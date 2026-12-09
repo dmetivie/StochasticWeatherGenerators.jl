@@ -263,14 +263,14 @@ md"""
 md"""
 ### Initial conditions
 
-`past` holds the observations of the days before the first simulated day: they set the start, and the hidden state of the first day is drawn from its law on that day.
-The simulation starts in 1986, before Saint-Martin-de-Hinx has data, so no observed days precede it: without `past`, the first year is simulated and dropped (`burnin`).
+`past` holds the observations of the days before the first simulated day: they set the start (the rain and the temperatures of the previous day), and the hidden state of the first day is drawn from its law on that day.
+The simulation starts in 1986, before Saint-Martin-de-Hinx has data. It starts instead from an observed 31 December of the four stations, that of 1999, dated the day before the first simulated day.
 """
 
 md"""
 ### Generation
 
-`simulate(swg, 1986:2035; nsim, seed)` simulates the years 1986 to 2035.
+`simulate(swg, 1986:2035; nsim, seed, past)` simulates the years 1986 to 2035.
 The result is one member after the other independent of the number of members and of the number of threads (`julia -t 4`), thanks to the `seed`.
 """
 
@@ -279,7 +279,10 @@ NYEAR = 50
 
 year_start = 1986
 
-@time "Total simulation $NSIMU of $NYEAR years" sims = simulate(swg, year_start:(year_start+NYEAR-1); nsim=NSIMU, seed=50000)
+past = obs[obs.DATE.==Date(1999, 12, 31), :] # the observed 31 December 1999 of the four stations
+past.DATE .= Date(year_start - 1, 12, 31)    # dated the day before the first simulated day
+
+@time "Total simulation $NSIMU of $NYEAR years" sims = simulate(swg, year_start:(year_start+NYEAR-1); nsim=NSIMU, seed=50000, past=past)
 
 md"""
 ### Results

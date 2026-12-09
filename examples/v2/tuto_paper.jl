@@ -547,14 +547,14 @@ We will compare to the WGEN model that propose Markov chain of order 4 for rain 
 - Srikanthan, Ratnasingham, et Geoffrey G. S. Pegram. "A nested multisite daily rainfall stochastic generation model". Journal of Hydrology 2009. https://doi.org/10.1016/j.jhydrol.2009.03.025.
 
 `WGEN` is another class of generator: like `RegimeHMM` it is fitted with `fit` on the same data and simulated with `simulate`. Its output is the occurrence `sims[:RO]`, 0.0 or 1.0.
-Its memory of 4 days is longer than the one observed day before 1956, so it is simulated without `past`, from a burn-in year.
+It starts from the same `past`. Its memory is 4 days, longer than the one observed day before 1956: the 3 earlier days are drawn at the wet frequency of each station.
 """
 
 wgen_order = 4
 
 @time "Fit WGEN 4" wgen4 = fit(obs, WGEN(order=wgen_order); window=window, seed=1)
 
-@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=1234, eltype=Float32)[:RO] .> 0
+@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=1234, past=past, eltype=Float32)[:RO] .> 0
 
 md"""
 ## Results
