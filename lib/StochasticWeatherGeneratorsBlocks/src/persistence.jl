@@ -289,7 +289,7 @@ function _register_types()
         register_family(D)
     end
     for T in (Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, Spatial, SplicedParams, Unsaved,
-            Seasons)
+            Seasons, NearestSites)
         SWGC.register_type(T)
     end
     for T in (Occurrence, Mixture, Rain, Variable, Difference, MultisiteGaussian, Monthly, AR1, Unstructured,

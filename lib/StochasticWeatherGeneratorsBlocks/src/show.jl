@@ -2,7 +2,7 @@
 
 # the spec types, compared and printed field by field
 const _SPECS = Union{Occurrence,Mixture,Rain,Variable,Difference,MultisiteGaussian,MomentMatching,Regimes,
-    FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial,Seasons}
+    FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial,Seasons,NearestSites}
 
 const _SINGLETONS = Union{Monthly,AR1,Unstructured,PairwiseRank,PearsonResiduals,NoRegimes,BIC,ICL,BaumWelch,Viterbi,
     Posterior,LogitLeastSquares,MaximumLikelihood}
@@ -162,6 +162,9 @@ end
 
 Base.show(io::IO, x::CurveTarget) = _show_call(io, "CurveTarget", (x.name,),
     _changed(x, CurveTarget(x.name), (:target, :scale, :weights)))
+
+Base.show(io::IO, x::NearestSites) = _show_call(io, "NearestSites", (),
+    _changed(x, NearestSites(), (:min_values, :dry_fraction, :maxdist)))
 
 # the months of group `g` in calendar order, from the month after the last month outside it: DJF is (12, 1, 2)
 function _group_months(s::Seasons, g::Integer)

@@ -58,6 +58,7 @@ function spec_examples()
         Regimes(init = SPSM.SliceEM([0], 2, 0.5)),
         ProductGenerator(), ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature()),
         ProductGenerator(Regimes(K = 3); RR = Rain(), TX = Temperature(season = 2), TN = Difference(:TX)),
+        NearestSites(), NearestSites(min_values = 20, dry_fraction = 0.5, maxdist = 150.0),
     ]
 end
 

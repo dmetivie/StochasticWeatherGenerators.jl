@@ -24,6 +24,7 @@ export Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1
 export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage
 export ProductGenerator, expand, curve
 export Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, CurveTarget, EGPD, Spatial
+export NearestSites
 
 # block protocol, engine, dependence, reserved slots and test hooks
 public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memory, scope, fit_block, simulate_block!,
@@ -34,7 +35,7 @@ public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memo
     GaussianDependenceParams, factor, FactorCache,
     Seasons, season_basis, season_of_index, BIC, ICL, BaumWelch, Viterbi, Posterior, LatentAR1, latent_past, marginal,
     pit, register_family, not_available, encode_field, decode_field,
-    simulate_noise, simulate_block_noise
+    simulate_noise, simulate_block_noise, pooled_values
 # spliced amounts, the amount-dependence protocol and the spatial emission
 public SplicedDistribution, SplicedParams, AmountFitData, AmountSimData, fit_amount_dependence,
     simulate_amount_levels!, amount_dependence, check_amount_dependence, needs_pdry, dependence_likelihood_kind,
@@ -42,6 +43,7 @@ public SplicedDistribution, SplicedParams, AmountFitData, AmountSimData, fit_amo
 
 include("spsm.jl")
 include("season.jl")
+include("pooling.jl")
 include("reserved.jl")
 include("protocol.jl")
 include("dependence/types.jl")
