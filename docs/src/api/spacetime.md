@@ -71,4 +71,5 @@ fit_covariance
 censored_latent
 censored_level
 norm_cdf_2d_vfast
+norm_cdf_2d_genz
 ```

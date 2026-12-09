@@ -52,6 +52,16 @@
   `SampledPairs`). A spec written before these settings loads with its behaviour, its codepaper values as `nothing`.
 - `censored_latent(u, p₀)` and `censored_level(z, p₀)`, the latent value of a level of a margin with an atom `p₀` and its
   inverse, as used by `latent_field` and `rain_amounts`.
+- `norm_cdf_2d_genz(x₁, x₂, ρ)`, the bivariate normal cdf of Genz (2004, `bvnu`): the Drezner-Wesolowsky integral by
+  Gauss-Legendre quadrature with 6, 12 or 20 points, and a transformed integral for |ρ| ≥ 0.925. Its largest absolute
+  error is 2.3e-16 against a 128-bit quadrature on thresholds -8:0.5:8 and |ρ| ≤ 0.9999, where the approximation of
+  `norm_cdf_2d_vfast` reaches 6.4e-4. It is symmetric in its arguments bit for bit, differentiable by ForwardDiff in ρ and
+  the thresholds, and does not allocate.
+- `bivariate_cdf`, the bivariate normal cdf of the pairs where both values are censored: a keyword of both methods of
+  `pairwise_loglikelihood` and of `fit_covariance`, `:tsay_ke` (the default, `norm_cdf_2d_vfast` in both orders) or
+  `:genz`, chosen once per call so that the sum over the pairs specializes on it; and a field of `PairwiseCensored`,
+  `nothing` by default for the model's choice, `:tsay_ke` for a `ConditionalField`, whose likelihood stays the codepaper's
+  bit for bit. A `PairwiseCensored` saved without it loads with `nothing`.
 
 ### Verified against the codepaper
 The tests compare with the fixtures of `test/reference/codepaper`, produced by `david_proj` of `HMM_Spatial_codepaper`

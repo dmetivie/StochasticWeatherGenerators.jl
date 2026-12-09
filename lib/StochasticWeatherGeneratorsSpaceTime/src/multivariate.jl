@@ -296,15 +296,16 @@ end
 lag_covariances(m::GneitingMatern, distances::AbstractMatrix, M::Integer) = [covariance(m, distances, u) for u in 0:M]
 
 # the parameters of the pairs at lag `u`, in the layout of the `GneitingMatern` method: the rows, the correlation clamped to
-# ±0.9999 and the constants of the pair loglikelihoods; `pairs` are item pairs `(row i, row j, h, variable i, variable j)`
-function _lag_pair_params(m::MultivariateGneitingMatern, pairs, u)
+# ±0.9999 and the constants of the pair loglikelihoods, with `constants(r)` those of the bivariate normal cdf; `pairs` are item
+# pairs `(row i, row j, h, variable i, variable j)`
+function _lag_pair_params(m::MultivariateGneitingMatern, pairs, u, constants::F=_bivariate_cdf_constants) where {F}
     p = nvariables(m)
     f = _lag_factors(m, u)
     Q = [_pair_coefficients(m, f, i, j) for i in 1:p, j in 1:p]
     return map(pairs) do (i, j, h, vᵢ, vⱼ)
         r = clamp(_pair_covariance(Q[vᵢ, vⱼ], h), -0.9999, 0.9999)
         omr2 = 1 - r^2
-        (i, j, r, sqrt(omr2), inv(2 * omr2), log(omr2) / 2, _bivariate_cdf_constants(r))
+        (i, j, r, sqrt(omr2), inv(2 * omr2), log(omr2) / 2, constants(r))
     end
 end
 

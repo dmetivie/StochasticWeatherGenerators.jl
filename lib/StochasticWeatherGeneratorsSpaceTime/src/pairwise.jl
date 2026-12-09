@@ -3,7 +3,7 @@
 
 # Loglikelihood of two standard latent values of correlation `ρ`, each censored below its threshold where `NaN`: log φ₂ when
 # both are observed, log φ(z) + log Φ((c - ρz) / √(1 - ρ²)) when one is censored, and log Φ₂(c₁, c₂; ρ) when both are,
-# floored at 1e-10. The arguments are those of `pair_loglikelihood_both`.
+# floored at 1e-10. The arguments are those of `pair_loglikelihood_both`; the constants `P` choose Φ₂.
 @inline function pair_loglikelihood_censored(z₁, z₂, c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, ρ, sqrt_omr2, inv_2omr2, half_log_omr2, P)
     if isnan(z₁)
         isnan(z₂) && return log(clamp(_norm_cdf_2d_symmetric(c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, ρ, P), 1e-10, 1.0))
@@ -20,6 +20,8 @@ end
     P.small && return Φc₁ * Φc₂ + ρ * exp(-(c₁^2 + c₂^2) / 2) / 2π
     return (_norm_cdf_2d(c₁, c₂, erf_c₂, P) + _norm_cdf_2d(c₂, c₁, erf_c₁, P)) / 2
 end
+# Genz's Φ₂, symmetric as it is; `P = _genz_constants(ρ)`
+@inline _norm_cdf_2d_symmetric(c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, ρ, P::GenzConstants) = _norm_cdf_2d_genz(c₁, c₂, Φc₁, Φc₂, P)
 
 _kernel(given::Symbol) = given === :none ? pair_loglikelihood_censored : given === :occurrence ? pair_loglikelihood_both :
                          throw(ArgumentError("given must be :none or :occurrence, got $(repr(given))"))
@@ -29,7 +31,7 @@ _eltype(::MultivariateGneitingMatern{T}) where {T} = T
 """
     pairwise_loglikelihood(model::MultivariateGneitingMatern, X, threshold, distances; pairs = AllPairs(), coords = nothing,
                            crs = :lonlat, rng = nothing, maxlag = 10, keep = nothing, group = nothing, given = :none,
-                           nchunks = 16)
+                           bivariate_cdf = :tsay_ke, nchunks = 16)
 
 Pairwise loglikelihood of the latent field `X` of `p` variables at `D` sites, a value being censored below its `threshold`
 where it is `NaN`.
@@ -40,12 +42,15 @@ the threshold `-Inf`. `pairs` is a pair design, [`AllPairs`](@ref) or [`SampledP
 apart. `model` may be a vector of structures with `group[n]` the one of day `n`: a pair of days takes the structure of the
 later day. `keep` selects the days: a vector of `Bool` (a pair of days is kept when both are), or a function `keep(n₁, n₂)`
 of two days `n₁ ≤ n₂`. `given = :none` is the unconditional likelihood, and `given = :occurrence` the likelihood given which
-values are censored, that of [`ConditionalField`](@ref). The days are summed in `nchunks` chunks.
+values are censored, that of [`ConditionalField`](@ref). `bivariate_cdf` is the bivariate normal cdf of the pairs where both
+values are censored: `:tsay_ke`, the approximation [`norm_cdf_2d_vfast`](@ref) in both orders, or `:genz`,
+[`norm_cdf_2d_genz`](@ref). The days are summed in `nchunks` chunks.
 """
 function pairwise_loglikelihood(model::Union{MultivariateGneitingMatern,AbstractVector{<:MultivariateGneitingMatern}}, X,
     threshold, distances; pairs=AllPairs(), coords=nothing, crs=:lonlat, rng=nothing, maxlag=10, keep=nothing,
-    group=nothing, given=:none, nchunks=16)
+    group=nothing, given=:none, bivariate_cdf=:tsay_ke, nchunks=16)
     kernel = _kernel(given)
+    _cdf_constants(bivariate_cdf)
     _check_count("maxlag", maxlag, 0)
     _check_count("nchunks", nchunks, 1)
     models = model isa AbstractVector ? model : [model]
@@ -76,7 +81,7 @@ function pairwise_loglikelihood(model::Union{MultivariateGneitingMatern,Abstract
     Φc = cdf.(Normal(), threshold)
     erf_c = erf.(threshold ./ sqrt(2))
     return _pairwise_loglikelihood_items(model, X, threshold, Φc, erf_c, items_u0, items_u; maxlag, keep, group, kernel,
-        nchunks)
+        bivariate_cdf, nchunks)
 end
 
 function _check_groups(model, group, N)
@@ -91,18 +96,19 @@ function _check_groups(model, group, N)
     return nothing
 end
 
-# the sum over the days of the item pairs, from the thresholds `c`, their normal cdf `Φc` and `erf_c = erf(c / √2)`; the
-# arguments are checked by `pairwise_loglikelihood`
+# the sum over the days of the item pairs, from the thresholds `c`, their normal cdf `Φc` and `erf_c = erf(c / √2)`, with
+# the bivariate normal cdf `bivariate_cdf`; the arguments are checked by `pairwise_loglikelihood`
 function _pairwise_loglikelihood_items(model, X, c, Φc, erf_c, items_u0, items_u; maxlag, keep=nothing, group=nothing,
-    kernel=pair_loglikelihood_censored, nchunks=16)
+    kernel=pair_loglikelihood_censored, bivariate_cdf=:tsay_ke, nchunks=16)
+    constants = _cdf_constants(bivariate_cdf)
     if model isa AbstractVector
         T = mapreduce(_eltype, promote_type, model)
-        params_u0 = [_lag_pair_params(m, items_u0, 0) for m in model]
-        params_u = [[_lag_pair_params(m, items_u, u) for m in model] for u in 1:maxlag]
+        params_u0 = [_lag_pair_params(m, items_u0, 0, constants) for m in model]
+        params_u = [[_lag_pair_params(m, items_u, u, constants) for m in model] for u in 1:maxlag]
     else
         T = _eltype(model)
-        params_u0 = _lag_pair_params(model, items_u0, 0)
-        params_u = [_lag_pair_params(model, items_u, u) for u in 1:maxlag]
+        params_u0 = _lag_pair_params(model, items_u0, 0, constants)
+        params_u = [_lag_pair_params(model, items_u, u, constants) for u in 1:maxlag]
     end
     return _chunked_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, nchunks, zero(T); kernel, group, keep)
 end

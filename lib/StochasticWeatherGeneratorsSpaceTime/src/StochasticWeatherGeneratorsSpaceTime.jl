@@ -23,7 +23,7 @@ export ConditionalField, PairwiseCensored, GneitingMatern, ForwardSampler, Gibbs
     AllPairs, SampledPairs
 
 public ConditionalFieldParams, covariance, simulate_latent_field, simulate_latent_field_gibbs, latent_field, rain_amounts,
-    pairwise_loglikelihood, fit_covariance, default_covariance_solver, norm_cdf_2d_vfast, nvariables, lag_covariances,
+    pairwise_loglikelihood, fit_covariance, default_covariance_solver, norm_cdf_2d_vfast, norm_cdf_2d_genz, nvariables, lag_covariances,
     default_start, default_bounds, site_pairs, item_pairs, censored_latent, censored_level
 
 include("kernels.jl")

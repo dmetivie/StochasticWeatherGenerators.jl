@@ -37,7 +37,7 @@ end
 """
     PairwiseCensored(; maxdist = 2//3, pairs = nothing, maxlag = 10, start = nothing, lower = nothing, upper = nothing,
                      σ² = 1.0, threshold_clamp = 6.0, maxiters = 100, reltol = 1e-12, nchunks = 16, solver = nothing,
-                     adtype = nothing, given = nothing)
+                     adtype = nothing, given = nothing, bivariate_cdf = nothing)
 
 The estimator of a latent Gaussian field: it maximizes the pairwise censored likelihood of the field.
 
@@ -49,7 +49,9 @@ them. `σ²` is the fixed variance and `threshold_clamp` bounds the thresholds. 
 solver on the loglikelihood (`nothing` for the solver's own). The days are summed in `nchunks` chunks. `solver = nothing` is
 the codepaper's `LBFGS(linesearch = BackTracking())`, which needs OptimizationOptimJL loaded; `adtype = nothing` is
 `AutoForwardDiff()`. `given` is what the likelihood is conditioned on: `:occurrence` (the censoring pattern) or `:none`;
-`nothing` is the conditioning of the model, `:occurrence` for a `ConditionalField`.
+`nothing` is the conditioning of the model, `:occurrence` for a `ConditionalField`. `bivariate_cdf` is the bivariate normal
+cdf of the pairs where both values are censored: `:tsay_ke`, the approximation [`norm_cdf_2d_vfast`](@ref), or `:genz`,
+[`norm_cdf_2d_genz`](@ref); `nothing` is that of the model, `:tsay_ke` for a `ConditionalField`.
 """
 struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     maxdist::Union{Rational{Int},Float64}
@@ -66,10 +68,12 @@ struct PairwiseCensored{S,A} <: Blocks.AbstractDependenceEstimator
     solver::S
     adtype::A
     given::Union{Nothing,Symbol}
+    bivariate_cdf::Union{Nothing,Symbol}
 end
 
 function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=nothing, lower=nothing, upper=nothing, σ²=1.0,
-    threshold_clamp=6.0, maxiters=100, reltol=1e-12, nchunks=16, solver=nothing, adtype=nothing, given=nothing)
+    threshold_clamp=6.0, maxiters=100, reltol=1e-12, nchunks=16, solver=nothing, adtype=nothing, given=nothing,
+    bivariate_cdf=nothing)
     maxdist = _check_maxdist(maxdist)
     pairs === nothing || pairs isa _PairDesign ||
         throw(ArgumentError("pairs must be nothing, AllPairs(…) or SampledPairs(…), got $(repr(pairs))"))
@@ -77,6 +81,8 @@ function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=noth
         "give the largest distance of the pairs either as maxdist or in pairs = AllPairs(maxdist = …), not both"))
     given === nothing || given in (:occurrence, :none) ||
         throw(ArgumentError("given must be nothing, :occurrence or :none, got $(repr(given))"))
+    bivariate_cdf === nothing || bivariate_cdf in (:tsay_ke, :genz) ||
+        throw(ArgumentError("bivariate_cdf must be nothing, :tsay_ke or :genz, got $(repr(bivariate_cdf))"))
     start, lower, upper = _check_settings("start", start), _check_settings("lower", lower), _check_settings("upper", upper)
     if !any(x -> x isa NamedTuple, (start, lower, upper))
         _check_box(something(start, COV_START), something(lower, COV_LOWER), something(upper, COV_UPPER))
@@ -84,7 +90,7 @@ function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=noth
     reltol === nothing || (reltol = _check_positive("reltol", reltol))
     return PairwiseCensored(maxdist, pairs, _check_count("maxlag", maxlag, 0), start, lower, upper, _check_positive("σ²", σ²),
         _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1), reltol,
-        _check_count("nchunks", nchunks, 1), solver, adtype, given)
+        _check_count("nchunks", nchunks, 1), solver, adtype, given, bivariate_cdf)
 end
 
 # a start or a bound of the fit: `nothing`, 6 numbers `[c, a, α, β, δ, ν]`, or finite numbers by name
@@ -335,17 +341,19 @@ function Blocks.fit_amount_dependence(c::ConditionalField, ctx::Blocks.FitContex
     maxdist = _maxdist(est, h)
     pairs_u0, pairs_u = _near_pairs(h, maxdist)
     npairs = (length(pairs_u0), length(pairs_u))
+    bivariate_cdf = something(est.bivariate_cdf, :tsay_ke)
     if c.estimator === nothing
         m = c.structure
         loglik = pairwise_loglikelihood(m, X, clamp.(threshold, -est.threshold_clamp, est.threshold_clamp), h;
-            maxdist, maxlag=est.maxlag, nchunks=est.nchunks)
+            maxdist, maxlag=est.maxlag, nchunks=est.nchunks, bivariate_cdf)
         return ConditionalFieldParams(m, h, c.lag; loglik, converged=true, iterations=0, npairs)
     end
     solver = _fit_option(est.solver === nothing ? default_covariance_solver() : est.solver, "solver")
     adtype = _fit_option(est.adtype === nothing ? ADTypes.AutoForwardDiff() : est.adtype, "adtype")
     start, lower, upper = _gneiting_settings(est)
     m, info = fit_covariance(X, threshold, h, start; lower, upper, maxiters=est.maxiters, maxdist, maxlag=est.maxlag, σ²=est.σ²,
-        threshold_clamp=est.threshold_clamp, solver, reltol=est.reltol, adtype, nchunks=est.nchunks, return_info=true)
+        threshold_clamp=est.threshold_clamp, solver, reltol=est.reltol, adtype, nchunks=est.nchunks, bivariate_cdf,
+        return_info=true)
     return ConditionalFieldParams(m, h, c.lag; info.loglik, info.converged, info.iterations, npairs, start)
 end
 

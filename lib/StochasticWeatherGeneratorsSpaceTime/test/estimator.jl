@@ -35,6 +35,9 @@ end
         @test PairwiseCensored(pairs = SampledPairs(ncenters = 4)).pairs === SampledPairs(ncenters = 4)
         @test PairwiseCensored(pairs = AllPairs(), maxdist = 2 // 3).pairs === AllPairs()
         @test PairwiseCensored(given = :none).given === :none && PairwiseCensored(given = :occurrence).given === :occurrence
+        @test e.bivariate_cdf === nothing && PairwiseCensored(bivariate_cdf = :genz).bivariate_cdf === :genz &&
+              PairwiseCensored(bivariate_cdf = :tsay_ke).bivariate_cdf === :tsay_ke
+        @test ConditionalField(estimator = PairwiseCensored(bivariate_cdf = :genz)).estimator.bivariate_cdf === :genz
         # by name: some of the parameters, the others the codepaper's
         e = PairwiseCensored(start = (α = 0.9, c = 300), lower = (c = 250.0,), upper = [900.0, 10.0, 1.0, 1.0, 10.0, 10.0])
         @test e.start === (α = 0.9, c = 300.0) && e.lower === (c = 250.0,) && e.upper isa Vector{Float64}
@@ -57,9 +60,12 @@ end
         @test occursin("not both", message(() -> PairwiseCensored(pairs = SampledPairs(), maxdist = 1 // 2)))
         for kw in ((pairs = :all,), (pairs = AllPairs,), (pairs = 3,), (given = :dry,), (given = "none",), (start = (c = NaN,),),
             (start = (c = true,),), (start = (c = "300",),), (lower = (c = Inf,),), (upper = [1.0, 2.0],), (start = (300.0,),),
-            (start = [300.0, 1.0, 0.7, 0.4, 0.3, NaN],))
+            (start = [300.0, 1.0, 0.7, 0.4, 0.3, NaN],), (bivariate_cdf = :exact,), (bivariate_cdf = "genz",),
+            (bivariate_cdf = :Genz,))
             @test_throws ArgumentError PairwiseCensored(; kw...)
         end
+        @test occursin("bivariate_cdf must be nothing, :tsay_ke or :genz, got :exact",
+            message(() -> PairwiseCensored(bivariate_cdf = :exact)))
     end
 
     @testset "a design or a start by name fits as the codepaper's settings" begin
@@ -69,6 +75,12 @@ end
             solver = LBFGS(), maxiters = 3, given = :occurrence))
         θ2 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3))
         @test θ2 == θ && θ2.start == [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5] && θ.npairs == length.(ST._near_pairs(h, 0.4maximum(h)))
+        # the bivariate normal cdf of a ConditionalField is Tsay and Ke's unless Genz's is asked for
+        θ3 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3,
+            bivariate_cdf = :tsay_ke))
+        θ4 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3,
+            bivariate_cdf = :genz))
+        @test θ3 == θ && θ4.structure != θ.structure && isapprox(θ4.loglik, θ.loglik; rtol = 1e-2)
     end
 
     @testset "equality, printing and persistence" begin
@@ -77,7 +89,10 @@ end
                 scale = 50.0)), PairwiseCensored(start = (c = 300.0, ν = 0.7)), PairwiseCensored(start = (a₁ = 2.0, c_1 = 100.0)),
             PairwiseCensored(lower = (c = 100.0,), upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0]), PairwiseCensored(given = :none),
             PairwiseCensored(given = :occurrence), PairwiseCensored(start = ST.COV_START),
-            ConditionalField(estimator = PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (β = 0.3,)))]
+            ConditionalField(estimator = PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (β = 0.3,))),
+            PairwiseCensored(bivariate_cdf = :genz), PairwiseCensored(bivariate_cdf = :tsay_ke),
+            PairwiseCensored(pairs = SampledPairs(), given = :none, bivariate_cdf = :genz),
+            ConditionalField(estimator = PairwiseCensored(bivariate_cdf = :genz))]
         for s in specs
             @test plain_roundtrip(s) == s && hash(plain_roundtrip(s)) == hash(s)
             @test eval(Meta.parse(repr(s))) == s
@@ -87,6 +102,18 @@ end
         @test repr(PairwiseCensored(pairs = SampledPairs(ncenters = 4), given = :none)) ==
               "PairwiseCensored(pairs = SampledPairs(ncenters = 4), given = :none)"
         @test repr(PairwiseCensored(start = (c = 300.0,))) == "PairwiseCensored(start = (c = 300.0,))"
+        @test repr(PairwiseCensored(given = :none, bivariate_cdf = :genz)) ==
+              "PairwiseCensored(given = :none, bivariate_cdf = :genz)"
+        # a file written before `bivariate_cdf` loads as `nothing`, and an invalid value is refused
+        tree = SWGC.to_plain(PairwiseCensored(maxiters = 7, bivariate_cdf = :genz))
+        @test SWGC.from_plain(JSON.parse(JSON.json(tree))) == PairwiseCensored(maxiters = 7, bivariate_cdf = :genz)
+        tree["fields"]["bivariate_cdf"]["value"] = "exact"
+        @test occursin("bivariate_cdf", message(() -> SWGC.from_plain(tree)))
+        delete!(tree["fields"], "bivariate_cdf")
+        @test SWGC.from_plain(tree) == PairwiseCensored(maxiters = 7)
+        tree = SWGC.to_plain(ConditionalField(estimator = PairwiseCensored(bivariate_cdf = :genz)))
+        delete!(tree["fields"]["estimator"]["fields"], "bivariate_cdf")
+        @test SWGC.from_plain(tree) == ConditionalField()
         @test PairwiseCensored(start = (c = 300.0,)) != PairwiseCensored(start = [300.0, 2 / 3, 1.0, 0.5, 0.1, 0.5])
         @test plain_roundtrip(PairwiseCensored(pairs = AllPairs(maxdist = 1 // 2))).pairs.maxdist === 1 // 2
         @test plain_roundtrip(AllPairs(maxdist = 0.3)) === AllPairs(maxdist = 0.3) && plain_roundtrip(AllPairs()) === AllPairs()

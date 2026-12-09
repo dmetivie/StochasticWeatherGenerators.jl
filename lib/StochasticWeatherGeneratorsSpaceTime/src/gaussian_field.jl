@@ -206,14 +206,14 @@ function _active_pair_indices(X, pairs_u0, pairs_u, maxlag)
     return active0, active_u
 end
 
-function _lag_pair_params(m::GneitingMatern, pairs, u, scale)
+function _lag_pair_params(m::GneitingMatern, pairs, u, scale, constants::F=_bivariate_cdf_constants) where {F}   # SWG: `constants`
     ψ = 1 + (u / m.a)^(2m.α)
     c_u = m.c * ψ^(m.β / 2)
     amp = m.σ² / ψ^(m.δ + m.β)
     return map(pairs) do (i, j, h)
         r = clamp(amp * matern_scaled(h, c_u, m.ν, scale), -0.9999, 0.9999)
         omr2 = 1 - r^2
-        (i, j, r, sqrt(omr2), inv(2 * omr2), log(omr2) / 2, _bivariate_cdf_constants(r))
+        (i, j, r, sqrt(omr2), inv(2 * omr2), log(omr2) / 2, constants(r))   # SWG: `constants`
     end
 end
 
@@ -289,27 +289,33 @@ function _check_field_sizes(X, threshold, distances)
 end
 
 """
-    pairwise_loglikelihood(model, X, threshold, distances; maxdist, maxlag = 10, nchunks = 16)
+    pairwise_loglikelihood(model, X, threshold, distances; maxdist, maxlag = 10, nchunks = 16, bivariate_cdf = :tsay_ke)
 
 Pairwise loglikelihood of the latent field `X` given which sites are wet, `X` being `NaN` where dry.
 
 A dry site is censored below its `threshold`. Pairs are of sites at most `maxdist` apart (by
 default two thirds of the largest distance) and at most `maxlag` days apart, in both orders.
-The days are summed in `nchunks` chunks.
+The days are summed in `nchunks` chunks. `bivariate_cdf` is the bivariate normal cdf of the pairs: `:tsay_ke`, the
+approximation [`norm_cdf_2d_vfast`](@ref) in both orders, or `:genz`, [`norm_cdf_2d_genz`](@ref).
 """
-function pairwise_loglikelihood(model, X, threshold, distances; maxdist=2maximum(distances) / 3, maxlag=10, nchunks=16)   # SWG: `nchunks`
+function pairwise_loglikelihood(model, X, threshold, distances; maxdist=2maximum(distances) / 3, maxlag=10, nchunks=16,
+    bivariate_cdf=:tsay_ke)   # SWG: `nchunks`, `bivariate_cdf`
     _check_field_sizes(X, threshold, distances)   # SWG
+    _cdf_constants(bivariate_cdf)   # SWG
     pairs_u0, pairs_u = _near_pairs(distances, maxdist)
     Φc = cdf.(Normal(), threshold)
     erf_c = erf.(threshold ./ sqrt(2))
-    return _pairwise_loglikelihood_precomputed(model, X, threshold, Φc, erf_c, pairs_u0, pairs_u; maxlag, nchunks)
+    return _pairwise_loglikelihood_precomputed(model, X, threshold, Φc, erf_c, pairs_u0, pairs_u; maxlag, nchunks,
+        bivariate_cdf)   # SWG: `bivariate_cdf`
 end
 
-function _pairwise_loglikelihood_precomputed(model::GneitingMatern, X, c, Φc, erf_c, pairs_u0, pairs_u; maxlag=10, active_indices=nothing, nchunks=16)   # SWG: `nchunks`
+function _pairwise_loglikelihood_precomputed(model::GneitingMatern, X, c, Φc, erf_c, pairs_u0, pairs_u; maxlag=10,
+    active_indices=nothing, nchunks=16, bivariate_cdf=:tsay_ke)   # SWG: `nchunks`, `bivariate_cdf`
     nchunks ≥ 1 || throw(ArgumentError("nchunks must be at least 1, got $nchunks"))   # SWG
+    constants = _cdf_constants(bivariate_cdf)   # SWG
     scale = 2^(1 - model.ν) / gamma(model.ν)
-    params_u0 = _lag_pair_params(model, pairs_u0, 0, scale)
-    params_u = [_lag_pair_params(model, pairs_u, u, scale) for u in 1:maxlag]
+    params_u0 = _lag_pair_params(model, pairs_u0, 0, scale, constants)   # SWG: `constants`
+    params_u = [_lag_pair_params(model, pairs_u, u, scale, constants) for u in 1:maxlag]   # SWG: `constants`
     return _chunked_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, nchunks, zero(scale); active_indices)   # SWG
 end
 
@@ -393,11 +399,10 @@ function _pairwise_loglikelihood_active(params_u0, params_u, X, c, Φc, erf_c, d
 end
 
 # Sum of loglikelihoods of two standard latent values in both orders (to symmetrize `norm_cdf_2d_vfast`).
-# `erf_c₁ = erf(c₁ / √2)`, `erf_c₂` likewise, and `P = _bivariate_cdf_constants(ρ)`.
+# `erf_c₁ = erf(c₁ / √2)`, `erf_c₂` likewise, and `P = _bivariate_cdf_constants(ρ)` (SWG: or `_genz_constants(ρ)`).
 @inline function pair_loglikelihood_both(z₁, z₂, c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, ρ, sqrt_omr2, inv_2omr2, half_log_omr2, P)
     isnan(z₁) && isnan(z₂) && return zero(ρ)
-    Φ₂_12 = _norm_cdf_2d(c₁, c₂, erf_c₂, P)
-    Φ₂_21 = _norm_cdf_2d(c₂, c₁, erf_c₁, P)
+    Φ₂_12, Φ₂_21 = _norm_cdf_2d_orders(c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, P)   # SWG: `_norm_cdf_2d_orders`
     if isnan(z₁)
         return 2 * logcdf(Normal(), (c₁ - ρ * z₂) / sqrt_omr2) -
                log(clamp(Φc₁ - Φ₂_12, 1e-10, 0.9999)) -
@@ -412,6 +417,14 @@ end
     return 2 * (-log(2π) - half_log_omr2 - (z₁^2 + z₂^2 - 2ρ * z₁ * z₂) * inv_2omr2) -
            log(clamp(both_wet_12, 1e-10, 0.9999)) -
            log(clamp(both_wet_21, 1e-10, 0.9999))
+end
+
+# SWG: Φ₂(c₁, c₂; ρ) and Φ₂(c₂, c₁; ρ) from the constants `P` of ρ: Tsay and Ke's in each order, or Genz's once
+@inline _norm_cdf_2d_orders(c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, P) =
+    (_norm_cdf_2d(c₁, c₂, erf_c₂, P), _norm_cdf_2d(c₂, c₁, erf_c₁, P))
+@inline function _norm_cdf_2d_orders(c₁, c₂, Φc₁, Φc₂, erf_c₁, erf_c₂, P::GenzConstants)
+    Φ₂ = _norm_cdf_2d_genz(c₁, c₂, Φc₁, Φc₂, P)
+    return Φ₂, Φ₂
 end
 
 # Loglikelihood of two standard latent values of correlation `ρ`, each censored below its
@@ -429,19 +442,22 @@ function pair_loglikelihood(z₁, z₂, c₁, c₂, ρ)
 end
 
 """
-    fit_covariance(X, threshold, distances, θ0; lower, upper, maxiters, solver, reltol = 1e-12, return_info = false) -> GneitingMatern
+    fit_covariance(X, threshold, distances, θ0; lower, upper, maxiters, solver, reltol = 1e-12, bivariate_cdf = :tsay_ke,
+                   return_info = false) -> GneitingMatern
 
 Fit the `GneitingMatern` correlation, `σ² = 1`, by maximizing [`pairwise_loglikelihood`](@ref) with `solver` within the bounds.
 
 `θ0`, `lower` and `upper` are `[c, a, α, β, δ, ν]` (`nothing` for the codepaper's), and `reltol` is the relative tolerance
 of the solver on the loglikelihood (`nothing` for the solver's own). The codepaper's solver is
 `LBFGS(linesearch = BackTracking())`. The thresholds are clamped to `±threshold_clamp`, so that a dry probability of 0 or
-1 leaves the likelihood finite. With `return_info = true`, return `(model, (loglik, converged, iterations))`.
+1 leaves the likelihood finite. `bivariate_cdf` is that of [`pairwise_loglikelihood`](@ref). With `return_info = true`,
+return `(model, (loglik, converged, iterations))`.
 """
 function fit_covariance(X, threshold, distances, θ0; lower, upper, maxiters, maxdist=2maximum(distances) / 3,
     maxlag=10, σ²=1.0, threshold_clamp=6.0, solver, reltol=1e-12, adtype=ADTypes.AutoForwardDiff(), nchunks=16,
-    return_info=false)   # SWG: `solver` (DP: LBFGS(linesearch=BackTracking())), `reltol`, `adtype`, `nchunks`, `return_info`, and the settings made keywords
+    bivariate_cdf=:tsay_ke, return_info=false)   # SWG: `solver` (DP: LBFGS(linesearch=BackTracking())), `reltol`, `adtype`, `nchunks`, `bivariate_cdf`, `return_info`, and the settings made keywords
     _check_field_sizes(X, threshold, distances)   # SWG
+    _cdf_constants(bivariate_cdf)   # SWG
     θ0, lower, upper = something(θ0, copy(COV_START)), something(lower, copy(COV_LOWER)), something(upper, copy(COV_UPPER))   # SWG
     all(==(6), (length(θ0), length(lower), length(upper))) ||
         throw(ArgumentError("θ0, lower and upper must have 6 entries [c, a, α, β, δ, ν]"))   # SWG
@@ -451,7 +467,7 @@ function fit_covariance(X, threshold, distances, θ0; lower, upper, maxiters, ma
     pairs_u0, pairs_u = _near_pairs(distances, maxdist)
     active_indices = _active_pair_indices(X, pairs_u0, pairs_u, maxlag)
     loss(θ, _) = -_pairwise_loglikelihood_precomputed(
-        GneitingMatern(σ², θ...), X, c, Φc, erf_c, pairs_u0, pairs_u; maxlag, active_indices, nchunks)
+        GneitingMatern(σ², θ...), X, c, Φc, erf_c, pairs_u0, pairs_u; maxlag, active_indices, nchunks, bivariate_cdf)   # SWG: `bivariate_cdf`
     problem = OptimizationProblem(OptimizationFunction(loss, adtype), θ0; lb=lower, ub=upper)
     sol = solve(problem, solver; maxiters, reltol)
     model = GneitingMatern(σ², sol.u...)

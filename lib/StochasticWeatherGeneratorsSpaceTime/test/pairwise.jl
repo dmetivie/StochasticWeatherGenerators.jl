@@ -13,10 +13,10 @@ function Φ₂_quadrature(cs, ρ; n=20000)
 end
 
 # a pair kernel at correlation ρ (clamped to ±0.9999 as in the likelihood) and thresholds c₁, c₂
-function kernel_at(kernel, z₁, z₂, c₁, c₂, ρ)
+function kernel_at(kernel, z₁, z₂, c₁, c₂, ρ; bivariate_cdf = :tsay_ke)
     r = clamp(ρ, -0.9999, 0.9999)
     return kernel(z₁, z₂, c₁, c₂, cdf(Normal(), c₁), cdf(Normal(), c₂), erf(c₁ / sqrt(2)), erf(c₂ / sqrt(2)), r,
-        sqrt(1 - r^2), inv(2 * (1 - r^2)), log(1 - r^2) / 2, ST._bivariate_cdf_constants(r))
+        sqrt(1 - r^2), inv(2 * (1 - r^2)), log(1 - r^2) / 2, ST._cdf_constants(bivariate_cdf)(r))
 end
 
 # Simpson's rule for ∫ₐᵇ f on `n` intervals
@@ -47,7 +47,8 @@ end
 
 # the pairwise loglikelihood as a sum over every pair of items: the distinct items of a day, and every item of a day with
 # every item of a later day at most `maxlag` days after, by the structure of the later day
-function brute_force(models, X, c, h, maxlag; kernel=ST.pair_loglikelihood_censored, group=nothing, keep=nothing)
+function brute_force(models, X, c, h, maxlag; kernel=ST.pair_loglikelihood_censored, group=nothing, keep=nothing,
+    bivariate_cdf=:tsay_ke)
     D, p, N = size(h, 1), ST.nvariables(first(models)), size(X, 2)
     model(n) = group === nothing ? only(models) : models[group[n]]
     kept(n₁, n₂) = keep === nothing || (keep isa AbstractVector ? keep[n₁] && keep[n₂] : keep(n₁, n₂))
@@ -58,12 +59,12 @@ function brute_force(models, X, c, h, maxlag; kernel=ST.pair_loglikelihood_censo
     for n₁ in 1:N
         if kept(n₁, n₁)
             for a in 1:p*D, b in a+1:p*D
-                ℓ += kernel_at(kernel, X[a, n₁], X[b, n₁], c[a, n₁], c[b, n₁], ρ(model(n₁), a, b, 0))
+                ℓ += kernel_at(kernel, X[a, n₁], X[b, n₁], c[a, n₁], c[b, n₁], ρ(model(n₁), a, b, 0); bivariate_cdf)
             end
         end
         for n₂ in n₁+1:min(n₁ + maxlag, N), a in 1:p*D, b in 1:p*D
             kept(n₁, n₂) || continue
-            ℓ += kernel_at(kernel, X[a, n₁], X[b, n₂], c[a, n₁], c[b, n₂], ρ(model(n₂), a, b, n₂ - n₁))
+            ℓ += kernel_at(kernel, X[a, n₁], X[b, n₂], c[a, n₁], c[b, n₂], ρ(model(n₂), a, b, n₂ - n₁); bivariate_cdf)
         end
     end
     return ℓ
@@ -81,12 +82,13 @@ function mv_threads_probe()
     X = ifelse.(Z .< c, NaN, Z)
     θ = merge(ST.default_start(MultivariateGneitingMatern, 2), (c_1 = 120.0, c_2 = 80.0, w_1 = 0.3, π¹_1_2 = 0.4,
         π²_1_2 = -0.3, a₁ = 2.0))
-    ℓ(v) = (θv = NamedTuple{keys(θ)}(Tuple(v)); ST.pairwise_loglikelihood(
+    ℓ(v; bivariate_cdf = :tsay_ke) = (θv = NamedTuple{keys(θ)}(Tuple(v)); ST.pairwise_loglikelihood(
         [MultivariateGneitingMatern(θv), MultivariateGneitingMatern(merge(θv, (w_1 = 0.7,)))], X, c, h; maxlag = 3,
-        group = [1 + (n > 25) for n in 1:N], keep = [n != 7 for n in 1:N], nchunks = 7))
+        group = [1 + (n > 25) for n in 1:N], keep = [n != 7 for n in 1:N], nchunks = 7, bivariate_cdf))
+    ℓg(v) = ℓ(v; bivariate_cdf = :genz)
     v = collect(values(θ))
     bits(x) = string(reinterpret(UInt64, Float64(x)); base = 16)
-    return join([bits(ℓ(v)); bits.(ForwardDiff.gradient(ℓ, v))], ";")
+    return join([bits(ℓ(v)); bits.(ForwardDiff.gradient(ℓ, v)); bits(ℓg(v)); bits.(ForwardDiff.gradient(ℓg, v))], ";")
 end
 """
 include_string(@__MODULE__, MV_THREADS_PROBE)
@@ -138,6 +140,70 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         end
     end
 
+    @testset "Genz's bivariate normal cdf" begin
+        Φ(x) = cdf(Normal(), x)
+        genz = ST.norm_cdf_2d_genz
+        k = ST.pair_loglikelihood_censored
+        # against quadrature on the grid of Tsay-Ke and the bounds of its rules, and on thresholds out to ±8
+        worst, worst_rel = 0.0, 0.0
+        for ρ in (-0.9999, -0.999, -0.99, -0.95, -0.925, -0.9249, -0.9, -0.75, -0.7, -0.5, -0.3, -0.2999, -0.1, -1e-3, 0.0,
+                1e-3, 0.1, 0.2999, 0.3, 0.5, 0.7, 0.7499, 0.75, 0.9, 0.9249, 0.925, 0.95, 0.99, 0.999, 0.9999),
+            cs in (-5:0.5:5, -8.0:1.0:8.0)
+            exact = Φ₂_quadrature(cs, ρ)
+            approx = [genz(a, b, ρ) for a in cs, b in cs]
+            @test approx == permutedims(approx)
+            worst = max(worst, maximum(abs, approx .- exact))
+            worst_rel = max(worst_rel, maximum(abs(approx[i] - exact[i]) / exact[i] for i in eachindex(exact) if exact[i] > 1e-3))
+            # the kernel is its log, floored at 1e-10
+            @test all(kernel_at(k, NaN, NaN, a, b, ρ; bivariate_cdf = :genz) == log(clamp(approx[i, j], 1e-10, 1.0))
+                      for (i, a) in enumerate(cs), (j, b) in enumerate(cs))
+        end
+        @info "Genz Φ₂: largest error against quadrature on thresholds -8:8 and |ρ| ≤ 0.9999 (absolute, relative where Φ₂ > 1e-3)" worst worst_rel
+        @test worst < 1e-13
+        # ρ = 0 is the product of the margins, ρ = ±1 the limits; infinite thresholds are the margins
+        for a in (-8.0, -2.5, -0.5, 0.0, 0.7, 8.0), b in (-8.0, -1.0, 0.0, 0.5, 3.0, 8.0)
+            @test genz(a, b, 0.0) === Φ(a) * Φ(b) === genz(a, b, -0.0)
+            @test genz(a, b, 1.0) === Φ(min(a, b))
+            @test genz(a, b, -1.0) == (a + b <= 0 ? 0.0 : Φ(min(a, b)) - Φ(-max(a, b)))
+            @test genz(a, Inf, 0.6) === Φ(a) === genz(Inf, a, -0.95) && genz(-Inf, b, 0.6) === genz(a, -Inf, -0.95) === 0.0
+        end
+        @test genz(Inf, Inf, 0.5) === 1.0 && genz(-Inf, Inf, 0.5) === 0.0
+        @test all(isnan, (genz(NaN, 0.3, 0.5), genz(NaN, 0.3, 0.95), genz(0.3, NaN, -0.95), genz(0.3, 0.2, NaN), genz(9.0, 12.0, NaN)))
+        @test_throws DomainError genz(0.3, 0.2, 1.0 + 1e-12)
+        @test_throws DomainError genz(0.3, 0.2, -2.0)
+        # far tails: within 1e-16 of the margin or of 0
+        for ρ in (-0.9999, -0.5, 0.0, 0.5, 0.9999), x in (-3.0, 0.0, 3.0)
+            @test abs(genz(8.0, x, ρ) - Φ(x)) < 1e-15 && genz(-8.0, x, ρ) <= Φ(-8.0) + 1e-16
+        end
+        # the derivatives: in ρ the density φ₂, in a threshold φ(a) Φ((b - ρa) / √(1 - ρ²)), equal thresholds included
+        φ₂(a, b, ρ) = exp(-(a^2 + b^2 - 2ρ * a * b) / (2 * (1 - ρ^2))) / (2π * sqrt(1 - ρ^2))
+        ε = 1e-6
+        for ρ in (-0.999, -0.95, -0.925, -0.8, -0.5, -0.2, 0.0, 0.2, 0.5, 0.8, 0.925, 0.95, 0.999),
+            (a, b) in ((0.3, -0.4), (-2.0, 1.5), (1.0, 1.0), (1.0, -1.0), (-3.0, -3.0), (5.0, -5.0), (0.0, 0.0))
+            @test ForwardDiff.derivative(r -> genz(a, b, r), ρ) ≈ φ₂(a, b, ρ) atol = 1e-13 rtol = 1e-10
+            ∂a = ForwardDiff.derivative(x -> genz(x, b, ρ), a)
+            ∂b = ForwardDiff.derivative(x -> genz(a, x, ρ), b)
+            @test ∂a ≈ pdf(Normal(), a) * Φ((b - ρ * a) / sqrt(1 - ρ^2)) atol = 1e-14 rtol = 1e-12
+            @test ∂b ≈ pdf(Normal(), b) * Φ((a - ρ * b) / sqrt(1 - ρ^2)) atol = 1e-14 rtol = 1e-12
+            @test ∂a ≈ (genz(a + ε, b, ρ) - genz(a - ε, b, ρ)) / 2ε atol = 1e-9
+            @test ∂b ≈ (genz(a, b + ε, ρ) - genz(a, b - ε, ρ)) / 2ε atol = 1e-9
+        end
+        # no allocation, also with dual numbers
+        allocations(a, b, ρ) = (genz(a, b, ρ); @allocated genz(a, b, ρ))
+        constants(ρ) = (ST._genz_constants(ρ); @allocated ST._genz_constants(ρ))
+        function kernel_allocations(ρ)
+            P = ST._genz_constants(ρ)
+            f() = k(NaN, NaN, 0.3, -0.2, 0.6, 0.4, 0.2, -0.1, ρ, 0.5, 0.5, 0.0, P) +
+                  ST.pair_loglikelihood_both(1.0, NaN, 0.3, -0.2, 0.6, 0.4, 0.2, -0.1, ρ, 0.5, 0.5, 0.0, P)
+            f()
+            return @allocated f()
+        end
+        for ρ in (0.1, -0.5, 0.8, 0.95, -0.9999), d in (ρ, ForwardDiff.Dual(ρ, 1.0, 2.0))
+            @test allocations(0.3, -0.2, d) == 0 && allocations(ForwardDiff.Dual(0.3, 1.0, 0.0), -0.2, d) == 0
+            @test constants(d) == 0 && kernel_allocations(d) == 0
+        end
+    end
+
     @testset "the accumulator is the sum over every pair of items" begin
         rng = Xoshiro(11)
         coords, h = mv_sites(rng, 3)
@@ -172,6 +238,18 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
               ST.pairwise_loglikelihood(m₁, X[:, 1:0], c[:, 1:0], h) === 0.0
         # chunks: the same sum in another order
         @test all(isapprox(ℓ(m₁; maxlag = 3, nchunks), ℓ(m₁; maxlag = 3); rtol = 1e-13) for nchunks in (1, 2, 5, 12, 100))
+        # Genz's Φ₂, unconditional and given the occurrence; :tsay_ke is the default
+        @test ℓ(m₁; maxlag = 3, bivariate_cdf = :genz) ≈ brute_force([m₁], X, c, h, 3; bivariate_cdf = :genz) rtol = 1e-12
+        @test ℓ([m₁, m₂]; maxlag = 2, group, keep, bivariate_cdf = :genz) ≈
+              brute_force([m₁, m₂], X, c, h, 2; group, keep, bivariate_cdf = :genz) rtol = 1e-12
+        @test ST.pairwise_loglikelihood([m₁, m₂], Xo, co, h; pairs = everywhere, maxlag = 2, group, given = :occurrence,
+                  bivariate_cdf = :genz) ≈
+              brute_force([m₁, m₂], Xo, co, h, 2; group, kernel = ST.pair_loglikelihood_both, bivariate_cdf = :genz) rtol = 1e-12
+        @test ℓ(m₁; maxlag = 3, bivariate_cdf = :tsay_ke) === ℓ(m₁; maxlag = 3)
+        @test ℓ(m₁; maxlag = 3, bivariate_cdf = :genz) != ℓ(m₁; maxlag = 3) &&
+              isapprox(ℓ(m₁; maxlag = 3, bivariate_cdf = :genz), ℓ(m₁; maxlag = 3); rtol = 1e-2)
+        @test all(isapprox(ℓ(m₁; maxlag = 3, nchunks, bivariate_cdf = :genz), ℓ(m₁; maxlag = 3, bivariate_cdf = :genz);
+            rtol = 1e-13) for nchunks in (1, 5, 100))
     end
 
     @testset "one variable is the codepaper's likelihood" begin
@@ -185,6 +263,21 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
               ST.pairwise_loglikelihood(g, X, threshold, cp.h) rtol = 1e-12
         @test ST.pairwise_loglikelihood(m, X, threshold, cp.h; given = :occurrence, maxlag = 4, pairs = AllPairs(maxdist = 0.3)) ≈
               ST.pairwise_loglikelihood(g, X, threshold, cp.h; maxlag = 4, maxdist = 0.3maximum(cp.h)) rtol = 1e-12
+        # with Genz's Φ₂; :tsay_ke is the codepaper's, bit for bit
+        ℓg = ST.pairwise_loglikelihood(g, X, threshold, cp.h; bivariate_cdf = :genz)
+        @test ST.pairwise_loglikelihood(m, X, threshold, cp.h; given = :occurrence, bivariate_cdf = :genz) ≈ ℓg rtol = 1e-12
+        @test ST.pairwise_loglikelihood(g, X, threshold, cp.h; bivariate_cdf = :tsay_ke) === ST.pairwise_loglikelihood(g, X, threshold, cp.h)
+        @test ℓg != ST.pairwise_loglikelihood(g, X, threshold, cp.h) &&
+              isapprox(ℓg, ST.pairwise_loglikelihood(g, X, threshold, cp.h); rtol = 1e-2)
+        # the covariance fit: with Genz's Φ₂ it maximizes that likelihood, with :tsay_ke it is the codepaper's
+        days = 1:150
+        fit(; kw...) = ST.fit_covariance(X[:, days], threshold[:, days], cp.h, [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5];
+            lower = nothing, upper = nothing, maxiters = 3, solver = LBFGS(), return_info = true, kw...)
+        mg, info = fit(bivariate_cdf = :genz)
+        @test info.loglik ≈ ST.pairwise_loglikelihood(mg, X[:, days], clamp.(threshold[:, days], -6, 6), cp.h;
+            bivariate_cdf = :genz) rtol = 1e-12
+        tsay = fit()
+        @test fit(bivariate_cdf = :tsay_ke) === tsay && tsay[1] != mg
     end
 
     @testset "derivatives" begin
@@ -248,6 +341,13 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         @test occursin("finite threshold", message(() -> ℓ(X = X1, c = bad)))
         @test occursin("finite thresholds", message(() -> ℓ(given = :occurrence)))
         @test occursin("given must be", message(() -> ℓ(given = :dry)))
+        @test occursin("bivariate_cdf must be :tsay_ke or :genz", message(() -> ℓ(bivariate_cdf = :exact)))
+        @test occursin("bivariate_cdf must be", message(() -> ℓ(bivariate_cdf = nothing)))
+        g = GneitingMatern(1.0, 100.0, 0.8, 0.9, 0.7, 0.5, 0.6)
+        @test occursin("bivariate_cdf must be", message(() -> ST.pairwise_loglikelihood(g, X[1:3, :], c[1:3, :], h;
+            bivariate_cdf = "genz")))
+        @test occursin("bivariate_cdf must be", message(() -> ST.fit_covariance(X[1:3, :], c[1:3, :], h, nothing;
+            lower = nothing, upper = nothing, maxiters = 1, solver = LBFGS(), bivariate_cdf = :exact)))
         @test occursin("maxlag", message(() -> ℓ(maxlag = -1))) && occursin("nchunks", message(() -> ℓ(nchunks = 0)))
         @test occursin("outside the 6 items", message(() -> ℓ(pairs = ([(1, 7, 0.0, 1, 2)], Tuple{Int,Int,Float64,Int,Int}[]))))
         @test occursin("outside the 6 items", message(() -> ℓ(pairs = (Tuple{Int,Int,Float64,Int,Int}[], [(1, 2, 0.0, 1, 3)]))))
