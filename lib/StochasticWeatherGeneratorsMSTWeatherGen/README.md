@@ -7,17 +7,17 @@ with seasonal transitions, a margin per variable, site, weather type and season,
 loaded by `using StochasticWeatherGenerators`.
 
 ```julia
-using StochasticWeatherGeneratorsMSTWeatherGen
+using StochasticWeatherGeneratorsCore, StochasticWeatherGeneratorsMSTWeatherGen
 using Distributions: Gamma, Normal
+import Optimization, OptimizationOptimJL           # the default solvers
 
 model = MSTWeatherGen(regimes = (DATE = dates, z = weather_types),
                       variables = (TX = Empirical(), RR = ZeroInflated(Empirical()), WS = Parametric(Gamma; season = 2)))
+g = fit(data, model; seed = 1)                     # data with the station coordinates LAT and LON
+sims = simulate(g, 1991:2020; nsim = 100, seed = 2)
 ```
 
-This release holds the specification and the fits that do not involve the latent field; fitting and simulating the
-generator come next.
-
-- **The specification.** `MSTWeatherGen(; regimes, season, variables, transitions, order, nodes)` with the margins
+- **The specification.** `MSTWeatherGen(; regimes, season, variables, transitions, estimator, order, nodes)` with the margins
   `Empirical(; standardize)`, `Parametric(F; season)` and `ZeroInflated(margin; lower, season)`, and `Window(L)` for the
   transitions. The specs print as the code that builds them, compare field by field, and their errors say what to
   change.
@@ -34,3 +34,12 @@ generator come next.
   nearest sites as in the R package.
 - **The latent field.** `latent_field` maps the data to the (p·D)×N latent Gaussian values, NaN on censored values, with
   their thresholds; `from_latent!` maps latent values back to the data scale without allocating.
+- **The covariance.** Each weather type has a `MultivariateGneitingMatern` covariance of the latent field
+  (StochasticWeatherGeneratorsSpaceTime), whose parameters follow the season through the links of a TimeVaryingParameters
+  spec, fitted by the censored pairwise likelihood with the R package's stepwise schedule. `estimator =
+  PairwiseCensored(…)` sets the site pairs, the lags, the solver, the bivariate normal cdf (Genz's by default) and, by
+  name, the starts and bounds of the parameters.
+- **The simulation.** The weather types follow their transitions (or a given path); the latent field is a vector
+  autoregression of order `order` whose factors are built once per weather type and season node; the margins give the
+  values. `transitions(g)`, `covariance(g, k, t)`, `marginal(g, v; label, station, t)` and `parameters(g, k)` read the
+  fit, and `save_generator`/`load_generator` keep it.

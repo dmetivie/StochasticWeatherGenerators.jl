@@ -256,6 +256,8 @@ MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing,
     estimator = DEFAULT_ESTIMATOR, order = 1, nodes = 12) =
     MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes)
 
+const _MSTFit = SWGC.FittedGenerator{<:MSTWeatherGen}
+
 # ---------------------------------------------------------------- covariance parameters and the estimator
 
 # the groups of the parameters of one variable or one pair of variables, which a name such as `c` stands for

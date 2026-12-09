@@ -19,5 +19,8 @@ include("helpers.jl")
     include("transitions.jl")
     include("empirical.jl")
     include("margins.jl")
+    include("covariance.jl")
+    include("simulate.jl")
+    include("fit.jl")
     include("aqua.jl")
 end

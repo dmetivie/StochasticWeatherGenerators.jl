@@ -1,0 +1,159 @@
+# The fit of an MSTWeatherGen (labels, transitions, margins and latent field, covariance per label) and the read-outs of
+# the fitted generator.
+
+"""
+    MSTParams
+
+The fitted parameters of an [`MSTWeatherGen`](@ref): the label `regimes` (a `Blocks.FittedRegimes`), the
+[`FittedMargin`](@ref) of each variable, the [`CovarianceFit`](@ref) of the latent field, the station `distances` (km),
+the `order` and `nodes` of the simulation and its [`LatentFactors`](@ref).
+"""
+struct MSTParams{R,M<:NamedTuple,C<:CovarianceFit}
+    regimes::R
+    margins::M
+    covariance::C
+    distances::Matrix{Float64}
+    order::Int
+    nodes::Int
+    factors::LatentFactors
+end
+
+MSTParams(regimes, margins::NamedTuple, covariance::CovarianceFit, distances::AbstractMatrix, order::Integer,
+    nodes::Integer) = MSTParams(regimes, margins, covariance, Matrix{Float64}(distances), Int(order), Int(nodes),
+    latent_factors(covariance, regimes, distances, order, nodes))
+
+# ---------------------------------------------------------------- the class protocol
+
+SWGC.requested_variables(m::MSTWeatherGen) = collect(Symbol, keys(m.variables))
+SWGC.likelihood_kind(::Type{<:MSTWeatherGen}) = :composite
+SWGC.capabilities(m::MSTWeatherGen) = m.regimes === nothing ? (;) : (regimes = true,)
+SWGC.nregimes(g::_MSTFit) = g.spec.regimes === nothing ? nothing : SWGC.params(g).regimes.K
+
+"""
+    fit_generator(data::WeatherData, model::MSTWeatherGen; rng, solver = nothing, verbose = false, kw...)
+
+Fit `model` to the complete window `data`: the labels of the data days and their transitions, the margins of the
+variables and the latent field, then the covariance of each label by the censored pairwise likelihood of
+`model.estimator`, whose site pairs are drawn from `rng`.
+"""
+function SWGC.fit_generator(data::SWGC.WeatherData, m::MSTWeatherGen; past = nothing, seed = nothing, rng = nothing,
+        solver = nothing, verbose::Bool = false, kw...)
+    # `past`, the data before the window, is not used: the fit sees the window only
+    coords = SWGC.coords(data)
+    coords === nothing && throw(ArgumentError(
+        "MSTWeatherGen needs the coordinates of the stations, for the distances of the latent field; give the data " *
+        "LAT and LON columns (or X and Y with crs = :planar)"))
+    rng = something(rng, SWGC.stream(something(seed, UInt64(0)), :fit, 0))
+    lab = labels(m, data)
+    verbose && @info "MSTWeatherGen: $(length(lab.z)) days, $(lab.K) label$(lab.K == 1 ? "" : "s")"
+    R = fitted_regimes(m.transitions, lab; solver)
+    h = SWGC.distances(data)
+    Y = _value_matrices(data, keys(m.variables))
+    margins = fit_margins(m, Y, lab; distances = h, solver)
+    Z, T = latent_field(margins, Y, lab)
+    m.order < m.estimator.maxlag && @warn "MSTWeatherGen: the covariance is fitted on pairs up to maxlag = " *
+                                          "$(m.estimator.maxlag) days apart, but the simulation keeps order = $(m.order) of them"
+    cov = fit_covariance(Z, T, lab, h; season = m.season, estimator = m.estimator, coords, crs = data.crs, rng, verbose)
+    prm = MSTParams(R, margins, cov, h, m.order, m.nodes)
+    info = SWGC.FitInfo(data; loglikelihood = sum(cov.loglik), dof = _covariance_dof(cov), nobs = length(lab.z))
+    return SWGC.FittedGenerator(m, prm, info)
+end
+
+# the number of free covariance coefficients of all the labels
+function _covariance_dof(c::CovarianceFit)
+    spec = c.spec
+    n = sum((length(SPSM.blockrange(spec, j)) for j in eachindex(spec.links) if !_fixed(spec.links[j])); init = 0)
+    return n * _nlabels(c)
+end
+
+# ---------------------------------------------------------------- read-outs
+
+function SWGC.transitions(g::_MSTFit; kw...)
+    g.spec.regimes === nothing && return invoke(SWGC.transitions, Tuple{SWGC.FittedGenerator}, g)
+    return copy(SWGC.params(g).regimes.A)
+end
+
+# the label k of g, checked
+function _label(g::_MSTFit, k)
+    K = _nlabels(SWGC.params(g).covariance)
+    (k isa Integer && 1 <= k <= K) || throw(ArgumentError("the label must be an integer in 1:$K, got $(repr(k))"))
+    return Int(k)
+end
+
+function _period_index(t)
+    (t isa Integer && 1 <= t <= 366) || throw(ArgumentError("t must be a period index in 1:366, got $(repr(t))"))
+    return Int(t)
+end
+
+"""
+    covariance(g, k, t; lag = 0) -> Matrix
+
+Return the (p·D)×(p·D) covariance of the latent field of `g` for label `k` at period index `t`, between the days
+`lag` apart; row `(v - 1)D + s` is variable `v` at station `s`.
+"""
+function ST.covariance(g::_MSTFit, k, t; lag::Integer = 0)
+    lag >= 0 || throw(ArgumentError("lag must be at least 0, got $lag"))
+    prm = SWGC.params(g)
+    m = structure(prm.covariance, _label(g, k), _period_index(t))
+    return ST.lag_covariances(m, prm.distances, lag)[lag+1]
+end
+
+"""
+    parameters(g, k) -> NamedTuple
+
+Return the covariance parameters θ_k(t) of label `k` of `g`, a vector over the period indices 1:366 per parameter.
+"""
+function SPSM.parameters(g::_MSTFit, k)
+    c = SWGC.params(g).covariance
+    k = _label(g, k)
+    θs = [parameters_at(c, k, t) for t in 1:366]
+    return NamedTuple{keys(first(θs))}(Tuple([θ[n] for θ in θs] for n in keys(first(θs))))
+end
+
+"""
+    MarginLaw
+
+The law of one variable of a fitted MSTWeatherGen at one station, label and period index: `cdf` and `quantile` apply.
+"""
+struct MarginLaw{M<:FittedMargin}
+    margin::M
+    label::Int
+    t::Int
+    station::Int
+end
+
+function Distributions.cdf(d::MarginLaw, y::Real)
+    m, k, t, s = d.margin, d.label, d.t, d.station
+    _censored(m) && y < m.lower && return 0.0
+    p0 = m.p0[k, t, s]
+    _censored(m) && y == m.lower && return p0
+    return p0 + (1 - p0) * _cdf(m.body, _scaled(m.scale, Float64(y), t, s), k, t, s)
+end
+
+function Distributions.quantile(d::MarginLaw, q::Real)
+    0 <= q <= 1 || throw(DomainError(q, "a quantile level must be in [0, 1]"))
+    m, k, t, s = d.margin, d.label, d.t, d.station
+    p0 = m.p0[k, t, s]
+    _censored(m) && q <= p0 && return m.lower
+    u = clamp((q - p0) / (1 - p0), floatmin(Float64), prevfloat(1.0))
+    return _unscaled(m.scale, _quantile(m.body, u, k, t, s), t, s)
+end
+
+Base.show(io::IO, d::MarginLaw) = print(io, "MarginLaw(", d.margin.spec, "; label = ", d.label, ", t = ", d.t,
+    ", station = ", d.station, ")")
+
+"""
+    marginal(g, v; label = 1, station, t) -> MarginLaw
+
+Return the law of variable `v` of `g` at `station` (its id), for `label` and period index `t`.
+"""
+function Blocks.marginal(g::_MSTFit, v; label = 1, station, t)
+    margins = SWGC.params(g).margins
+    name = Symbol(v)
+    haskey(margins, name) || throw(ArgumentError(
+        "no variable $v in the generator; the variables are $(join(keys(margins), ", "))"))
+    ids = String[string(s) for s in SWGC.stations(g)]
+    s = findfirst(==(string(station)), ids)
+    s === nothing && throw(ArgumentError("no station $(repr(station)); the stations are $(join(ids, ", "))"))
+    return MarginLaw(margins[name], _label(g, label), _period_index(t), s)
+end

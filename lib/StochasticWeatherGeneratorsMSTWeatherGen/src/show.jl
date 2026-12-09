@@ -97,3 +97,18 @@ function Base.show(io::IO, m::FittedMargin)
     show(io, m.spec)
     print(io, ", ", size(m.p0, 1), " labels, ", size(m.p0, 3), " sites)")
 end
+
+function Base.show(io::IO, c::CovarianceFit)
+    print(io, "CovarianceFit(", _nvariables(c), " variables, ", _nlabels(c), " labels, season = ")
+    _show_value(io, c.season)
+    print(io, ", ", size(c.β, 1), " coefficients per label)")
+end
+
+Base.show(io::IO, F::LatentFactors) = print(io, "LatentFactors(order ", F.order, ", ", length(F.factors), " cells, ",
+    round(factor_bytes(F) / 2^20; digits = 2), " MiB)")
+
+function Base.show(io::IO, p::MSTParams)
+    print(io, "MSTParams(", p.regimes.K, " labels, ", join(keys(p.margins), ", "), ", ")
+    show(io, p.factors)
+    print(io, ")")
+end

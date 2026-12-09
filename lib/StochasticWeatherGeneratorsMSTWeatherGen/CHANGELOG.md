@@ -3,6 +3,36 @@
 ## [0.1.0] - Unreleased
 
 ### Added
+- `fit(data, MSTWeatherGen(…); seed)` and `simulate(g, dates)`: the generator end to end (`fit_generator`,
+  `simulate_member!`), with the transitions of the labels, the margins, and a `MultivariateGneitingMatern` covariance of
+  the latent field per label fitted by the censored pairwise likelihood of StochasticWeatherGeneratorsSpaceTime
+  (`fit_covariance`, `CovarianceFit`). The likelihood kind is `:composite`. The site pairs are drawn once from the fit
+  stream, a pair of days is scored when both days have the label, and the latent values that the margins leave
+  uncensored have the threshold -Inf.
+- The covariance parameters θ_k(t) = link⁻¹(B(t) β_k) follow the model season (a NamedTuple season names some of them,
+  the others are constant), through a TimeVaryingParameters `ParamSpec` (`covariance_spec`) whose links map onto the
+  bounds of the estimator: log for ranges, `c` and `ν`, an interval for the exponents, `A`, `B`, `C`, `w` and the
+  partial correlations, a constant where `lower = upper`. An indicator or constant season fits each (label, level) cell
+  on the pairs whose later day is in the level (a level without days of the label takes the label's fit over all its
+  days); a smooth season fits each label at once with one structure per period index of its days. The fit follows the
+  stepwise schedule of the R package in link space: a Matérn start per variable, a spatial step at lag 0, then twice a
+  temporal step and a spatial step; `c` starts at half the median distance of the site pairs. The bivariate normal cdf
+  is the estimator's `bivariate_cdf`, Genz's (`:genz`) when it is `nothing`.
+- `MSTWeatherGen(; estimator)`, a `PairwiseCensored` (default `PairwiseCensored(pairs = SampledPairs(ncenters = 15,
+  npartners = 15), maxlag = 1)`, `given = :none`, unit variance) whose `start`, `lower` and `upper` name parameters
+  or groups (`covariance_settings`); the bounds narrow the parameter space. `PairwiseCensored`, `SampledPairs` and
+  `AllPairs` are re-exported from StochasticWeatherGeneratorsSpaceTime, which also gives the latent transform.
+- The simulation: the label path from the transitions (or `given = (regime = z,)`, with `past` a date), then the latent
+  field by a vector autoregression of order `order` on the factors of each (label, node) cell that the labels can
+  visit (`latent_factors`, `LatentFactors`, `visited_labels`, `simulate_latent!`), built once and shared by the members;
+  the nodes are the levels of an indicator season, else `nodes` evenly spaced period indices. The first `order` days
+  come from the stationary law of the first cell, and the field carries on across changes of label or node. The output
+  does not depend on the number of threads; `show(g)` prints the memory of the factors.
+- Read-outs: `transitions(g)`, `covariance(g, k, t; lag)`, `marginal(g, v; label, station, t)` (a `MarginLaw` with
+  `cdf` and `quantile`) and `parameters(g, k)`, the curves θ_k(t).
+- `save_generator`/`load_generator`: the spec with its season values, the margins as typed arrays and coefficients, the
+  covariance coefficients and the transitions; the factors are rebuilt on load. A user function in an `IndicatorBasis`
+  cannot be saved: use `Seasons(…)` or `Monthly()`.
 - `MSTWeatherGen(; regimes, season, variables, transitions, order, nodes)`, the specification of the multisite space-time
   weather generator of the R package MSTWeatherGen: given weather types (`regimes`, a date and label table or `nothing`),
   the model season (`Seasons`, `Monthly()`, an integer degree or a basis), a margin per variable and the estimator of the
@@ -32,3 +62,6 @@
   law goes down to the floor (0 for nonnegative data) instead of stopping at the smallest value.
 - Tied values take the same level forward and back, and constant data give a constant without jitter.
 - Dry sites pool their nearest sites by great-circle distance in km.
+- The covariance is fitted in link space, without box bounds, by a quasi-Newton solver on the loglikelihood scaled to 1 at
+  the start of each step, and the range `c` starts at half the median distance of the site pairs rather than 1 km. A
+  structure with a smoothness ν above 50 has loglikelihood -Inf, since BesselK's recurrence takes ⌊ν⌋ steps.
