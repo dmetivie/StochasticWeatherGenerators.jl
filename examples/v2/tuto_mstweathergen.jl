@@ -128,6 +128,8 @@ The covariance of the latent field of each weather type and season is a multivar
 season = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)
 
 estimator = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = maxiters)
+## To fix a covariance parameter, give it the same lower and upper bound; e.g. without the regional term of the rain:
+## PairwiseCensored(pairs = ..., lower = (w_1 = 0.0,), upper = (w_1 = 0.0,))
 
 model = MSTWeatherGen(regimes = weather_types, season = season,
     variables = (RR = ZeroInflated(Empirical()), FF = Empirical(standardize = 2), TX = Empirical(standardize = 2)),
@@ -346,7 +348,7 @@ Each entry is `(data, simulations)`.
 md"""
 ## Simulation with the observed weather types
 
-`given = (regime = z,)` imposes the label path `z` of the simulated days, instead of drawing it from the transitions; `past`, here the day before the first simulated day, is the start of a conditioned simulation.
+`given = (regime = z,)` imposes the label path `z` of the simulated days, instead of drawing it from the transitions. It needs `past`, here the day before the first simulated day.
 With the observed path, the simulations follow the sequence of weather types of the data period. The wet-day frequency per season, with the drawn and with the observed weather types:
 """
 
