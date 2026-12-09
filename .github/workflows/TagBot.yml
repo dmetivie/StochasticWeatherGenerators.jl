@@ -41,6 +41,7 @@ jobs:
           - lib/StochasticWeatherGeneratorsBlocks
           - lib/StochasticWeatherGeneratorsRegimeHMM
           - lib/StochasticWeatherGeneratorsSpaceTime
+          - lib/StochasticWeatherGeneratorsMSTWeatherGen
           - lib/StochasticWeatherGeneratorsWGEN
     steps:
       - uses: JuliaRegistries/TagBot@v1

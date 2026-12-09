@@ -29,6 +29,7 @@ jobs:
           - lib/StochasticWeatherGeneratorsBlocks
           - lib/StochasticWeatherGeneratorsRegimeHMM
           - lib/StochasticWeatherGeneratorsSpaceTime
+          - lib/StochasticWeatherGeneratorsMSTWeatherGen
           - lib/StochasticWeatherGeneratorsWGEN
     steps:
       - uses: actions/checkout@v7
