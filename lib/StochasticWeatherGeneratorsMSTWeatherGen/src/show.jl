@@ -84,11 +84,21 @@ Base.show(io::IO, x::WeatherTypes) = print(io, "WeatherTypes(", x.transitions, "
 
 # ---------------------------------------------------------------- fitted objects
 
-Base.show(io::IO, T::EmpiricalTables) = print(io, "EmpiricalTables(", T.dims[1], " levels, ", T.dims[2], " labels, ",
-    T.dims[3], " sites, ", length(T.x), " values)")
+# the number of cells that pool other sites, when there are some
+_show_pooled(io::IO, npooled) = (n = count(>(1), npooled); n > 0 && print(io, ", ", n, " pooled cell", n == 1 ? "" : "s"))
 
-Base.show(io::IO, P::ParametricCurves{D}) where {D} =
-    print(io, "ParametricCurves{", nameof(D), "}(", size(P.dists, 1), " labels, ", size(P.dists, 3), " sites)")
+function Base.show(io::IO, T::EmpiricalTables)
+    print(io, "EmpiricalTables(", T.dims[1], " levels, ", T.dims[2], " labels, ", T.dims[3], " sites, ", length(T.x),
+        " values")
+    _show_pooled(io, T.npooled)
+    print(io, ")")
+end
+
+function Base.show(io::IO, P::ParametricCurves{D}) where {D}
+    print(io, "ParametricCurves{", nameof(D), "}(", size(P.dists, 1), " labels, ", size(P.dists, 3), " sites")
+    _show_pooled(io, P.npooled)
+    print(io, ")")
+end
 
 Base.show(io::IO, S::Standardization) = print(io, "Standardization(", size(S.μ, 2), " sites)")
 

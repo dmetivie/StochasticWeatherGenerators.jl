@@ -170,7 +170,11 @@ function empirical_tables(X::AbstractMatrix, lab::Labels, lev::Vector{Int}, L::I
     for s in 1:D, k in 1:K, l in 1:L               # the order of `_cell`
         c += 1
         idx = isempty(days[l, k]) ? year[k] : days[l, k]
-        vals, npooled[c] = censored ? _censored_values(X, s, idx, lower, distances) : (Float64[X[s, n] for n in idx], 1)
+        if censored
+            vals, _, _, npooled[c] = _pooled_values(X, s, idx, lower, distances)
+        else
+            vals, npooled[c] = Float64[X[s, n] for n in idx], 1
+        end
         x, F, a[c], b[c] = _table(vals)
         fl[c] = censored ? lower : (!isempty(x) && x[1] >= 0 ? 0.0 : -Inf)
         append!(xs, x)
@@ -180,21 +184,33 @@ function empirical_tables(X::AbstractMatrix, lab::Labels, lev::Vector{Int}, L::I
     return EmpiricalTables(lev, (L, K, D), offsets, xs, Fs, a, b, fl, npooled)
 end
 
-# the values above `lower` of site `s` on days `idx`, pooled with the nearest sites when at least 80 % are at or below
-# it, until there are 50 (R's rule); and the number of sites used
-function _censored_values(X, s, idx, lower, distances)
-    own = view(X, s, idx)
-    vals = Float64[y for y in own if y > lower]
-    1 - length(vals) / length(own) >= 0.8 && length(vals) < 50 && size(X, 1) > 1 || return vals, 1
+# the values above `lower` of site `s` on the days `idx` and their days, the site's own first: pooled with those of the
+# nearest sites when at least 80 % are at or below it, until there are 50 (R's rule); with the number of the site's own
+# and the number of sites used. The pooling of the censored Empirical and Parametric margins.
+function _pooled_values(X, s, idx, lower, distances)
+    vals, days = Float64[], Int[]
+    _push_above!(vals, days, X, s, idx, lower)
+    own = length(vals)
+    1 - own / length(idx) >= 0.8 && own < 50 && size(X, 1) > 1 || return vals, days, own, 1
     distances === nothing && throw(ArgumentError(
-        "a censored Empirical cell with few values pools its nearest sites, which needs the distances between the " *
-        "sites: add LAT and LON (or X and Y) to the data"))
+        "a censored cell with few values pools its nearest sites, which needs the distances between the sites: add " *
+        "LAT and LON (or X and Y) to the data"))
     np = 1
     for s2 in sortperm(view(distances, s, :))
         s2 == s && continue
         length(vals) >= 50 && break
-        append!(vals, (y for y in view(X, s2, idx) if y > lower))
+        _push_above!(vals, days, X, s2, idx, lower)
         np += 1
     end
-    return vals, np
+    return vals, days, own, np
+end
+
+function _push_above!(vals, days, X, s, idx, lower)
+    for n in idx
+        y = X[s, n]
+        y > lower || continue
+        push!(vals, y)
+        push!(days, n)
+    end
+    return nothing
 end

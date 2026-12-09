@@ -54,6 +54,85 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         @test m.body.dists[1, 60, 1] == m.body.dists[1, 32, 1]                     # 29 February is in February
     end
 
+    @testset "Parametric: pooling of dry cells" begin
+        dts = days_of(2001:2010)
+        N = length(dts)
+        z = seasonal_chain(Xoshiro(30), dts, _ -> [0.7 0.3; 0.4 0.6])
+        lab = MST.labels((dts, z), dts)
+        t = lab.n2t
+        two = findall(==(2), z)
+        rng = Xoshiro(31)
+        X = [rand(rng) < 0.5 ? rand(rng, Gamma(0.8, 5)) : 0.0 for s in 1:3, n in 1:N]
+        X[1, two] .= 0
+        X[1, two[[10, 400, 900]]] .= [0.3, 0.4, 20.0]                     # label 2 has 3 wet days at site 1
+        dist = [0 1 2; 1 0 1; 2 1 0.0]
+        b = Blocks.season_basis(1)
+        # the seasonal Gamma of the values y at the period indices τ, alone
+        alone(y, τ) = MST._model(SPSM.fit_mle(MST._with_starts(SPSM.SmoothDistribution(Gamma, 366; season = b), Gamma, y,
+            ones(Int, length(y)), 1), y; n2t = τ, solver = LBFGS()))
+        spec = ZeroInflated(Parametric(Gamma))
+        m = MST.fit_margin(spec, X, lab; season = 1, distances = dist, solver = LBFGS())
+        P = m.body
+        @test size(P.npooled) == (1, 2, 3) && P.level == ones(Int, 366)
+        @test P.npooled[1, :, :] == [1 1 1; 2 1 1]
+        @test repr(P) == "ParametricCurves{Gamma}(2 labels, 3 sites, 1 pooled cell)"
+        # the cell fits its 3 values and those of the nearest site on the days of label 2, each at its period index
+        own, near = two[X[1, two] .> 0], two[X[2, two] .> 0]
+        pooled = alone([X[1, own]; X[2, near]], t[[own; near]])
+        @test all(P.dists[2, τ, 1] == pooled(τ) for τ in 1:366)
+        # the other cells are fitted on their own values, bit for bit
+        own1 = findall((z .== 1) .& (X[1, :] .> 0))
+        mine = alone(X[1, own1], t[own1])
+        @test all(P.dists[1, τ, 1] == mine(τ) for τ in 1:366)
+        @test P.dists[:, :, 2:3] ==
+              MST.fit_margin(spec, X[2:3, :], lab; season = 1, distances = dist[2:3, 2:3], solver = LBFGS()).body.dists
+        # p₀ stays the site's own
+        @test m.p0[:, :, 1:1] == MST._atom(X[1:1, :], lab, 0.0, 1; solver = LBFGS())
+        # alone, the 3 values cannot be fitted: the error names the label, the site and the number of values
+        msg = message(() -> MST.fit_margin(spec, X[1:1, :], lab; season = 1, solver = LBFGS()))
+        @test occursin("label 2 at site 1 fails, on its 3 values", msg) && occursin("smaller season", msg)
+        # a cell without wet days: p₀ = 1, and its law is fitted on the nearest site's values
+        X0 = copy(X)
+        X0[1, two] .= 0
+        spec0 = ZeroInflated(Parametric(Gamma; season = 1); season = 0)
+        m0 = MST.fit_margin(spec0, X0, lab; season = FOUR, distances = dist, solver = LBFGS())
+        @test m0.body.npooled[1, :, 1] == [1, 2] && all(==(1), m0.p0[2, :, 1]) && all(==(Inf), m0.threshold[2, :, 1])
+        @test all(m0.body.dists[2, τ, 1] == alone(X0[2, near], t[near])(τ) for τ in 1:366)
+        Z, _ = MST.latent_field((RR = m0,), (RR = X0,), lab)
+        @test all(isnan, Z[1, two]) && all(==(0), MST.from_latent((RR = m0,), fill(8.0, 3, N), z, t).RR[1, two])
+        # alone, the cell keeps the start of the site's values, with a warning
+        m1 = @test_logs (:warn, r"no weight") MST.fit_margin(spec0, X0[1:1, :], lab; season = FOUR, solver = LBFGS())
+        @test m1.body.npooled == ones(Int, 1, 2, 1) && all(d -> isfinite(Distributions.shape(d)), m1.body.dists)
+        # with an indicator season, a cell is a (level, label) and pools on the days of its level, as an Empirical table
+        summer = [n for n in two if Blocks.season_of_index(FOUR, t[n]) == 3]
+        XS = [rand(rng) < 0.5 ? rand(rng, Gamma(0.8, 5)) : 0.0 for s in 1:3, n in 1:N]
+        XS[1, summer] .= 0
+        XS[1, summer[[3, 30, 60]]] .= [1.0, 3.0, 8.0]
+        mS = MST.fit_margin(ZeroInflated(Parametric(Gamma)), XS, lab; season = FOUR, distances = dist, solver = LBFGS())
+        T = MST.fit_margin(ZeroInflated(Empirical()), XS, lab; season = FOUR, distances = dist).body
+        @test mS.body.level == T.level && size(mS.body.npooled) == (4, 2, 3)
+        @test [mS.body.npooled[l, k, s] for l in 1:4, k in 1:2, s in 1:3] == [T.npooled[MST._cell(T, l, k, s)] for l in 1:4, k in 1:2, s in 1:3]
+        @test findall(>(1), mS.body.npooled) == [CartesianIndex(3, 2, 1)]
+        v = [filter(>(0), XS[1, summer]); filter(>(0), XS[2, summer])]
+        g, d = Distributions.fit_mle(Gamma, v), mS.body.dists[2, 200, 1]
+        @test Distributions.shape(d) ≈ Distributions.shape(g) rtol = 1e-3
+        @test Distributions.scale(d) ≈ Distributions.scale(g) rtol = 1e-3
+        # the cells of a NamedTuple season: the common refinement of its indicators, the year when one is smooth
+        b4, bm = Blocks.season_basis(FOUR), Blocks.season_basis(Monthly())
+        @test MST._pool_levels((α = SPSM.ConstantBasis(), θ = b4)) == MST._levels(b4)
+        @test MST._pool_levels((α = bm, θ = b4)) == MST._levels(bm)
+        @test MST._pool_levels((α = b, θ = b4)) == (ones(Int, 366), 1)
+        # saved and loaded; a file written before the pooling has one level and no site pooled
+        @test SWGC.from_plain(SWGC.to_plain(P)).npooled == P.npooled
+        tree = SWGC.to_plain(P)
+        delete!(tree["fields"], "npooled")
+        delete!(tree["fields"], "level")
+        old = SWGC.from_plain(tree)
+        @test old.npooled == ones(Int, 1, 2, 3) && old.level == ones(Int, 366) && old.dists == P.dists
+        # pooling needs the distances
+        @test occursin("distances", message(() -> MST.fit_margin(spec, X, lab; season = 1, solver = LBFGS())))
+    end
+
     @testset "the atom p₀" begin
         dts = days_of(1981:2010)
         N, t = length(dts), period_indices(dts)

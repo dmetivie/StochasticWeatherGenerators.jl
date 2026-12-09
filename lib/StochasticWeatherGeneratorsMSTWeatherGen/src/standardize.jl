@@ -65,10 +65,10 @@ function _mle_params(F, y)
 end
 
 # the seasonal distribution `m0` started at the constant curves of the maximum-likelihood fit of each state's values
-# (the fit of all values for a state with fewer than two); the zero start when neither is available
-function _with_starts(m0, F, y, z, K)
+# (the fit of the values `all` for a state with fewer than two); the zero start when neither is available
+function _with_starts(m0, F, y, z, K; all = y)
     spec = m0.family.spec
-    all_θ = _mle_params(F, y)
+    all_θ = _mle_params(F, all)
     starts = map(1:K) do k
         θ = something(_mle_params(F, y[z .== k]), all_θ, Some(nothing))
         θ === nothing ? zeros(SPSM.ncoef(spec)) : _constant_coefs(spec, θ)

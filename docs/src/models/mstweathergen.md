@@ -59,8 +59,10 @@ The margin of a variable is its anamorphosis ``Y = \psi(Z)``, the map that turns
 | [`Parametric`](@ref)`(F; season)` | a family with a SmoothPeriodicStatsModels `seasonal_family` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, ...), whose parameters are seasonal curves per label and site | any season |
 | [`ZeroInflated`](@ref)`(margin; lower = 0.0, season)` | an atom ``p_0`` at `lower`, and `margin` above it | rain, or any variable with an atom at a bound |
 
-Under `ZeroInflated`, the latent value of an observation ``y`` above `lower` is ``\Phi^{-1}\big(p_0 + (1 - p_0) F(y)\big)``, and the field is censored below the threshold ``T = \Phi^{-1}(p_0)`` on a day at `lower`. The probability ``p_0`` is a frequency per (label, season level), or a seasonal Bernoulli law given the labels. A censored `Empirical` cell with at least 80 % of its values at `lower` adds the values of its nearest sites until it holds 50 values above it, as the R package does. Without `ZeroInflated`, a zero is an ordinary value.
-A `Parametric` margin has no such pooling: each (label, site) cell is fitted on its own values. On the SAFRAN data of the vignette with `season = 1`, a zero-inflated `Gamma` fails in the cells where a label has only a few wet days (its shape goes to zero), while `LogNormal` fits every cell.
+Under `ZeroInflated`, the latent value of an observation ``y`` above `lower` is ``\Phi^{-1}\big(p_0 + (1 - p_0) F(y)\big)``, and the field is censored below the threshold ``T = \Phi^{-1}(p_0)`` on a day at `lower`. The probability ``p_0`` is a frequency per (label, season level), or a seasonal Bernoulli law given the labels. Without `ZeroInflated`, a zero is an ordinary value.
+
+A censored cell with at least 80 % of its values at `lower` and fewer than 50 above it adds the values above `lower` of its nearest sites, on the days of its label, until it holds 50, as the R package does; ``p_0`` stays the site's own. The cell is a (season level, label, site) of an `Empirical` table, and a (label, site) of a `Parametric` fit, per level when the season of the margin is an indicator; a borrowed value keeps the period index of its day, for the seasonal curves. The field `npooled` of the fitted [`EmpiricalTables`](@ref) or [`ParametricCurves`](@ref) gives the number of sites of each cell.
+On the SAFRAN data of the vignette with `season = 1`, a zero-inflated `Gamma` still fails at 9 of the 108 cells with this pooling (29 without), all for the driest weather type: three in four of its wet values are 0.1 mm, the resolution of the data, so the fit drives the shape of the law to zero, and `fit` names the label and the site. `LogNormal` raises no error, but for that weather type its ``\sigma(t)`` leaves ``[0.05, 10]`` in 33 cells (72 without pooling).
 
 ### The latent Gaussian field
 
@@ -224,6 +226,7 @@ The references are to the [R code](https://github.com/Chair-Geolearning/MSTWeath
 - **``\Phi_2``**: Genz's quadrature is the default of MSTWeatherGen (`bivariate_cdf = :genz`); Tsay and Ke's approximation stays the default of the conditional rain field, whose results are unchanged.
 - **k-means restarts**: `SampledPairs(nstart = 10)` runs the k-means of the centres from 10 starts and keeps the best, as R's `kmeans(nstart)` can.
 - **The label path in simulation**: drawn from the transitions, or imposed with `given = (regime = z,)`; the transitions are only needed to draw new paths.
+- **The pooling of dry cells** extends to the zero-inflated `Parametric` margins, which the R package does not have: the same rule, on the (label, site) cells of the fit.
 - **`Window(L)`** counts the transitions across the season boundaries, and a (label, season level) cell without days takes the fit of the label over the year, as the margins do.
 - **Smooth transitions** (a season value with a smooth basis) are fitted without a penalty.
 - **The names**: the margin wrapper is `ZeroInflated`, since Distributions exports `Censored`; "anamorphosis" is the word of the docs, not a type.
@@ -248,6 +251,7 @@ Each step runs the solver of the estimator (by default `LBFGS` with a backtracki
 - The fit warns when some of its steps stop before converging, and `show` of the [`CovarianceFit`](@ref) gives their number.
 - A weight `w` fixed at 0 or 1 is moved inside ``(0, 1)`` by a rounding under automatic differentiation: ``\sqrt{w_i w_j}`` has no derivative there, and its zero partials would give `NaN`.
 - The thresholds are clamped to ``\pm 6`` (`threshold_clamp`).
+- A `Parametric` fit that leaves the domain of its family (a `DomainError`, such as a Gamma shape of zero) raises an `ArgumentError` that names the label, the site and its number of values.
 
 ### Cost of smooth seasons
 

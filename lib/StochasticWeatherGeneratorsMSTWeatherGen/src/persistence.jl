@@ -88,12 +88,16 @@ function _decode_smooth(x)
     return m
 end
 
-SWGC.to_plain(x::ParametricCurves) = SWGC.to_plain(x, (shift = x.shift, models = Any[_encode_smooth(m) for m in x.models]))
+SWGC.to_plain(x::ParametricCurves) = SWGC.to_plain(x, (shift = x.shift, models = Any[_encode_smooth(m) for m in x.models],
+    level = x.level, npooled = x.npooled))
 function SWGC.from_plain(::Type{ParametricCurves}, f::NamedTuple, v::VersionNumber)
     models = [_decode_smooth(m) for m in f.models]
     K = Int(first(f.models).K)
     dists = [models[s](t; state = k) for k in 1:K, t in 1:366, s in eachindex(models)]
-    return ParametricCurves(dists, Float64(f.shift), models)
+    # a file written before the pooling of Parametric margins: one level, no site pooled
+    level = haskey(f, :level) ? Vector{Int}(f.level) : ones(Int, 366)
+    npooled = haskey(f, :npooled) ? Array{Int,3}(f.npooled) : ones(Int, 1, K, length(models))
+    return ParametricCurves(dists, Float64(f.shift), models, level, npooled)
 end
 
 SWGC.to_plain(x::Standardization) =

@@ -6,12 +6,16 @@
     ParametricCurves
 
 The fitted `Parametric` margin of a variable: `dists[k, t, s]` is the law of `y - shift` for label `k`, period index
-`t` and site `s`, and `models[s]` the seasonal distribution fitted at site `s`.
+`t` and site `s`, `models[s]` the seasonal distribution fitted at site `s`, and `npooled[l, k, s]` the number of sites
+whose values the fit of label `k` at site `s` holds in the level `l = level[t]` of the margin's season (one level
+unless that season is an indicator).
 """
 struct ParametricCurves{D,M}
     dists::Array{D,3}
     shift::Float64
     models::Vector{M}
+    level::Vector{Int}
+    npooled::Array{Int,3}
 end
 
 """
@@ -59,8 +63,8 @@ end
 
 Return the [`FittedMargin`](@ref) of each variable of `model`, fitted to its D×N values given the labels `lab`.
 
-`distances` (D×D, in km; from the coordinates of `data`) orders the sites that a censored `Empirical` cell with few
-values pools, and `solver` fits the seasonal curves (`nothing` is `default_solver()`).
+`distances` (D×D, in km; from the coordinates of `data`) orders the sites that a censored cell with few values pools,
+and `solver` fits the seasonal curves (`nothing` is `default_solver()`).
 """
 function fit_margins(model::MSTWeatherGen, data::SWGC.WeatherData, lab::Labels; solver = nothing)
     distances = SWGC.coords(data) === nothing ? nothing : SWGC.distances(data)
@@ -103,7 +107,8 @@ function fit_margin(c::ZeroInflated, Y::AbstractMatrix, lab::Labels; season, dis
     body = if c.margin isa Empirical
         empirical_tables(X, lab, _table_levels(season)...; lower = c.lower, distances)
     else
-        _parametric_curves(c.margin.family, X, lab, something(c.margin.season, season), c.lower, c.lower; solver)
+        _parametric_curves(c.margin.family, X, lab, something(c.margin.season, season), c.lower, c.lower; solver,
+            distances)
     end
     return FittedMargin(c, c.lower, p0, quantile.(Normal(), p0), body, nothing)
 end
@@ -161,25 +166,102 @@ function _atom(X::Matrix{Float64}, lab::Labels, lower::Float64, season; solver)
     return p0
 end
 
-# the seasonal law of family F of `y - shift` per site, given the labels, on the values above `lower`
-function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::Float64, shift::Float64; solver)
+# the seasonal law of family F of `y - shift` per site, given the labels, on the values above `lower`; with `lower`
+# finite, a (level, label) cell with few values adds those of the nearest sites, each at the period index of its day
+function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::Float64, shift::Float64; solver,
+        distances = nothing)
     solver = _solver(solver)
     b = season_basis(season)
     D, N = size(X)
     K = lab.K
+    lev, L = _pool_levels(b)
+    days = [Int[] for _ in 1:L, _ in 1:K]
+    for n in 1:N
+        push!(days[lev[lab.n2t[n]], lab.z[n]], n)
+    end
+    npooled = ones(Int, L, K, D)
     models = map(1:D) do s
         keep = [j for j in 1:N if X[s, j] > lower]
         y = Float64[X[s, j] - shift for j in keep]
         z = lab.z[keep]
-        m0 = _with_starts(SPSM.SmoothDistribution(F, 366; K, season = b), F, y, z, K)
-        isempty(keep) ? m0 : _model(SPSM.fit_mle(m0, y, SPSM.OneHot(z, K); n2t = lab.n2t[keep], solver))
+        n2t = lab.n2t[keep]
+        own = length(y)
+        # the values of the other sites come after the site's own, so that the cells that do not pool see the same data
+        for k in 1:K, l in 1:L
+            lower > -Inf || break
+            vals, from, nown, npooled[l, k, s] = _pooled_values(X, s, days[l, k], lower, distances)
+            for i in nown+1:length(vals)
+                push!(y, vals[i] - shift)
+                push!(z, k)
+                push!(n2t, lab.n2t[from[i]])
+            end
+        end
+        m0 = _with_starts(SPSM.SmoothDistribution(F, 366; K, season = b), F, y, z, K; all = y[1:own])
+        isempty(y) ? m0 : _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y[1:own])
     end
     first_law = models[1](1; state = 1)
     dists = Array{typeof(first_law),3}(undef, K, 366, D)
-    for s in 1:D, t in 1:366, k in 1:K
-        dists[k, t, s] = models[s](t; state = k)
+    for s in 1:D
+        _site_laws!(dists, models[s], F, s, K)
     end
-    return ParametricCurves(dists, shift, models)
+    return ParametricCurves(dists, shift, models, lev, npooled)
+end
+
+# the levels of the pooling cells of a margin's season: those of an indicator or constant basis, the common refinement
+# of a NamedTuple of them, and one level when a basis is smooth
+function _pool_levels(b)
+    b isa NamedTuple || return something(_levels(b), (ones(Int, 366), 1))
+    lvs = map(_levels, values(b))
+    any(isnothing, lvs) && return ones(Int, 366), 1
+    key = [map(lv -> lv[1][t], lvs) for t in 1:366]
+    groups = unique(key)
+    return [findfirst(==(g), groups) for g in key], length(groups)
+end
+
+# the fit of the seasonal law of one site, or the error that names the label whose fit fails: each label alone, from its
+# start in the fit of the site (that of the values `all` for a label with fewer than two values)
+function _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y)
+    try
+        return _model(SPSM.fit_mle(m0, y, SPSM.OneHot(z, K); n2t, solver))
+    catch e
+        e isa DomainError || rethrow()
+        k = findfirst(1:K) do k
+            sel = z .== k
+            any(sel) || return false
+            m1 = _with_starts(SPSM.SmoothDistribution(F, 366; K = 1, season = b), F, y[sel], ones(Int, count(sel)), 1;
+                all)
+            try
+                _model(SPSM.fit_mle(m1, y[sel]; n2t = n2t[sel], solver))
+                return false
+            catch e1
+                e1 isa DomainError || rethrow()
+                return true
+            end
+        end
+        throw(_fit_error(F, k === nothing ? nothing : (k, count(==(k), z)), s, e))
+    end
+end
+
+# the laws of site s at each label and period index, or the error of a fit whose parameters leave the family's domain
+function _site_laws!(dists, m, F, s, K)
+    for t in 1:366, k in 1:K
+        dists[k, t, s] = try
+            m(t; state = k)
+        catch e
+            e isa DomainError || rethrow()
+            throw(_fit_error(F, (k, nothing), s, e))
+        end
+    end
+    return dists
+end
+
+function _fit_error(F, cell, s, e)
+    what = cell === nothing ? "of site $s fails" :
+           "of label $(cell[1]) at site $s fails" *
+           (cell[2] === nothing ? "" : ", on its $(cell[2]) value" * (cell[2] == 1 ? "" : "s"))
+    return ArgumentError("the Parametric($(nameof(F))) fit $what, pooled sites included ($(e.msg)); " *
+                         "give the margin a smaller season, such as Seasons(…) or a lower degree, or another family, " *
+                         "such as LogNormal")
 end
 
 # ---------------------------------------------------------------- latent field and its inverse

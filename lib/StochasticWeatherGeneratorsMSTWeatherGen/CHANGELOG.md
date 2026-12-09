@@ -52,6 +52,15 @@
   `Parametric(F)` fits a SmoothPeriodicStatsModels `SmoothDistribution` given the weather types (`ParametricCurves`).
   `ZeroInflated` adds the atom at `lower`, its probability in closed form per level or by a seasonal Bernoulli, and a cell
   with at least 80 % of its values at `lower` pools its nearest sites until it has 50 values above it.
+- The pooling of dry cells is shared by `ZeroInflated(Empirical())` and `ZeroInflated(Parametric(F))`: a (label, site)
+  cell of a `Parametric` fit (per level when its season is an indicator) with at least 80 % of its values at `lower` and
+  fewer than 50 above it adds the values above `lower` of its nearest sites on the days of its label, each at the period
+  index of its day, until it has 50; p₀ stays the site's own, and a label without a pooled cell at a site is fitted
+  there as before, bit for bit.
+  `ParametricCurves` records `npooled[l, k, s]` and the `level` of each period index, as `EmpiricalTables` records its
+  `npooled`, and both print their number of pooled cells. A `ParametricCurves` saved without them loads with one level
+  and no site pooled. A `Parametric` fit that fails (a `DomainError` of the family) raises an `ArgumentError` naming the
+  label, the site and its number of values, with the advice of a smaller season or another family.
 - `latent_field`, `from_latent!` and `from_latent`: the (p·D)×N latent Gaussian values of the data, NaN at a censored
   `lower`, with their thresholds Φ⁻¹(p₀), and the inverse, which allocates nothing per day.
 
