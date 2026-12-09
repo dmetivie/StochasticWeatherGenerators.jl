@@ -37,8 +37,8 @@ sims = simulate(g, 1991:2020; nsim = 100, seed = 2)
 - **The covariance.** Each weather type has a `MultivariateGneitingMatern` covariance of the latent field
   (StochasticWeatherGeneratorsSpaceTime), whose parameters follow the season through the links of a TimeVaryingParameters
   spec, fitted by the censored pairwise likelihood with the R package's stepwise schedule. `estimator =
-  PairwiseCensored(…)` sets the site pairs, the lags, the solver, the bivariate normal cdf (Genz's by default) and, by
-  name, the starts and bounds of the parameters.
+  PairwiseCensored(…)` sets the site pairs, the lags, the solver, the bivariate normal cdf (Genz's by default), the
+  schedule (`:joint` fits all the parameters in one step) and, by name, the starts and bounds of the parameters.
 - **The simulation.** The weather types follow their transitions (or a given path); the latent field is a vector
   autoregression of order `order` whose factors are built once per weather type and season node; the margins give the
   values. `transitions(g)`, `covariance(g, k, t)`, `marginal(g, v; label, station, t)` and `parameters(g, k)` read the

@@ -55,9 +55,10 @@ end
     co = line_coords(D)
     xy = collect(zip(co.LON, co.LAT))
     h = SWGC.distances(SWGC.WeatherData((TX = zeros(D, 2),), [Date(2000), Date(2000, 1, 2)]; coords = co))
-    m = MultivariateGneitingMatern(merge(ST.default_start(MultivariateGneitingMatern, 2),
+    θm = merge(ST.default_start(MultivariateGneitingMatern, 2),
         (a₁ = 2.0, α₁ = 0.5, d₁ = 2.0, ε₁ = 0.5, g₁ = 2.0, λ₁ = 0.5, β = 0.5, δ = 0.5, μ = 0.5, c_1 = 20.0,
-         c_2 = 30.0, w_1 = 0.2, w_2 = 0.3, π¹_1_2 = 0.5, π²_1_2 = 0.4)))
+         c_2 = 30.0, w_1 = 0.2, w_2 = 0.3, π¹_1_2 = 0.5, π²_1_2 = 0.4))
+    m = MultivariateGneitingMatern(θm)
     dts = days_of(2000:2001)
     N = length(dts)
     Z, T = var1_field(Xoshiro(2), m, h, N)
@@ -108,6 +109,42 @@ end
         @test MST._guarded(x -> throw(OverflowError("far step")), [0.0]) == -Inf
         @test MST._guarded(x -> NaN, [0.0]) == -Inf
         @test_throws ArgumentError MST._guarded(x -> throw(ArgumentError("a bug")), [0.0])
+    end
+
+    @testset "the schedule: R's steps by default, or one joint step" begin
+        @test MST.DEFAULT_SCHEDULE === :stepwise && MST._solver_settings(e).schedule === :stepwise
+        @test MST._solver_settings(PairwiseCensored(schedule = :joint)).schedule === :joint
+        @test_throws "schedule must be nothing, :stepwise or :joint" PairwiseCensored(schedule = :both)
+        @test MSTWeatherGen(variables = (TX = Empirical(),), estimator = PairwiseCensored(schedule = :joint)).estimator ==
+              PairwiseCensored(schedule = :joint)
+        est(; kw...) = PairwiseCensored(; pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 4,
+            kw...)
+        fit0(estimator; labels = lab) = MST.fit_covariance(Z, T, labels, h; season = 0, estimator, coords = xy,
+            rng = Xoshiro(3))
+        steps(c, k) = c.history[k].cells[1].steps
+        # nothing is :stepwise, bit for bit
+        c0, cs, cj = fit0(e), fit0(est(schedule = :stepwise)), fit0(est(schedule = :joint))
+        @test cs.β == c0.β && cs.loglik == c0.loglik
+        @test all([s.step for s in steps(cs, k)] == [:matern_1, :matern_2, :spatial_lag0, :temporal, :spatial, :temporal,
+            :spatial] for k in 1:2)
+        # :joint starts where :stepwise does, then fits all the free coefficients in one step on all the lags
+        for k in 1:2
+            @test [s.step for s in steps(cj, k)] == [:matern_1, :matern_2, :spatial_lag0, :joint]
+            @test [s.loglik for s in steps(cj, k)[1:3]] == [s.loglik for s in steps(cs, k)[1:3]]
+            @test cj.loglik[k] == steps(cj, k)[4].loglik && steps(cj, k)[4].iterations <= 4
+        end
+        @test cj.β != cs.β
+        # a tiny problem that both schedules solve: the joint step reaches at least the likelihood of the stepwise ones,
+        # and leaves the fixed parameters at their values
+        free = (:a₁, :α₁, :c_1, :c_2, :ν_1, :ν_2)
+        fixed = NamedTuple(n => θm[n] for n in keys(θm) if !(n in free))
+        lab1 = MST.labels(nothing, dts)
+        small(schedule) = fit0(est(; schedule, maxiters = 1000, lower = fixed, upper = fixed); labels = lab1)
+        ss, sj = small(:stepwise), small(:joint)
+        @test all(s.converged for s in steps(ss, 1)) && all(s.converged for s in steps(sj, 1))
+        @test sj.loglik[1] >= ss.loglik[1]
+        θj = MST.parameters_at(sj, 1, 100)
+        @test all(θj[n] == fixed[n] for n in keys(fixed))
     end
 
     @testset "a smooth season: one fit per label" begin

@@ -117,6 +117,7 @@ The composite log-likelihood of the label ``k`` sums the terms of the pairs whos
 - **The pairs of sites.** [`SampledPairs`](@ref StochasticWeatherGeneratorsSpaceTime.SampledPairs)`(ncenters, npartners)` is the design of the paper (equations 17-18): `ncenters` centres, the sites nearest to the k-means centroids of the coordinates (best of `nstart` starts), each paired with `npartners` sites drawn without replacement with the weight ``1/((h/\text{scale})^2 + 1)``, ``h`` in km. The pairs are drawn once from the fit stream (`seed`). [`AllPairs`](@ref StochasticWeatherGeneratorsSpaceTime.AllPairs)`(maxdist)` takes all the sites at most `maxdist` apart. A pair of sites gives every pair of variables, and a centre gives the pairs of its own variables on the same day.
 - **``\Phi_2``** of the pairs where both values are censored is the option `bivariate_cdf` of [`PairwiseCensored`](@ref StochasticWeatherGeneratorsSpaceTime.PairwiseCensored): `:genz`, the quadrature of [2004_genz_NumericalComputationRectangular](@citet), accurate to about ``10^{-15}``, is the default of MSTWeatherGen; `:tsay_ke`, an approximation, is the default of the conditional rain field.
 - **Bounds, starts and fixed parameters.** `lower`, `upper` and `start` of `PairwiseCensored` are NamedTuples that name parameters (`w_1`) or groups (`w`, for every `w_i`); they narrow the parameter space of the table above. A parameter is fixed by giving the same value as its lower and its upper bound: `PairwiseCensored(lower = (w_1 = 0.0,), upper = (w_1 = 0.0,))` removes the regional term of the first variable. There is no separate keyword. A fixed parameter keeps its value at every period index and is left out of the steps of the fit.
+- **The schedule.** `schedule` of `PairwiseCensored` is the order of the steps of the fit (see [The fit](#The-fit)): `:stepwise`, the schedule of the R package, which `nothing` (the default) stands for, or `:joint`, one step on all the free parameters after the same starts.
 - **Seasons.** With an indicator or constant season, each (label, season level) is fitted on its own, on the pairs whose later day is in the level: the design is block-diagonal, so this is the fit per season of the R package. A level without days of the label takes the fit of the label over the year. With a smooth season, the coefficients of each label are fitted at once.
 
 ### Simulation
@@ -218,7 +219,7 @@ The references are to the [R code](https://github.com/Chair-Geolearning/MSTWeath
 - The weather types are common to the domain.
 - The covariance is the form of the R code rather than the printed form of the paper (see [above](#The-latent-Gaussian-field)).
 - The cross-covariances are symmetric: ``C_{ij}(h, u) = C_{ji}(h, u)``.
-- The estimation is stepwise, on a sampled design of pairs.
+- The estimation is stepwise by default (`schedule = :joint` fits all the parameters in one step), on a sampled design of pairs.
 - The simulation is the regime-switching autoregression, with the variance after a switch of (a).
 
 ### Decisions taken during the port
@@ -241,6 +242,8 @@ The references are to the [R code](https://github.com/Chair-Geolearning/MSTWeath
 1. a Matérn start per variable ``v``: ``(c_v, \nu_v)`` of the Matérn correlation alone, on the pairs of the same variable at lag 0;
 2. a spatial step at lag 0, on `w`, `π¹`, `π²`, `C`, `c` and `ν`;
 3. twice: a temporal step on all the lags (the 15 shared parameters, `A`, `B` and `C`), then the spatial step on all the lags.
+
+With `PairwiseCensored(schedule = :joint)`, the steps 1 and 2 are the same, and the step 3 is one step on all the free parameters, on all the lags; the `history` names it `:joint`. `schedule = nothing` is `:stepwise` (`DEFAULT_SCHEDULE`). On the data of the vignette with four seasons and `maxiters = 100`, `:joint` is faster (18 s instead of 48 s with `SampledPairs(ncenters = 3, npartners = 3)`, 11 min instead of 15 with the default pairs), but most of its joint steps stop at `maxiters`, and its composite log-likelihood is lower in total (by 1807 and 2454), mostly for the driest weather type.
 
 Each step runs the solver of the estimator (by default `LBFGS` with a backtracking line search, [`default_covariance_solver`](@ref StochasticWeatherGeneratorsSpaceTime.default_covariance_solver)) with ForwardDiff gradients, for at most `maxiters` iterations; it is deterministic. The starts are those of the R code moved inside the bounds, with `c` at half the median distance of the pairs; `start`, `lower` and `upper` of the estimator name parameters (`c_2`) or groups (`c`). `fitinfo(g)` and the `history` of the [`CovarianceFit`](@ref) record each step.
 

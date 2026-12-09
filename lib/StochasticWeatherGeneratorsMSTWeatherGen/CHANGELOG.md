@@ -22,6 +22,10 @@
   npartners = 15), maxlag = 1)`, `given = :none`, unit variance) whose `start`, `lower` and `upper` name parameters
   or groups (`covariance_settings`); the bounds narrow the parameter space. `PairwiseCensored`, `SampledPairs` and
   `AllPairs` are re-exported from StochasticWeatherGeneratorsSpaceTime, which also gives the latent transform.
+- The `schedule` of the estimator: `PairwiseCensored(schedule = :joint)` keeps the Matérn starts and the spatial step at
+  lag 0, then fits all the free coefficients in one step on all the lags (`:joint` in the `history`), in place of the
+  two rounds of temporal and spatial steps. `schedule = nothing` is `:stepwise` (`DEFAULT_SCHEDULE`), the fit as before,
+  bit for bit.
 - The simulation: the label path from the transitions (or `given = (regime = z,)`, with `past` a date), then the latent
   field by a vector autoregression of order `order` on the factors of each (label, node) cell that the labels can
   visit (`latent_factors`, `LatentFactors`, `visited_labels`, `simulate_latent!`), built once and shared by the members;

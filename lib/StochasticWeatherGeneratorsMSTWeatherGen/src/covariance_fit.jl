@@ -1,5 +1,6 @@
 # The covariance of the latent field per label: θ_k(t) = link⁻¹(B(t) β_k) through a TimeVaryingParameters `ParamSpec`,
-# fitted by the censored pairwise likelihood (SpaceTime, `given = :none`) with R's stepwise schedule in link space.
+# fitted by the censored pairwise likelihood (SpaceTime, `given = :none`) in link space, by R's stepwise schedule or by
+# one joint step.
 
 # ---------------------------------------------------------------- links and the spec
 
@@ -235,7 +236,8 @@ function _solver_settings(e::PairwiseCensored)
     end
     # the exact Φ₂ (Genz) unless the estimator names one
     bivariate_cdf = something(e.bivariate_cdf, :genz)
-    return (; solver, adtype, maxiters = e.maxiters, reltol = e.reltol, nchunks = e.nchunks, bivariate_cdf)
+    schedule = something(e.schedule, DEFAULT_SCHEDULE)
+    return (; solver, adtype, maxiters = e.maxiters, reltol = e.reltol, nchunks = e.nchunks, bivariate_cdf, schedule)
 end
 
 # ℓ(x), or -Inf where x leaves the domain of the special functions of the structure (a far solver step in link space)
@@ -265,7 +267,10 @@ function _maximize(ℓ, x0::Vector{Float64}, opts, what)
     return x, l, successful_retcode(sol), Int(sol.stats.iterations)
 end
 
-# ---------------------------------------------------------------- the stepwise schedule
+# ---------------------------------------------------------------- the schedule of the steps
+
+# the schedule of the fit when the estimator's `schedule` is `nothing`: the stepwise schedule of the R package
+const DEFAULT_SCHEDULE = :stepwise
 
 const _TEMPORAL = (:a₁, :α₁, :a₂, :α₂, :β, :d₁, :ε₁, :d₂, :ε₂, :δ, :g₁, :λ₁, :g₂, :λ₂, :μ, :A, :B, :C)
 const _SPATIAL = (:w, :π¹, :π², :C, :c, :ν)
@@ -330,8 +335,9 @@ function _step!(β::Vector{Float64}, P::_Problem, idx::Vector{Int}, maxlag::Inte
     return (step = name, loglik = l, converged = conv, iterations = it)
 end
 
-# the fit of one problem by R's schedule: a Matérn start per variable at lag 0, a spatial step at lag 0, then twice a
-# temporal step and a spatial step on all the lags; returns (β, loglik, steps)
+# the fit of one problem: a Matérn start per variable at lag 0 and a spatial step at lag 0, then by R's schedule
+# (`:stepwise`) twice a temporal step and a spatial step on all the lags, or (`:joint`) one step on all the free
+# coefficients on all the lags; returns (β, loglik, steps)
 function _fit_problem(P::_Problem, θ0::NamedTuple, p::Integer, D::Integer, maxlag::Integer, opts, what)
     steps = Any[]
     θ = θ0
@@ -343,10 +349,14 @@ function _fit_problem(P::_Problem, θ0::NamedTuple, p::Integer, D::Integer, maxl
     β = _constant_β(P.spec, θ)
     spatial, temporal = _step_indices(P.spec, _SPATIAL), _step_indices(P.spec, _TEMPORAL)
     push!(steps, _step!(β, P, spatial, 0, opts, :spatial_lag0, what))
-    for _ in 1:2
-        push!(steps, _step!(β, P, temporal, maxlag, opts, :temporal, what))
-        # R's schedule: the later spatial steps score all the lags, so that both steps maximize the same likelihood
-        push!(steps, _step!(β, P, spatial, maxlag, opts, :spatial, what))
+    if opts.schedule === :joint
+        push!(steps, _step!(β, P, _step_indices(P.spec, (_TEMPORAL..., _SPATIAL...)), maxlag, opts, :joint, what))
+    else
+        for _ in 1:2
+            push!(steps, _step!(β, P, temporal, maxlag, opts, :temporal, what))
+            # R's schedule: the later spatial steps score all the lags, so that both steps maximize the same likelihood
+            push!(steps, _step!(β, P, spatial, maxlag, opts, :spatial, what))
+        end
     end
     return β, last(steps).loglik, steps
 end
@@ -362,7 +372,9 @@ by the censored pairwise likelihood of `estimator`, on the item pairs that it dr
 
 A pair of days is scored when both have the label, with the structure of the later day. With an indicator or constant
 `season`, each (label, level) is fitted on the pairs whose later day is in the level, and a level without days of the
-label takes the fit of all its days; otherwise the coefficients of each label are fitted at once.
+label takes the fit of all its days; otherwise the coefficients of each label are fitted at once. After a Matérn start
+per variable and a spatial step at lag 0, the `schedule` of `estimator` runs twice a temporal and a spatial step
+(`:stepwise`, the default, R's) or one step on all the free coefficients (`:joint`).
 """
 function fit_covariance(Z::AbstractMatrix, T::AbstractMatrix, lab::Labels, distances::AbstractMatrix; season,
         estimator::PairwiseCensored, coords = nothing, crs = :lonlat, rng = nothing, verbose::Bool = false)
