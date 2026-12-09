@@ -42,6 +42,18 @@ The vignette becomes a tutorial that is not run, or only run very small.
   - The simulation adds a nugget of 1e-8 to the diagonal of C(0) before it builds the factors and the maps. Without
     it, the dry type's singular rain covariance gave latent values up to 128 in the full tutorial.
   - The maps are precomputed in the fit, for every change of cell the transitions allow.
+  - `MSTWeatherGen(...; switch = :carryover)` keeps the paper's carry-over, for comparison only. The default is
+    `:transport`. With carry-over, no maps are built.
+  - Every tutorial starts from observed `past`.
+    - In the paper tutorials, WGEN of order 4 takes the one observed day before 1956; its 3 earlier days are drawn
+      at each station's wet frequency.
+    - The crop tutorial starts 1986 from the observed 31 December 1999 of its four stations, re-dated to
+      1985-12-31, as the old date form did.
+  - Blocks records `RainParams.amount_npooled`, the number of stations each cell was fitted on.
+  - A `Parametric` site with fewer than two values of its own takes its shrinkage target θ₀ from its pooled values,
+    with a warning.
+  - `pooled_values` stays public, and `fit_rain_margins` gets no `pool` keyword.
+  - The tutorial's smooth-season variant keeps LogNormal rain margins, since Gamma fails at 6 cells.
   - Dry cells borrow values from their nearest sites: `NearestSites(; min_values = 50, dry_fraction = 0.8,
     maxdist = Inf)`, shared with the Blocks amount parts.
     - It is MSTWeatherGen's default, for `Empirical` and `Parametric` margins.
