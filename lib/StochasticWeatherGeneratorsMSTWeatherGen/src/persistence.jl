@@ -53,9 +53,10 @@ SWGC.from_plain(::Type{Parametric}, f::NamedTuple, v::VersionNumber) =
     Parametric(Blocks.decode_field(f.family); season = _decode_season(f.season))
 
 SWGC.to_plain(x::ZeroInflated) =
-    SWGC.to_plain(x, (margin = x.margin, lower = x.lower, season = _encode_season(x.season)))
-SWGC.from_plain(::Type{ZeroInflated}, f::NamedTuple, v::VersionNumber) =
-    ZeroInflated(f.margin; lower = f.lower, season = _decode_season(f.season))
+    SWGC.to_plain(x, (margin = x.margin, lower = x.lower, season = _encode_season(x.season), pool = x.pool))
+# a file written before `pool` pools by the rule of the R package
+SWGC.from_plain(::Type{ZeroInflated}, f::NamedTuple, v::VersionNumber) = ZeroInflated(f.margin; lower = f.lower,
+    season = _decode_season(f.season), pool = haskey(f, :pool) ? f.pool : NearestSites())
 
 _encode_transitions(t::Window) = t
 _encode_transitions(t) = _encode_season(t)

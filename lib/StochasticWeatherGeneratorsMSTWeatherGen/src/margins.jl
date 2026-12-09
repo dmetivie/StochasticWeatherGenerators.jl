@@ -105,10 +105,10 @@ function fit_margin(c::ZeroInflated, Y::AbstractMatrix, lab::Labels; season, dis
     X = Matrix{Float64}(Y)
     p0 = _atom(X, lab, c.lower, something(c.season, season); solver)
     body = if c.margin isa Empirical
-        empirical_tables(X, lab, _table_levels(season)...; lower = c.lower, distances)
+        empirical_tables(X, lab, _table_levels(season)...; lower = c.lower, distances, pool = c.pool)
     else
         _parametric_curves(c.margin.family, X, lab, something(c.margin.season, season), c.lower, c.lower; solver,
-            distances)
+            distances, pool = c.pool)
     end
     return FittedMargin(c, c.lower, p0, quantile.(Normal(), p0), body, nothing)
 end
@@ -167,9 +167,10 @@ function _atom(X::Matrix{Float64}, lab::Labels, lower::Float64, season; solver)
 end
 
 # the seasonal law of family F of `y - shift` per site, given the labels, on the values above `lower`; with `lower`
-# finite, a (level, label) cell with few values adds those of the nearest sites, each at the period index of its day
+# finite, a dry (level, label) cell adds the values of the nearest sites by the rule of `pool`, each at the period index
+# of its day
 function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::Float64, shift::Float64; solver,
-        distances = nothing)
+        distances = nothing, pool = nothing)
     solver = _solver(solver)
     b = season_basis(season)
     D, N = size(X)
@@ -188,8 +189,8 @@ function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::F
         own = length(y)
         # the values of the other sites come after the site's own, so that the cells that do not pool see the same data
         for k in 1:K, l in 1:L
-            lower > -Inf || break
-            vals, from, nown, npooled[l, k, s] = _pooled_values(X, s, days[l, k], lower, distances)
+            (lower > -Inf && pool !== nothing) || break
+            vals, from, nown, npooled[l, k, s] = Blocks.pooled_values(pool, X, s, days[l, k], >(lower), distances)
             for i in nown+1:length(vals)
                 push!(y, vals[i] - shift)
                 push!(z, k)

@@ -142,16 +142,17 @@ end
 # ---------------------------------------------------------------- the tables of a variable
 
 """
-    empirical_tables(X, lab::Labels, lev, L; lower = -Inf, distances = nothing) -> EmpiricalTables
+    empirical_tables(X, lab::Labels, lev, L; lower = -Inf, distances = nothing, pool = NearestSites())
+        -> EmpiricalTables
 
 Build the tables of the D×N values `X` for the season levels `lev[t]` (1 to `L`) and the labels `lab`.
 
-With `lower` finite (a censored variable), the tables hold the values above `lower`, and a cell where at least 80 % of
-the values are at or below it adds the values of its nearest sites (by `distances`) until it holds 50 values above
-it. A cell without days takes the days of its label in the whole year.
+With `lower` finite (a censored variable), the tables hold the values above `lower`, and a dry cell adds the values of
+its nearest sites (by `distances`) by the rule of `pool`, a `NearestSites` or `nothing`. A cell without days takes the
+days of its label in the whole year.
 """
 function empirical_tables(X::AbstractMatrix, lab::Labels, lev::Vector{Int}, L::Int; lower::Float64 = -Inf,
-        distances = nothing)
+        distances = nothing, pool = NearestSites())
     D, N = size(X)
     K = lab.K
     censored = lower > -Inf
@@ -171,7 +172,7 @@ function empirical_tables(X::AbstractMatrix, lab::Labels, lev::Vector{Int}, L::I
         c += 1
         idx = isempty(days[l, k]) ? year[k] : days[l, k]
         if censored
-            vals, _, _, npooled[c] = _pooled_values(X, s, idx, lower, distances)
+            vals, _, _, npooled[c] = Blocks.pooled_values(pool, X, s, idx, >(lower), distances)
         else
             vals, npooled[c] = Float64[X[s, n] for n in idx], 1
         end
@@ -182,35 +183,4 @@ function empirical_tables(X::AbstractMatrix, lab::Labels, lev::Vector{Int}, L::I
         offsets[c+1] = length(xs)
     end
     return EmpiricalTables(lev, (L, K, D), offsets, xs, Fs, a, b, fl, npooled)
-end
-
-# the values above `lower` of site `s` on the days `idx` and their days, the site's own first: pooled with those of the
-# nearest sites when at least 80 % are at or below it, until there are 50 (R's rule); with the number of the site's own
-# and the number of sites used. The pooling of the censored Empirical and Parametric margins.
-function _pooled_values(X, s, idx, lower, distances)
-    vals, days = Float64[], Int[]
-    _push_above!(vals, days, X, s, idx, lower)
-    own = length(vals)
-    1 - own / length(idx) >= 0.8 && own < 50 && size(X, 1) > 1 || return vals, days, own, 1
-    distances === nothing && throw(ArgumentError(
-        "a censored cell with few values pools its nearest sites, which needs the distances between the sites: add " *
-        "LAT and LON (or X and Y) to the data"))
-    np = 1
-    for s2 in sortperm(view(distances, s, :))
-        s2 == s && continue
-        length(vals) >= 50 && break
-        _push_above!(vals, days, X, s2, idx, lower)
-        np += 1
-    end
-    return vals, days, own, np
-end
-
-function _push_above!(vals, days, X, s, idx, lower)
-    for n in idx
-        y = X[s, n]
-        y > lower || continue
-        push!(vals, y)
-        push!(days, n)
-    end
-    return nothing
 end

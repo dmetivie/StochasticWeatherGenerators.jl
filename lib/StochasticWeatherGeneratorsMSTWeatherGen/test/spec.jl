@@ -20,6 +20,9 @@ end
         @test Parametric(Normal).season === nothing && Parametric(Normal).family === Normal
         @test Parametric(Normal{Float64}) == Parametric(Normal)        # the family, not one of its types
         @test ZeroInflated(Empirical()).lower === 0.0 && ZeroInflated(Empirical()).season === nothing
+        @test ZeroInflated(Empirical()).pool == NearestSites() && NearestSites === Blocks.NearestSites
+        @test ZeroInflated(Empirical(); pool = nothing).pool === nothing
+        @test ZeroInflated(Empirical(), 0.0, nothing).pool == NearestSites()
         @test Window(0).L == 0 && Window(Int8(5)) == Window(5)
         @test MSTWeatherGen(variables = vars, order = 0x02, nodes = Int16(4)).order === 2
         # the seasons of the vocabulary of Blocks are accepted everywhere
@@ -54,6 +57,10 @@ end
         @test Empirical() != Empirical(standardize = 1) && Parametric(Normal) != Parametric(Gamma)
         @test Parametric(Normal; season = 1) != Parametric(Normal) && Window(3) != Window(4)
         @test ZeroInflated(Empirical()) != ZeroInflated(Parametric(Gamma)) && ZeroInflated(Empirical()) != Empirical()
+        @test ZeroInflated(Empirical()) == ZeroInflated(Empirical(); pool = NearestSites(min_values = 50))
+        @test hash(ZeroInflated(Empirical())) == hash(ZeroInflated(Empirical(); pool = NearestSites(dry_fraction = 0.8)))
+        @test ZeroInflated(Empirical()) != ZeroInflated(Empirical(); pool = nothing)
+        @test ZeroInflated(Empirical()) != ZeroInflated(Empirical(); pool = NearestSites(maxdist = 100))
         @test hash(Empirical(standardize = 2)) == hash(Empirical(standardize = 2))
         @test MST.LabelPath(collect(p[1]), p[2]) == MST.LabelPath(collect(p[1]), copy(p[2]))
     end
@@ -63,10 +70,15 @@ end
         @test repr(ZeroInflated(Parametric(Gamma); lower = 0.1, season = Monthly())) ==
               "ZeroInflated(Parametric(Gamma); lower = 0.1, season = Monthly())"
         @test repr(MSTWeatherGen(variables = (TX = Empirical(),))) == "MSTWeatherGen(variables = (TX = Empirical(),))"
+        @test repr(ZeroInflated(Empirical(); pool = nothing)) == "ZeroInflated(Empirical(); pool = nothing)"
+        @test repr(ZeroInflated(Empirical(); pool = NearestSites(min_values = 30, maxdist = 50))) ==
+              "ZeroInflated(Empirical(); pool = NearestSites(min_values = 30, maxdist = 50.0))"
         specs = [Empirical(), Empirical(standardize = 2), Empirical(standardize = (μ = 2, σ = 1)), Parametric(Normal),
             Parametric(Weibull; season = Monthly()), Parametric(Gamma; season = (α = 0, θ = 2)),
             Parametric(LogNormal; season = SPSM.CyclicBSplineBasis(366, 5)), ZeroInflated(Empirical()),
             ZeroInflated(Parametric(Exponential); lower = 0.5, season = 1), Window(0), Window(15),
+            ZeroInflated(Empirical(); pool = nothing),
+            ZeroInflated(Parametric(Gamma); pool = NearestSites(min_values = 10, dry_fraction = 0.5, maxdist = 80.0)),
             MSTWeatherGen(variables = vars), MSTWeatherGen(variables = (TX = Empirical(),), season = Monthly(),
                 transitions = 0, order = 3, nodes = 5),
             MSTWeatherGen(variables = (TX = Parametric(Normal),), season = SPSM.TrigBasis(366, 2), transitions = Window(7)),
@@ -132,12 +144,30 @@ end
         @test occursin("real number", message(() -> ZeroInflated(Empirical(); lower = true)))
         @test occursin("is one value", message(() -> ZeroInflated(Empirical(); season = (p = 1,))))
         @test occursin("takes a margin", message(() -> ZeroInflated(Gamma)))
+        for bad in (true, 50, :nearest, (min_values = 50,))
+            @test occursin("pool must be NearestSites(…) or nothing", message(() -> ZeroInflated(Empirical(); pool = bad)))
+        end
+        @test occursin("maxdist", message(() -> ZeroInflated(Empirical(); pool = NearestSites(maxdist = 0))))
         # the positional constructors validate as well
         @test_throws ArgumentError MSTWeatherGen(nothing, 1, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 1, 12)
         @test_throws ArgumentError MSTWeatherGen(nothing, FOUR, (TX = Empirical(),), Window(30), MST.DEFAULT_ESTIMATOR, 0, 12)
         @test_throws ArgumentError Empirical(-3)
         @test_throws ArgumentError Parametric(Bernoulli, nothing)
         @test_throws ArgumentError ZeroInflated(Empirical(), Inf, nothing)
+        @test_throws ArgumentError ZeroInflated(Empirical(), 0.0, nothing, 50)
+    end
+
+    @testset "saved specs" begin
+        plain(x) = SWGC.from_plain(SWGC.to_plain(x))
+        for s in (ZeroInflated(Empirical()), ZeroInflated(Empirical(); pool = nothing),
+                ZeroInflated(Parametric(Gamma); lower = 0.1, pool = NearestSites(min_values = 5, maxdist = 30.0)),
+                MSTWeatherGen(variables = (RR = ZeroInflated(Empirical(); pool = NearestSites(dry_fraction = 0.9)),)))
+            @test plain(s) == s
+        end
+        # a spec saved before `pool` pools by R's rule
+        tree = SWGC.to_plain(ZeroInflated(Empirical(); lower = 0.2, pool = nothing))
+        delete!(tree["fields"], "pool")
+        @test SWGC.from_plain(tree) == ZeroInflated(Empirical(); lower = 0.2)
     end
 
     @testset "estimator" begin

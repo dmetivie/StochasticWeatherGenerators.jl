@@ -94,19 +94,22 @@ function Parametric(family; season = nothing)
 end
 
 """
-    ZeroInflated(margin; lower = 0.0, season = nothing)
+    ZeroInflated(margin; lower = 0.0, season = nothing, pool = NearestSites())
 
 The variable is `lower` with probability p₀ and follows `margin` above it, as rain amounts: its latent value is
 censored below the threshold Φ⁻¹(p₀).
 
 `margin` is `Empirical()` or a `Parametric` of a family on the positive reals, the law of `y - lower` given
-`y > lower`. `season` is the season of p₀; `nothing` takes the model's.
+`y > lower`. `season` is the season of p₀; `nothing` takes the model's. `pool` adds the values of the nearest sites to
+the dry cells of `margin` ([`NearestSites`](@ref StochasticWeatherGeneratorsBlocks.NearestSites), by default the rule
+of the R package); `nothing` fits each cell on its own values.
 """
 struct ZeroInflated{M<:AbstractMargin,S} <: AbstractMargin
     margin::M
     lower::Float64
     season::S
-    function ZeroInflated{M,S}(margin::M, lower::Float64, season::S) where {M<:AbstractMargin,S}
+    pool::Union{Nothing,NearestSites}
+    function ZeroInflated{M,S}(margin::M, lower::Float64, season::S, pool = NearestSites()) where {M<:AbstractMargin,S}
         margin isa ZeroInflated && throw(ArgumentError(
             "ZeroInflated takes Empirical() or Parametric(F), not another ZeroInflated"))
         margin isa Empirical && margin.standardize !== nothing && throw(ArgumentError(
@@ -124,15 +127,18 @@ struct ZeroInflated{M<:AbstractMargin,S} <: AbstractMargin
         end
         isfinite(lower) || throw(ArgumentError("lower must be finite, got $lower"))
         season === nothing || _season_value(season, "ZeroInflated")
-        return new{M,S}(margin, lower + 0.0, season)    # + 0.0 turns -0.0 into 0.0, so that hash agrees with ==
+        (pool === nothing || pool isa NearestSites) || throw(ArgumentError(
+            "pool must be NearestSites(…) or nothing, got $(repr(pool))"))
+        return new{M,S}(margin, lower + 0.0, season, pool)    # + 0.0 turns -0.0 into 0.0, so that hash agrees with ==
     end
 end
-ZeroInflated(margin::M, lower::Real, season::S) where {M<:AbstractMargin,S} = ZeroInflated{M,S}(margin, Float64(lower), season)
-function ZeroInflated(margin; lower = 0.0, season = nothing)
+ZeroInflated(margin::M, lower::Real, season::S, pool = NearestSites()) where {M<:AbstractMargin,S} =
+    ZeroInflated{M,S}(margin, Float64(lower), season, pool)
+function ZeroInflated(margin; lower = 0.0, season = nothing, pool = NearestSites())
     margin isa AbstractMargin || throw(ArgumentError(
         "ZeroInflated takes a margin, Empirical() or Parametric(F), got $(repr(margin))"))
     (lower isa Real && !(lower isa Bool)) || throw(ArgumentError("lower must be a real number, got $(repr(lower))"))
-    return ZeroInflated(margin, lower, season === nothing ? nothing : _season_value(season, "ZeroInflated"))
+    return ZeroInflated(margin, lower, season === nothing ? nothing : _season_value(season, "ZeroInflated"), pool)
 end
 
 """

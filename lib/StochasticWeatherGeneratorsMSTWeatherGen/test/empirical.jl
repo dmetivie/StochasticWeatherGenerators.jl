@@ -158,6 +158,27 @@ cells(T, c) = (T.x[MST._cellrange(T, c)], T.F[MST._cellrange(T, c)])
         # pooling needs the distances; one site never pools
         @test occursin("distances", message(() -> MST.fit_margin(ZeroInflated(Empirical()), X, lab; season = 0)))
         @test MST.fit_margin(ZeroInflated(Empirical()), X[1:1, :], lab; season = 0).body.npooled == [1]
+        # the default is R's rule; `pool = nothing` keeps each cell's own values, and needs no distances
+        @test MST.fit_margin(ZeroInflated(Empirical(); pool = NearestSites(min_values = 50, dry_fraction = 0.8)), X,
+            lab; season = 0, distances = dist).body.x == T.x
+        mn = MST.fit_margin(ZeroInflated(Empirical(); pool = nothing), X, lab; season = 0)
+        @test mn.body.npooled == [1, 1, 1, 1] && cells(mn.body, 1)[1] == sort(filter(>(0), X[1, :]))
+        @test all(cells(mn.body, c) == cells(T, c) for c in 2:4) && mn.p0 == m.p0
+        own = MST.fit_margin(ZeroInflated(Empirical()), X[1:1, :], lab; season = 0).body
+        @test (mn.body.a[1], mn.body.b[1]) == (own.a[1], own.b[1])
+        # maxdist stops before 50 values: the sites at 1 and 2 are read, not the one at 3
+        d4 = [abs(i - j) * 1.0 for i in 1:4, j in 1:4]
+        T2 = MST.fit_margin(ZeroInflated(Empirical(); pool = NearestSites(maxdist = 2)), X3, lab; season = 0,
+            distances = d4).body
+        @test T2.npooled[1] == 3 && cells(T2, 1)[1] == sort(filter(>(0), vec(X3[1:3, :])))
+        @test length(cells(T2, 1)[1]) < 50
+        # min_values, and dry_fraction exactly at the fraction of the cell (7 of 20 days at lower)
+        @test MST.fit_margin(ZeroInflated(Empirical(); pool = NearestSites(min_values = 1)), X3, lab; season = 0,
+            distances = d4).body.npooled == [1, 1, 1, 1]
+        fs(f) = MST.fit_margin(ZeroInflated(Empirical(); pool = NearestSites(dry_fraction = f)), Xs,
+            MST.labels(nothing, short); season = 0, distances = [0 1; 1 0.0]).body
+        @test fs(0.35).npooled == [2, 1] && fs(0.36).npooled == [1, 1]
+        @test cells(fs(0.35), 1)[1] == sort(unique([Xs[1, 8:20]; Xs[2, :]]))
     end
 
     @testset "degenerate cells" begin

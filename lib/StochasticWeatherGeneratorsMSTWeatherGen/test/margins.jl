@@ -131,6 +131,16 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         @test old.npooled == ones(Int, 1, 2, 3) && old.level == ones(Int, 366) && old.dists == P.dists
         # pooling needs the distances
         @test occursin("distances", message(() -> MST.fit_margin(spec, X, lab; season = 1, solver = LBFGS())))
+        # `pool = nothing` fits each cell on its own values: the cell of 3 values fails as alone, the others are the same
+        nopool = ZeroInflated(Parametric(Gamma); pool = nothing)
+        msg = message(() -> MST.fit_margin(nopool, X, lab; season = 1, solver = LBFGS()))
+        @test occursin("label 2 at site 1 fails, on its 3 values", msg)
+        mn = MST.fit_margin(nopool, X[2:3, :], lab; season = 1, solver = LBFGS())
+        @test mn.body.dists == P.dists[:, :, 2:3] && all(==(1), mn.body.npooled)
+        # no site within maxdist: the cell keeps its own values
+        far(d) = ZeroInflated(Parametric(Gamma); pool = NearestSites(maxdist = d))
+        @test message(() -> MST.fit_margin(far(0.5), X, lab; season = 1, distances = dist, solver = LBFGS())) == msg
+        @test MST.fit_margin(far(1), X, lab; season = 1, distances = dist, solver = LBFGS()).body.dists == P.dists
     end
 
     @testset "the atom p₀" begin

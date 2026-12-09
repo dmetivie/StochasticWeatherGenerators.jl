@@ -61,6 +61,7 @@ function Base.show(io::IO, x::ZeroInflated)
     kws = Pair{Symbol,Any}[]
     x.lower == 0 || push!(kws, :lower => x.lower)
     x.season === nothing || push!(kws, :season => x.season)
+    x.pool == NearestSites() || push!(kws, :pool => x.pool)
     _show_call(io, "ZeroInflated", (x.margin,), kws)
 end
 
