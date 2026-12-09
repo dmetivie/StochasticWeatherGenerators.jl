@@ -50,25 +50,64 @@ lagcov(Z, u) = (N = size(Z, 2); Z[:, u+1:N] * transpose(Z[:, 1:N-u]) / (N - u))
         @test maximum(abs, lagcov(Z2, 2) - C3[3]) < 0.05
     end
 
-    @testset "a switch of label" begin
-        # with order 1, the day of label k after a day of label k′ has the variance C_k(0) + W_k (C_k′(0) - C_k(0)) W_kᵀ
-        z = [fill(2, 30); 1; 1]
-        lab = MST.labels((dts[1:32], z), dts[1:32])
+    @testset "the transport map" begin
+        rng = Xoshiro(11)
+        for n in (1, 3, 6)
+            B1, B2 = randn(rng, n, n), randn(rng, n, n)
+            Γo, Γn = B1 * B1' + 0.1I, B2 * B2' + 0.1I
+            A = MST.transport_map(Γo, Γn)
+            @test A == A' && A * Γo * A ≈ Γn && isposdef(Symmetric(A))
+            @test MST.transport_map(Γo, Γo) ≈ I(n)
+            # of the maps from N(0, Γo) to N(0, Γn), it moves the state least: E‖AS - S‖² below that of the Cholesky map
+            Lo, Ln = cholesky(Γo).L, cholesky(Γn).L
+            Ac = Ln / Lo
+            @test Ac * Γo * Ac' ≈ Γn
+            moved(M) = tr((M - I) * Γo * (M - I)')
+            @test moved(A) <= moved(Ac) + 1e-10
+        end
+        # a singular Γ_old: its eigenvalues are floored at 1e-10 times the largest, and the map moves that law exactly
+        B = randn(rng, 4, 2)
+        Γo, Γn = B * B', Matrix(1.0I, 4, 4) + fill(0.3, 4, 4)
+        A = MST.transport_map(Γo, Γn)
+        @test all(isfinite, A) && A == A'
+        E = eigen(Symmetric(Γo))
+        Γf = E.vectors * Diagonal(max.(E.values, 1e-10 * maximum(E.values))) * E.vectors'
+        @test A * Γf * A ≈ Γn rtol = 1e-4
+        # a singular Γ_new is reached exactly, by a positive semidefinite map
+        A2 = MST.transport_map(Γn, Γo)
+        @test A2 * Γn * A2 ≈ Γo atol = 1e-10
+        @test minimum(eigvals(Symmetric(A2))) > -1e-8
+        @test_throws DimensionMismatch MST.transport_map(Γn, Γn[1:3, 1:3])
+    end
+
+    @testset "a switch of label: the stationary law of the new cell" begin
+        # 30 days of label 2, then label 1: the first day of label 1 has the covariance C_1(0), where the carry-over of
+        # the paper gave C_1(0) + W (C_2(0) - C_1(0)) Wᵀ with M = 1; the lags of the new run are those of label 1
+        z = [fill(2, 30); fill(1, 4)]
+        tt = fill(10, 34)
+        lab = MST.labels((dts[1:34], z), dts[1:34])
         R = MST.fitted_regimes(Window(30), lab)
-        F = MST.latent_factors(cov, R, h, 1, 12)
         C2 = ST.lag_covariances(MultivariateGneitingMatern(θ2), h, 1)
         W = C[2] / C[1]
-        expected = C[1] + W * (C2[1] - C[1]) * transpose(W)
+        @test maximum(abs, W * (C2[1] - C[1]) * transpose(W)) > 0.1
         reps = 20_000
-        X = Matrix{Float64}(undef, 6, reps)
-        Z = Matrix{Float64}(undef, 6, 32)
-        rng = Xoshiro(5)
-        for r in 1:reps
-            MST.simulate_latent!(rng, Z, F, z, fill(10, 32))
-            X[:, r] = Z[:, 31]
+        for M in (1, 2)
+            F = MST._with_cells(MST.latent_factors(cov, R, h, M, 12), cov, h, z, tt)
+            @test (F.cell[2, 1], F.cell[1, 1]) in keys(F.maps)
+            X = [Matrix{Float64}(undef, 6, reps) for _ in 0:M]
+            Z = Matrix{Float64}(undef, 6, 34)
+            rng = Xoshiro(5 + M)
+            for r in 1:reps
+                MST.simulate_latent!(rng, Z, F, z, tt)
+                for u in 0:M
+                    X[u+1][:, r] = Z[:, 31+u]
+                end
+            end
+            @test maximum(abs, X[1] * transpose(X[1]) / reps - C[1]) < 0.05
+            for u in 1:M
+                @test maximum(abs, X[u+1] * transpose(X[1]) / reps - C[u+1]) < 0.05
+            end
         end
-        @test maximum(abs, X * transpose(X) / reps - expected) < 0.05
-        @test maximum(abs, expected - C[1]) > 0.1
     end
 
     @testset "segments shorter than the order" begin
@@ -102,12 +141,26 @@ lagcov(Z, u) = (N = size(Z, 2); Z[:, u+1:N] * transpose(Z[:, 1:N-u]) / (N - u))
         covs = MST.CovarianceFit(FOUR, cov.lower, cov.upper, repeat(cov.β; inner = (4, 1)), zeros(2), (0, 0), Any[nothing, nothing])
         F = MST.latent_factors(covs, R2, h, 1, 12)
         @test F.nodes == [1, 61, 153, 245] && F.cell[2, 3] == 0 && count(>(0), F.cell) == 7 == length(F.factors)
-        @test MST.factor_bytes(F) == 7 * (6 * 6 * 8 + 6 * 6 * 8 + 6 * 0 * 8 + 6 * 6 * 8)
+        # the changes of cell: of label within a season, and of season at its first day (label 2 never follows itself in
+        # this path); a season level does not change the covariance here, so the maps between the seasons of one label
+        # are empty (the identity)
+        @test length(F.maps) == 16 && count(isempty, values(F.maps)) == 4
+        @test (F.cell[2, 2], F.cell[1, 3]) in keys(F.maps) && (F.cell[1, 3], F.cell[2, 4]) in keys(F.maps)
+        @test all(size(A) == (6, 6) || isempty(A) for A in values(F.maps))
+        @test MST.factor_bytes(F) == 7 * (6 * 6 * 8 + 6 * 6 * 8 + 6 * 0 * 8 + 6 * 6 * 8) + 12 * 6 * 6 * 8
         @test_throws "is never visited" MST.simulate_latent!(Xoshiro(1), zeros(6, 2), F, [1, 2], [200, 200])
         # a given path may visit it: the cell is built for that path only
         G = MST._with_cells(F, covs, h, [1, 2], [200, 200])
         @test G.cell[2, 3] == 8 && F.cell[2, 3] == 0 && length(F.factors) == 7
+        @test haskey(G.maps, (F.cell[1, 3], 8)) && !haskey(F.maps, (F.cell[1, 3], 8)) && length(F.maps) == 16
         @test MST._with_cells(F, covs, h, [1, 1], [200, 200]) === F
+        # a change of cell that F lacks is an error of simulate_latent!; the generator builds it for the path
+        H = MST.LatentFactors(F.order, F.nodes, F.node, F.cell, F.factors, Dict{Tuple{Int,Int},Matrix{Float64}}())
+        @test_throws "has no transport map" MST.simulate_latent!(Xoshiro(1), zeros(6, 3), H, [1, 2, 1], [10, 10, 10])
+        Hp = MST._with_cells(H, covs, h, [1, 2, 1], [10, 10, 10])
+        @test Hp.maps == Dict(p => F.maps[p] for p in ((F.cell[1, 1], F.cell[2, 1]), (F.cell[2, 1], F.cell[1, 1])))
+        @test MST.simulate_latent!(Xoshiro(1), zeros(6, 3), Hp, [1, 2, 1], [10, 10, 10]) ==
+              MST.simulate_latent!(Xoshiro(1), zeros(6, 3), F, [1, 2, 1], [10, 10, 10])
         # smooth seasons: nodes evenly spaced, each period index takes its nearest
         τ, node = MST._nodes(1, 12)
         @test τ == [16, 46, 77, 107, 138, 168, 199, 229, 260, 290, 321, 351]

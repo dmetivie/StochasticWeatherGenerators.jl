@@ -132,10 +132,46 @@ The composite log-likelihood of the label ``k`` sums the terms of the pairs whos
    Z_n = \sum_{m=1}^{M} B_{k,\nu,m}\, Z_{n-m} + L_{k,\nu}\, \varepsilon_n, \qquad \varepsilon_n \sim \mathcal{N}(0, I_{pD}).
    ```
 
-   ``B_{k,\nu,m}`` and ``L_{k,\nu} L_{k,\nu}^\top`` solve the block Yule-Walker equations of the lag covariances ``C_k(0), \dots, C_k(M)`` at the period index of the node, the same regressions as the rain field of [SpaceTime](../api/spacetime.md). With an indicator season, the nodes are the season levels, so the matrices are exact; with a smooth season, they are `nodes` period indices spread over the year and each day takes the nearest. The first ``M`` days come from the stationary law of the first (label, node) cell, and the field then carries on across the changes of label and node.
+   ``B_{k,\nu,m}`` and ``L_{k,\nu} L_{k,\nu}^\top`` solve the block Yule-Walker equations of the lag covariances ``C_k(0), \dots, C_k(M)`` at the period index of the node, the same regressions as the rain field of [SpaceTime](../api/spacetime.md). With an indicator season, the nodes are the season levels, so the matrices are exact; with a smooth season, they are `nodes` period indices spread over the year and each day takes the nearest. The first ``M`` days come from the stationary law of the first (label, node) cell, and at each change of label or node the state of the last ``M`` days is moved to the stationary law of the new cell (see [Changes of cell](#Changes-of-cell)).
 3. **The variables.** ``Y = \psi(Z)`` per variable, site, label and period index: `lower` at or below the threshold under `ZeroInflated`, and the standardization undone.
 
-Within a run of one label longer than ``M`` days, the autoregression reproduces ``C_k(h, u)`` exactly for ``u \le M``, across variables and sites; beyond ``M``, it extends it by the Markov property. The fit uses the lags up to `maxlag`, so `order ≥ maxlag` reproduces everything that is fitted; `fit` warns otherwise.
+Every day has the covariance ``C_k(h, 0)`` of its cell, and within a run of one cell the autoregression reproduces ``C_k(h, u)`` exactly for ``u \le M``, across variables and sites; beyond ``M``, it extends it by the Markov property. The fit uses the lags up to `maxlag`, so `order ≥ maxlag` reproduces everything that is fitted; `fit` warns otherwise.
+
+### Changes of cell
+
+A cell is the label ``k`` of a day with its node ``\nu``: the season level with an indicator season, the nearest node with a smooth season. Write ``S_n = (Z_{n-1}, \dots, Z_{n-M})`` for the state of the last ``M`` days, the most recent first, and
+
+```math
+\Gamma_c = \big[C_c(|i - j|)\big]_{i, j = 1, \dots, M}
+```
+
+for the block-Toeplitz covariance of ``M`` consecutive days of the cell ``c``.
+
+**Within a cell the autoregression is exact.** ``B_c`` and ``L_c`` solve the block Yule-Walker equations of ``C_c(0), \dots, C_c(M)``. So if ``S_n \sim \mathcal{N}(0, \Gamma_c)``, the day ``Z_n = B_c S_n + L_c \varepsilon_n`` has the covariance ``C_c(0)`` and the lag covariances ``C_c(1), \dots, C_c(M)`` with the days of ``S_n``, and the next state ``(Z_n, \dots, Z_{n-M+1})`` has the law ``\mathcal{N}(0, \Gamma_c)`` again: the law is stationary along a run.
+
+**At a change of cell it is not.** After a run of the cell ``c'``, ``S_n \sim \mathcal{N}(0, \Gamma_{c'})``, and the first day of the cell ``c`` has the covariance
+
+```math
+\operatorname{Var} Z_n = C_c(0) + B_c \big(\Gamma_{c'} - \Gamma_c\big) B_c^\top,
+\qquad\text{with } M = 1:\quad C_k(0) + W_k \big(C_{k'}(0) - C_k(0)\big) W_k^\top, \quad W_k = C_k(1)\, C_k(0)^{-1},
+```
+
+not ``C_c(0)``. When ``C_k(0)`` is nearly singular, the smooth fields of a dry weather type, ``W_k`` is huge: on the SAFRAN data of the tutorial, the latent variance of Marseille in summer after a switch was about 500 instead of 1. The margins assume unit variances, so such a day is far in the tails of the rain: the simulated summer rain at Marseille was about three times the observed.
+
+**The state is moved at every change of cell.** Before the step of the day ``n``, ``S_n`` is replaced by ``\hat S_n = A\, S_n``, with the optimal transport map between ``\mathcal{N}(0, \Gamma_{c'})`` and ``\mathcal{N}(0, \Gamma_c)``:
+
+```math
+A = \Gamma_{c'}^{-1/2} \big(\Gamma_{c'}^{1/2}\, \Gamma_c\, \Gamma_{c'}^{1/2}\big)^{1/2}\, \Gamma_{c'}^{-1/2}.
+```
+
+- ``A \Gamma_{c'} A = \Gamma_c``, so ``\hat S_n`` has the stationary law of the new cell, and every day has the stationary law of its cell: ``C_c(0)``, and ``C_c(u)`` with the days ``u \le M`` before it in the run.
+- ``A`` is symmetric positive definite, ``A = I`` when the two laws are equal, and of the linear maps that send one law to the other it minimizes ``E\|A S - S\|^2``: it changes the state least, so the field keeps as much of its memory across the change as the new law allows. Another map with the right law, such as ``L_c L_{c'}^{-1}`` from the Cholesky factors, would also rotate the state.
+- With ``M \ge 2``, the map moves the ``M`` days of the state together, with their block-Toeplitz covariances. The output keeps the days as drawn: only the state that the next days condition on is moved.
+- The changes are those of the label, of the season level (indicator seasons) and of the node (smooth seasons). The first ``M`` days still come from the stationary law of the first cell, so the first change compares the next cell with that one.
+
+**The cost.** A map is a ``M p D \times M p D`` matrix. One is built with the factors for each ordered pair of cells that a path following the transitions can reach (from the transition probabilities, the node sequence and the first day), and shared, read-only, by the members and the threads; a given label path that reaches another pair builds it for that simulation. The square roots come from symmetric eigendecompositions, with the eigenvalues of ``\Gamma_{c'}`` floored at ``10^{-10}`` times the largest one: ``A`` stays finite when ``\Gamma_{c'}`` is singular in floating point, and maps the law with the floored ``\Gamma_{c'}`` exactly. A change costs one product by ``A`` in the simulation.
+
+**What changes from the paper.** The paper carries the state over a change unchanged, with the covariance above. The map is consistent with the fit: the pairwise likelihood scores only the pairs of days with the same label (item (c) below), so the fitted ``C_k(u)`` say nothing about the days across a change of label, and the map is the least change that gives every day the law that its label was fitted to.
 
 ### Seasonality through the period index
 
@@ -170,19 +206,13 @@ The [conditional rain field](rain.md#The-conditional-rain-field) of the paper mo
 MSTWeatherGen has no occurrence model: a zero is the field below its threshold. So:
 
 - **The likelihood is sound.** Each censored term is the exact bivariate law of the pair under the model, given the labels. Its score has mean zero, so the estimator is consistent, by the theory of composite likelihoods [2011_varin_OverviewCompositeLikelihood](@cite). Sampled pairs and short lags cost efficiency, not bias. Standard errors would need the Godambe sandwich; neither the R package nor the port gives them.
-- **The simulation is sound within a run of one label.** The field is unconditional given the labels, so drawing it day after day is exact, with no Gibbs sweeps.
+- **The simulation is sound.** The field is unconditional given the labels, so drawing it day after day is exact within a run of one cell, with no Gibbs sweeps, and the state moved at a change of cell gives every day the law of its cell.
 
 The fit and the simulator target the same model. The shared pairwise accumulator of SpaceTime keeps both kernels: `given = :none` for MSTWeatherGen, and `given = :occurrence` for the conditional rain field, with its approximations.
 
 ### Where it is weaker
 
-- **(a) Switches of label.** After a switch from the label ``k'`` to the label ``k``, with ``M = 1``, the latent covariance of the day is
-
-  ```math
-  C_k(0) + B_k \big(C_{k'}(0) - C_k(0)\big) B_k^\top, \qquad B_k = C_k(1)\, C_k(0)^{-1},
-  ```
-
-  not ``C_k(0)``. It returns to ``C_k(0)`` geometrically, through the powers ``B_k^j``. The margins assume unit variances, so the quantiles are slightly off for a few days after a switch. A change of node with a smooth season is a smaller switch of the same kind. This is inherent to the scheme of the paper and is kept; the tests of the package check the formula.
+- **(a) Changes of cell.** The fitted model specifies the field within a label only. Each day has the law of its cell (see [Changes of cell](#Changes-of-cell)), but the dependence between the days across a change is a choice, the least change of the state, that the data do not inform.
 - **(b) The labels come from the data.** The weather types are clusters of the same variables (in the R package), or a decoded rain HMM (in the tutorial). Given its label, the field is therefore not Gaussian: the margins per label absorb the marginal effect, and the dependence fitted is the one within labels. The parameters are the pseudo-true values of the working model, which is fine for a generator; the consistency above holds for that working model.
 - **(c) Pairs of days across a switch.** The R package scores them with ``C_k(u)``, a covariance that the simulator never produces there. The port only keeps the pairs of days of the same label, so the fitted ``C_k(u)`` is what the autoregression reproduces within runs.
 - **(d) The R implementation breaks the exactness.** It drops the zeros of every variable, uses the thresholds of the wrong weather type on the pairs of days, and moment-matches ``R^2`` with the zeros as values. The port fixes the three (table below).
@@ -223,13 +253,14 @@ The references are to the [R code](https://github.com/Chair-Geolearning/MSTWeath
 - The covariance is the form of the R code rather than the printed form of the paper (see [above](#The-latent-Gaussian-field)).
 - The cross-covariances are symmetric: ``C_{ij}(h, u) = C_{ji}(h, u)``.
 - The estimation is stepwise by default (`schedule = :joint` fits all the parameters in one step), on a sampled design of pairs.
-- The simulation is the regime-switching autoregression, with the variance after a switch of (a).
+- The simulation is the regime-switching autoregression.
 
 ### Decisions taken during the port
 
 - **``\Phi_2``**: Genz's quadrature is the default of MSTWeatherGen (`bivariate_cdf = :genz`); Tsay and Ke's approximation stays the default of the conditional rain field, whose results are unchanged.
 - **k-means restarts**: `SampledPairs(nstart = 10)` runs the k-means of the centres from 10 starts and keeps the best, as R's `kmeans(nstart)` can.
 - **The label path in simulation**: drawn from the transitions, or imposed with `given = (regime = z,)`; the transitions are only needed to draw new paths.
+- **The changes of cell**: the state of the last ``M`` days is moved by the optimal transport map at each change of label, season level or node, where the paper carries it over; every day then has the law of its cell (see [Changes of cell](#Changes-of-cell)).
 - **The pooling of dry cells** extends to the zero-inflated `Parametric` margins, which the R package does not have: the same rule, on the (label, site) cells of the fit. Its thresholds and a largest distance are options (`pool = NearestSites(…)`), and it can be turned off (`pool = nothing`).
 - **The shrinkage of the `Parametric` fits** toward the fit of their site over all labels (`shrinkage`) is not in the R package.
 - **`Window(L)`** counts the transitions across the season boundaries, and a (label, season level) cell without days takes the fit of the label over the year, as the margins do.
@@ -274,7 +305,7 @@ The factors are built once per (label, node) cell that the transitions can visit
 \frac{(M + 1)(M + 2)}{2}\, (pD)^2 \times 8 \text{ bytes}
 ```
 
-per cell. At the size of the vignette (``p = 3``, ``D = 108``, ``M = 1``) a cell takes 2.4 MiB, and the 16 cells of 4 labels and 4 seasons 38 MiB. `show(g)` prints the memory of the factors.
+per cell, and a map of a change of cell ``(M p D)^2 \times 8`` bytes per ordered pair of cells that a path can reach (none when the two laws are equal). At the size of the vignette (``p = 3``, ``D = 108``, ``M = 1``) a cell takes 2.4 MiB and a map 0.8 MiB: the 16 cells of 4 labels and 4 seasons take 38 MiB, and their 112 maps 90 MiB. `show(g)` prints the memory of the factors and the maps.
 
 ## References
 

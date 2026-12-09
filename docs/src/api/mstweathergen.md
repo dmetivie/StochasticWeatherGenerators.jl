@@ -49,6 +49,7 @@ LatentFactors
 latent_factors
 visited_labels
 simulate_latent!
+transport_map
 factor_bytes
 ```
 

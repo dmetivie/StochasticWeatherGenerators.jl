@@ -32,7 +32,7 @@ public AbstractMargin, LabelPath, Labels, labels, smooth_parts, WeatherTypes, tr
     fitted_regimes, FittedMargin, EmpiricalTables, empirical_tables, ParametricCurves, Standardization, fit_margins,
     fit_margin, fit_standardization, latent_field, from_latent!, from_latent, covariance_settings, covariance_spec,
     CovarianceFit, fit_covariance, parameters_at, structure, LatentFactors, latent_factors, visited_labels,
-    simulate_latent!, factor_bytes, MSTParams, MarginLaw, covariance, marginal, parameters
+    simulate_latent!, transport_map, factor_bytes, MSTParams, MarginLaw, covariance, marginal, parameters
 
 include("types.jl")
 include("labels.jl")

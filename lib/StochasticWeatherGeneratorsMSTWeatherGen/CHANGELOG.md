@@ -30,7 +30,7 @@
   field by a vector autoregression of order `order` on the factors of each (label, node) cell that the labels can
   visit (`latent_factors`, `LatentFactors`, `visited_labels`, `simulate_latent!`), built once and shared by the members;
   the nodes are the levels of an indicator season, else `nodes` evenly spaced period indices. The first `order` days
-  come from the stationary law of the first cell, and the field carries on across changes of label or node. The output
+  come from the stationary law of the first cell. The output
   does not depend on the number of threads; `show(g)` prints the memory of the factors. MSTWeatherGen does not use
   `past`, as data or as a date (an `ArgumentError`): its first day is drawn from its law on day 1, and it declares
   `given_without_past`.
@@ -82,6 +82,11 @@
   `lower`, with their thresholds Φ⁻¹(p₀), and the inverse, which allocates nothing per day.
 
 ### Changed from the R package
+- At each change of cell (label, season level or node), the state of the last `order` days is moved by the optimal
+  transport map between the stationary laws of the two cells (`transport_map`, cached per reachable pair of cells in
+  `LatentFactors.maps`, counted by `factor_bytes` and `show`), so every day has the law of its cell. The paper carries
+  the state over, which gives the first day of a cell the covariance C_k(0) + W_k (C_k′(0) - C_k(0)) W_kᵀ: about 500
+  instead of 1 for the latent rain of Marseille in summer, and three times the observed summer rain there.
 - The tails of `Empirical` hold the mass of the atom: above the largest value, P(Y > y) = (1 - p₀)(1 - F(y)), where
   the R package left out p₀ and made the cdf jump at the data's ends.
 - The logistic tails are fitted to the plotting positions, which always have a solution, and below the smallest value the

@@ -1,5 +1,6 @@
 # The simulation: the label path, the latent field by a regime-switching vector autoregression of order M on the
-# factors of the (label, node) cells, then the margins.
+# factors of the (label, node) cells, with the state of the last M days transported at each change of cell, then the
+# margins.
 
 """
     LatentFactors
@@ -7,9 +8,11 @@
 The factors of the vector autoregression of the latent field, per (label, node) cell that the labels can visit.
 
 `node[t]` is the node of period index `t` and `nodes[ν]` the period index where the covariance of node `ν` is taken;
-`cell[k, ν]` is the index in `factors` of the cell of label `k` and node `ν` (0 when it is never visited); and
+`cell[k, ν]` is the index in `factors` of the cell of label `k` and node `ν` (0 when it is never visited);
 `factors[c][m + 1] = (W, L)` holds the regression `W` of a day on its `m` previous days (the most recent first) and a
-factor `L` with `L Lᵀ` its residual covariance, for `m = 0, …, order`.
+factor `L` with `L Lᵀ` its residual covariance, for `m = 0, …, order`; and `maps[(a, b)]` is the
+[`transport_map`](@ref) of the state of the last `order` days from the stationary law of cell `a` to that of cell `b`,
+for each change of cell that a simulated path can make (an empty matrix when the two laws are equal).
 """
 struct LatentFactors
     order::Int
@@ -17,14 +20,16 @@ struct LatentFactors
     node::Vector{Int}
     cell::Matrix{Int}
     factors::Vector{Vector{Tuple{Matrix{Float64},Matrix{Float64}}}}
+    maps::Dict{Tuple{Int,Int},Matrix{Float64}}
 end
 
 """
     factor_bytes(F::LatentFactors) -> Int
 
-Return the memory of the cached factors, in bytes.
+Return the memory of the cached factors and maps, in bytes.
 """
-factor_bytes(F::LatentFactors) = sum((sizeof(W) + sizeof(L) for f in F.factors for (W, L) in f); init = 0)
+factor_bytes(F::LatentFactors) = sum((sizeof(W) + sizeof(L) for f in F.factors for (W, L) in f); init = 0) +
+                                 sum((sizeof(A) for A in values(F.maps)); init = 0)
 
 # the nodes of a season: the levels of an indicator or constant season (the first period index of each), else `n`
 # evenly spaced period indices, each period index taking its nearest node on the cyclic calendar
@@ -39,8 +44,10 @@ function _nodes(season, n::Integer)
     return τ, [argmin(j -> _cyclic_distance(t, τ[j]), 1:n) for t in 1:366]
 end
 
-# the period indices of the day before a day of period index t: 29 February (60) is skipped by the years without it
+# the period indices of the day before and the day after a day of period index t: 29 February (60) is skipped by the
+# years without it
 _previous(t) = t == 1 ? (366,) : t == 61 ? (60, 59) : (t - 1,)
+_next(t) = t == 366 ? (1,) : t == 59 ? (60, 61) : (t + 1,)
 
 """
     visited_labels(R::FittedRegimes) -> BitMatrix
@@ -75,11 +82,93 @@ function _lower_factor(Σ::AbstractMatrix)
     return E.vectors * Diagonal(sqrt.(max.(E.values, 0.0)))
 end
 
+# the floor of the eigenvalues of Γ_old in `transport_map`, relative to the largest one
+const EIGEN_FLOOR = 1e-10
+
+# Γ^{1/2} and Γ^{-1/2} of the symmetric positive semidefinite Γ, its eigenvalues floored at EIGEN_FLOOR times the largest
+function _sqrt_pair(Γ::AbstractMatrix)
+    E = eigen(Symmetric(Matrix{Float64}(Γ)))
+    λ = max.(E.values, EIGEN_FLOOR * max(maximum(E.values), floatmin(Float64)))
+    V = E.vectors
+    return V * Diagonal(sqrt.(λ)) * V', V * Diagonal(1 ./ sqrt.(λ)) * V'
+end
+
+"""
+    transport_map(Γold, Γnew) -> Matrix
+
+Return the optimal transport map `A` from N(0, `Γold`) to N(0, `Γnew`): `A Γold A = Γnew`, with `A` symmetric
+positive semidefinite.
+
+`A = Γold^{-1/2} (Γold^{1/2} Γnew Γold^{1/2})^{1/2} Γold^{-1/2}`, the eigenvalues of `Γold` floored at `1e-10` times
+the largest one, so that `A` maps the law with the floored `Γold` exactly.
+"""
+function transport_map(Γo::AbstractMatrix, Γn::AbstractMatrix)
+    size(Γo) == size(Γn) && size(Γo, 1) == size(Γo, 2) ||
+        throw(DimensionMismatch("the covariances are $(join(size(Γo), "×")) and $(join(size(Γn), "×"))"))
+    return _transport(_sqrt_pair(Γo), Matrix{Float64}(Γn))
+end
+
+# the covariance of `order` consecutive days of a cell, the most recent first, from its lag covariances C(0), C(1), …
+function _stacked_covariance(C::AbstractVector{<:AbstractMatrix}, order::Integer)
+    d = size(C[1], 1)
+    Γ = zeros(order * d, order * d)
+    for i in 1:order, j in 1:order
+        Γ[(i-1)*d+1:i*d, (j-1)*d+1:j*d] = C[abs(i - j)+1]
+    end
+    return (Γ + Γ') / 2
+end
+
+# the maps of the changes of cell `pairs`, from the stacked covariances `Γ` of the cells: empty for equal laws
+function _maps(pairs, Γ)
+    olds = unique(first.(pairs))
+    roots = Dict(a => _sqrt_pair(Γ[a]) for a in olds)
+    out = Vector{Matrix{Float64}}(undef, length(pairs))
+    Threads.@threads for i in eachindex(pairs)
+        a, b = pairs[i]
+        out[i] = Γ[a] == Γ[b] ? zeros(0, 0) : _transport(roots[a], Γ[b])
+    end
+    return Dict(zip(pairs, out))
+end
+
+function _transport((R, Ri), Γn)
+    E = eigen(Symmetric(R * Γn * R))
+    A = Ri * (E.vectors * Diagonal(sqrt.(max.(E.values, 0.0))) * E.vectors') * Ri
+    return (A + A') / 2
+end
+
+# the ordered pairs of distinct cells between which a path that follows the transitions moves the state of the last
+# `order` days: the cells of two consecutive days, and the cell of the first day with the cell `order` days later (the
+# first `order` days follow the law of the first cell)
+function _reachable_pairs(R, reach::BitMatrix, cell::Matrix{Int}, node::Vector{Int}, order::Int)
+    K = R.K
+    pairs = Set{Tuple{Int,Int}}()
+    for t in 1:366, s in _previous(t), j in 1:K, k in 1:K
+        (reach[j, s] && reach[k, t] && R.A[j, k, s] > 0) || continue
+        a, b = cell[j, node[s]], cell[k, node[t]]
+        a != b && a > 0 && b > 0 && push!(pairs, (a, b))
+    end
+    order >= 2 || return sort!(collect(pairs))
+    for t1 in 1:366, k1 in 1:K
+        R.clim[k1, t1] > 0 || continue
+        a = cell[k1, node[t1]]
+        front = Set([(k1, t1)])
+        for _ in 1:order
+            front = Set((k, u) for (j, t) in front for u in _next(t) for k in 1:K if R.A[j, k, t] > 0)
+        end
+        for (k, u) in front
+            b = cell[k, node[u]]
+            a != b && a > 0 && b > 0 && push!(pairs, (a, b))
+        end
+    end
+    return sort!(collect(pairs))
+end
+
 """
     latent_factors(c::CovarianceFit, R::FittedRegimes, distances, order, nodes) -> LatentFactors
 
 Build the factors of the vector autoregression of order `order` of the latent field for each (label, node) cell that
-the labels of `R` can visit, from the covariance `c` at the period index of the node.
+the labels of `R` can visit, from the covariance `c` at the period index of the node, and the transport maps of the
+changes of cell that they can make.
 """
 function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::Integer, nodes::Integer)
     τ, node = _nodes(c.season, nodes)
@@ -92,47 +181,83 @@ function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::I
     end
     todo = [(k, ν) for ν in 1:nn for k in 1:K if cell[k, ν] == 1]
     factors = Vector{Vector{Tuple{Matrix{Float64},Matrix{Float64}}}}(undef, length(todo))
+    Γ = Vector{Matrix{Float64}}(undef, length(todo))
     h = Matrix{Float64}(distances)
     Threads.@threads for i in eachindex(todo)
         k, ν = todo[i]
-        factors[i] = _cell_factors(c, k, τ[ν], h, order)
+        factors[i], Γ[i] = _cell_factors(c, k, τ[ν], h, order)
     end
     for (i, (k, ν)) in enumerate(todo)
         cell[k, ν] = i
     end
-    return LatentFactors(Int(order), τ, node, cell, factors)
+    maps = _maps(_reachable_pairs(R, reach, cell, node, Int(order)), Γ)
+    return LatentFactors(Int(order), τ, node, cell, factors, maps)
 end
 
-# the regressions of label k at period index t on 0, …, order previous days, with the factors of their residuals
+# the regressions of label k at period index t on 0, …, order previous days, with the factors of their residuals, and
+# the covariance of `order` consecutive days
 function _cell_factors(c::CovarianceFit, k, t, h, order)
-    regs = ST._regressions(ST.lag_covariances(structure(c, k, t), h, order))
-    return [(W, _lower_factor(Σ)) for (W, Σ) in regs]
+    C = ST.lag_covariances(structure(c, k, t), h, order)
+    return [(W, _lower_factor(Σ)) for (W, Σ) in ST._regressions(C)], _stacked_covariance(C, order)
 end
 
-# F with the cells that the labels z at the period indices t visit and F lacks (a given label path may go where the
-# transitions never do), built for this path only: F itself is not changed
+# the changes of cell of the labels z at the period indices t: the cell of the first day holds for the first `order`
+# days, then each day whose cell differs from the current one
+function _path_pairs(F::LatentFactors, z, t)
+    pairs = Tuple{Int,Int}[]
+    isempty(z) && return pairs
+    cur = F.cell[z[1], F.node[t[1]]]
+    for n in F.order+1:length(z)
+        c = F.cell[z[n], F.node[t[n]]]
+        c == cur && continue
+        push!(pairs, (cur, c))
+        cur = c
+    end
+    return pairs
+end
+
+# F with the cells and the maps of the changes of cell that the labels z at the period indices t need and F lacks (a
+# given label path may go where the transitions never do), built for this path only: F itself is not changed
 function _with_cells(F::LatentFactors, c::CovarianceFit, h, z, t)
     absent(n) = F.cell[z[n], F.node[t[n]]] == 0
-    any(absent, eachindex(z)) || return F
-    cell, factors = copy(F.cell), copy(F.factors)
-    for n in eachindex(z)
-        k, ν = z[n], F.node[t[n]]
-        cell[k, ν] == 0 || continue
-        push!(factors, _cell_factors(c, k, F.nodes[ν], h, F.order))
-        cell[k, ν] = length(factors)
+    if any(absent, eachindex(z))
+        cell, factors = copy(F.cell), copy(F.factors)
+        for n in eachindex(z)
+            k, ν = z[n], F.node[t[n]]
+            cell[k, ν] == 0 || continue
+            push!(factors, first(_cell_factors(c, k, F.nodes[ν], h, F.order)))
+            cell[k, ν] = length(factors)
+        end
+        F = LatentFactors(F.order, F.nodes, F.node, cell, factors, F.maps)
     end
-    return LatentFactors(F.order, F.nodes, F.node, cell, factors)
+    missing_pairs = unique!(filter(p -> !haskey(F.maps, p), _path_pairs(F, z, t)))
+    isempty(missing_pairs) && return F
+    cells = unique!(vcat(first.(missing_pairs), last.(missing_pairs)))
+    Γ = Dict(map(cells) do i
+        k, ν = Tuple(findfirst(==(i), F.cell))
+        i => _stacked_covariance(ST.lag_covariances(structure(c, k, F.nodes[ν]), h, F.order), F.order)
+    end)
+    return LatentFactors(F.order, F.nodes, F.node, F.cell, F.factors, merge(F.maps, _maps(missing_pairs, Γ)))
 end
 
-# one day x = Σⱼ Wⱼ Z[:, n - j] + L ε over the m previous days
-function _draw_day!(rng, x, W, L, Z, n, m, ε)
+# one day x = Σⱼ Wⱼ S[:, j] + L ε over the m previous days, S[:, j] the state of the day j days back
+function _draw_day!(rng, x, W, L, S, m, ε)
     Random.randn!(rng, ε)
     mul!(x, L, ε)
     d = length(x)
     for j in 1:m
-        mul!(x, view(W, :, (j-1)*d+1:j*d), view(Z, :, n - j), 1.0, 1.0)
+        mul!(x, view(W, :, (j-1)*d+1:j*d), view(S, :, j), 1.0, 1.0)
     end
     return x
+end
+
+# the state S of the last days after the day x: each column moves one day back
+function _push_day!(S, x)
+    for j in size(S, 2):-1:2
+        copyto!(view(S, :, j), view(S, :, j - 1))
+    end
+    size(S, 2) >= 1 && copyto!(view(S, :, 1), x)
+    return S
 end
 
 """
@@ -140,6 +265,9 @@ end
 
 Fill the latent field `Z` ((p·D)×N) of the labels `z` at the period indices `t`: the first `order` days from the
 stationary law of the cell of the first day, then each day from its `order` previous days by the factors of its cell.
+
+At each change of cell, the state of the last `order` days is first moved by the [`transport_map`](@ref) of the two
+cells, so that it follows the stationary law of the new cell; `Z` keeps the days as drawn.
 """
 function simulate_latent!(rng::AbstractRNG, Z::AbstractMatrix{Float64}, F::LatentFactors, z::AbstractVector{<:Integer},
         t::AbstractVector{<:Integer})
@@ -149,15 +277,32 @@ function simulate_latent!(rng::AbstractRNG, Z::AbstractMatrix{Float64}, F::Laten
     cellof(n) = (c = F.cell[z[n], F.node[t[n]]];
         c == 0 ? throw(ArgumentError("label $(z[n]) at period index $(t[n]) has no factors: its cell is never visited " *
                                      "by the transitions")) : c)
-    ε = Vector{Float64}(undef, size(Z, 1))
-    start = F.factors[cellof(1)]
+    d = size(Z, 1)
+    ε = Vector{Float64}(undef, d)
+    S = Matrix{Float64}(undef, d, M)
+    s = Vector{Float64}(undef, d * M)
+    cur = cellof(1)
+    start = F.factors[cur]
     for n in 1:min(M, N)
         W, L = start[n]
-        _draw_day!(rng, view(Z, :, n), W, L, Z, n, n - 1, ε)
+        _draw_day!(rng, view(Z, :, n), W, L, S, n - 1, ε)
+        _push_day!(S, view(Z, :, n))
     end
     for n in M+1:N
-        W, L = F.factors[cellof(n)][M+1]
-        _draw_day!(rng, view(Z, :, n), W, L, Z, n, M, ε)
+        c = cellof(n)
+        if c != cur
+            A = get(F.maps, (cur, c), nothing)
+            A === nothing && throw(ArgumentError("the change from cell $cur to cell $c on day $n has no transport map " *
+                                                 "in these factors"))
+            if !isempty(A)
+                mul!(s, A, vec(S))
+                copyto!(S, s)
+            end
+            cur = c
+        end
+        W, L = F.factors[c][M+1]
+        _draw_day!(rng, view(Z, :, n), W, L, S, M, ε)
+        _push_day!(S, view(Z, :, n))
     end
     return Z
 end
@@ -202,6 +347,6 @@ end
 function Base.show(io::IO, ::MIME"text/plain", g::_MSTFit)
     invoke(show, Tuple{IO,MIME"text/plain",SWGC.FittedGenerator}, io, MIME"text/plain"(), g)
     F = SWGC.params(g).factors
-    print(io, "\n  latent factors: ", length(F.factors), " (label, node) cells of order ", F.order, ", ",
-        round(factor_bytes(F) / 2^20; digits = 2), " MiB")
+    print(io, "\n  latent factors: ", length(F.factors), " (label, node) cells of order ", F.order, " and ",
+        length(F.maps), " maps of the changes of cell, ", round(factor_bytes(F) / 2^20; digits = 2), " MiB")
 end
