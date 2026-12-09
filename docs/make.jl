@@ -9,6 +9,7 @@ import StochasticWeatherGeneratorsBlocks
 import StochasticWeatherGeneratorsRegimeHMM
 import StochasticWeatherGeneratorsSpaceTime
 import StochasticWeatherGeneratorsWGEN
+import StochasticWeatherGeneratorsMSTWeatherGen
 
 # JLD reconstructs types saved in .jld files by `eval`-ing their fully qualified
 # name in `Main`. Documenter runs @example blocks in sandbox baremodules, so the
@@ -46,25 +47,39 @@ catch
 end
 links = InterLinks("SmoothPeriodicStatsModels" => "$spsm_docs/$spsm_version/")
 
-# `SWG_DOCS_FAST=true` builds the site without the tutorials, to check the other pages.
+# `SWG_DOCS_FAST=true` builds the site without the tutorials that run, to check the other pages.
 FAST = get(ENV, "SWG_DOCS_FAST", "false") == "true"
 
-# The tutorials are the scripts of `examples/v2`. Literate turns them into pages that Documenter executes.
+# The tutorials are the scripts of `examples/v2`. Literate turns them into pages that Documenter executes, except the
+# scripts of `NOT_RUN`, too long for the build, whose code is shown in plain `julia` fences. `FAST` keeps only those.
+# A script of `NOT_RUN` uses `#src` rather than `#hide`, which only `@example` blocks hide.
 examples_jl_path = joinpath(dirname(@__DIR__), "examples", "v2")
 examples_md_path = joinpath(@__DIR__, "src", "examples")
 mkpath(examples_md_path)
+NOT_RUN = ["tuto_mstweathergen.jl"]
 
 for file in readdir(examples_md_path)
     endswith(file, ".md") && rm(joinpath(examples_md_path, file))
 end
 
-if !FAST
-    for file in readdir(examples_jl_path)
-        if startswith(file, "tuto") && endswith(file, ".jl")
-            Literate.markdown(joinpath(examples_jl_path, file), examples_md_path, mdstrings=true)
-        end
+for file in readdir(examples_jl_path)
+    (startswith(file, "tuto") && endswith(file, ".jl")) || continue
+    if file in NOT_RUN
+        Literate.markdown(joinpath(examples_jl_path, file), examples_md_path, mdstrings=true, codefence="````julia" => "````")
+    elseif !FAST
+        Literate.markdown(joinpath(examples_jl_path, file), examples_md_path, mdstrings=true)
     end
 end
+
+tutorials = [
+    "Multisite rainfall (HMM)" => joinpath("examples", "tuto_paper.md"),
+    "Multisite rainfall (HMM + gaussian)" => joinpath("examples", "tuto_paper_HMMspatial.md"),
+    "Multisite rainfall (spatial HMM + rain field)" => joinpath("examples", "tuto_paper_rain_field.md"),
+    "Multivariate SWG: application to a crop model" => joinpath("examples", "tuto_add_station_variable.md"),
+    "Several variables in space and time (MSTWeatherGen)" => joinpath("examples", "tuto_mstweathergen.md"),
+]
+# FAST lists only the tutorials it renders; links to the others stay unresolved
+FAST && filter!(t -> replace(basename(last(t)), ".md" => ".jl") in NOT_RUN, tutorials)
 
 pages = [
     "Home" => "index.md",
@@ -72,15 +87,11 @@ pages = [
     "Models" => [
         "Rainfall and regimes" => joinpath("models", "rain.md"),
         "Temperature and other variables" => joinpath("models", "others.md"),
+        "Several variables in space and time (MSTWeatherGen)" => joinpath("models", "mstweathergen.md"),
     ],
     "Penalized fits" => "additional_loss.md",
     "Weather data" => "data.md",
-    "Tutorials" => [
-        "Multisite rainfall (HMM)" => joinpath("examples", "tuto_paper.md"),
-        "Multisite rainfall (HMM + gaussian)" => joinpath("examples", "tuto_paper_HMMspatial.md"),
-        "Multisite rainfall (spatial HMM + rain field)" => joinpath("examples", "tuto_paper_rain_field.md"),
-        "Multivariate SWG: application to a crop model" => joinpath("examples", "tuto_add_station_variable.md"),
-    ],
+    "Tutorials" => tutorials,
     "Migration from version 1" => "migration.md",
     "API" => [
         "Umbrella: data, plots, helpers" => joinpath("api", "umbrella.md"),
@@ -89,11 +100,11 @@ pages = [
         "RegimeHMM" => joinpath("api", "regimehmm.md"),
         "WGEN" => joinpath("api", "wgen.md"),
         "SpaceTime" => joinpath("api", "spacetime.md"),
+        "MSTWeatherGen" => joinpath("api", "mstweathergen.md"),
     ],
     "Other SWG packages" => "other_pkg.md",
     "Design" => "design.md",
 ]
-FAST && filter!(page -> first(page) != "Tutorials", pages) # the tutorials are the targets of cross references
 
 fmt = Documenter.HTML(
     prettyurls=true,
@@ -115,6 +126,7 @@ fmt = Documenter.HTML(
         StochasticWeatherGeneratorsRegimeHMM,
         StochasticWeatherGeneratorsSpaceTime,
         StochasticWeatherGeneratorsWGEN,
+        StochasticWeatherGeneratorsMSTWeatherGen,
     ],
     checkdocs=:public,
     warnonly=FAST ? [:cross_references] : false,
