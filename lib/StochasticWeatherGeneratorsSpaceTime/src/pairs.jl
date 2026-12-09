@@ -22,22 +22,23 @@ end
 AllPairs(; maxdist=2 // 3) = AllPairs(_check_maxdist(maxdist))
 
 """
-    SampledPairs(; ncenters = 15, npartners = 15, scale = 100.0)
+    SampledPairs(; ncenters = 15, npartners = 15, scale = 100.0, nstart = 10)
 
 The pair design of MSTWeatherGen: `ncenters` centres spread over the sites, each paired with `npartners` sites drawn near it.
 
 The centres are the sites nearest to the k-means centroids of the site coordinates, or all the sites when there are at
-most `ncenters`. The partners of a centre are drawn without replacement, a site at `h` km with the weight
-`1 / ((h / scale)² + 1)`.
+most `ncenters`; the k-means runs from `nstart` starts and keeps the one with the smallest within-cluster sum of squares.
+The partners of a centre are drawn without replacement, a site at `h` km with the weight `1 / ((h / scale)² + 1)`.
 """
 struct SampledPairs
     ncenters::Int
     npartners::Int
     scale::Float64
-    SampledPairs(ncenters::Int, npartners::Int, scale::Float64) = new(ncenters, npartners, scale)
+    nstart::Int
+    SampledPairs(ncenters::Int, npartners::Int, scale::Float64, nstart::Int) = new(ncenters, npartners, scale, nstart)
 end
-SampledPairs(; ncenters=15, npartners=15, scale=100.0) = SampledPairs(_check_count("ncenters", ncenters, 1),
-    _check_count("npartners", npartners, 1), _check_positive("scale", scale))
+SampledPairs(; ncenters=15, npartners=15, scale=100.0, nstart=10) = SampledPairs(_check_count("ncenters", ncenters, 1),
+    _check_count("npartners", npartners, 1), _check_positive("scale", scale), _check_count("nstart", nstart, 1))
 
 const _PairDesign = Union{AllPairs,SampledPairs}
 
@@ -67,7 +68,7 @@ function site_pairs(design::SampledPairs, distances::AbstractMatrix; coords=noth
     else
         coords === nothing && throw(ArgumentError("SampledPairs places its centres from the site coordinates: give `coords`"))
         length(coords) == D || throw(ArgumentError("coords has $(length(coords)) sites but distances has $D"))
-        centers = _kmeans_centers(rng, _planar(coords, crs), design.ncenters)
+        centers = _kmeans_centers(rng, _planar(coords, crs), design.ncenters; nstart=design.nstart)
     end
     unordered = Set{Tuple{Int,Int}}()
     for s in centers, t in _draw_partners(rng, distances, s, m, design.scale)
@@ -120,8 +121,19 @@ function _draw_partners(rng, distances, s, m, scale)
     return partners
 end
 
-# the sites nearest to the centroids of `k` clusters of the columns of `X`: Lloyd's algorithm from a k-means++ start
-function _kmeans_centers(rng, X::AbstractMatrix{Float64}, k::Integer; maxiters=100)
+# the sites nearest to the centroids of `k` clusters of the columns of `X`: Lloyd's algorithm from `nstart` k-means++ starts
+# drawn in turn from `rng`, keeping the first of those with the smallest within-cluster sum of squares (R's `kmeans`)
+function _kmeans_centers(rng, X::AbstractMatrix{Float64}, k::Integer; maxiters=100, nstart=1)
+    wss, centers = _kmeans_once(rng, X, k, maxiters)
+    for _ in 2:nstart
+        w, c = _kmeans_once(rng, X, k, maxiters)
+        w < wss && ((wss, centers) = (w, c))
+    end
+    return centers
+end
+
+# one start of `_kmeans_centers`: the within-cluster sum of squares and the centres
+function _kmeans_once(rng, X::AbstractMatrix{Float64}, k::Integer, maxiters)
     D = size(X, 2)
     centroids = zeros(2, k)
     d²(s, c) = (X[1, s] - centroids[1, c])^2 + (X[2, s] - centroids[2, c])^2
@@ -147,8 +159,9 @@ function _kmeans_centers(rng, X::AbstractMatrix{Float64}, k::Integer; maxiters=1
             isempty(members) || (centroids[:, c] = sum(X[:, members]; dims=2) / length(members))
         end
     end
+    wss = sum(s -> d²(s, cluster[s]), 1:D)
     centers = [argmin(s -> d²(s, c), findall(==(c), cluster)) for c in 1:k if c in cluster]
-    return sort!(centers)
+    return wss, sort!(centers)
 end
 
 """

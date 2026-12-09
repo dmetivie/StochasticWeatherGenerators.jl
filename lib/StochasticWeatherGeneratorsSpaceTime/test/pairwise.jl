@@ -88,7 +88,12 @@ function mv_threads_probe()
     ℓg(v) = ℓ(v; bivariate_cdf = :genz)
     v = collect(values(θ))
     bits(x) = string(reinterpret(UInt64, Float64(x)); base = 16)
-    return join([bits(ℓ(v)); bits.(ForwardDiff.gradient(ℓ, v)); bits(ℓg(v)); bits.(ForwardDiff.gradient(ℓg, v))], ";")
+    # the pairs drawn by SampledPairs, its k-means from 10 starts
+    xy = [(37.0 * i % 300.0, 53.0 * i % 200.0) for i in 1:30]
+    hxy = [hypot(p[1] - q[1], p[2] - q[2]) for p in xy, q in xy]
+    sampled = ST.site_pairs(SampledPairs(ncenters = 5, npartners = 4), hxy; coords = xy, crs = :projected, rng = Xoshiro(3))
+    return join([bits(ℓ(v)); bits.(ForwardDiff.gradient(ℓ, v)); bits(ℓg(v)); bits.(ForwardDiff.gradient(ℓg, v));
+        repr(sampled)], ";")
 end
 """
 include_string(@__MODULE__, MV_THREADS_PROBE)
@@ -367,15 +372,15 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         pairs_u0, pairs_u = ST.site_pairs(design, h; coords, rng = Xoshiro(5))
         @test (pairs_u0, pairs_u) == ST.site_pairs(design, h; coords, rng = Xoshiro(5))
         @test issorted(pairs_u0) && allunique(pairs_u0) && all(((s, t, d),) -> s < t && d == h[s, t], pairs_u0)
-        centers = ST._kmeans_centers(Xoshiro(5), ST._planar(coords, :lonlat), 3)
-        @test length(centers) == 3 && allunique(centers)
+        centers = ST._kmeans_centers(Xoshiro(5), ST._planar(coords, :lonlat), 3; nstart = design.nstart)
+        @test length(centers) == 3 && allunique(centers) && design.nstart == 10
         @test all(count(((s, t, _),) -> s == x || t == x, pairs_u0) >= 2 for x in centers)
         sites = sort!(unique!([centers; first.(pairs_u0); getindex.(pairs_u0, 2)]))
         @test pairs_u == sort!([pairs_u0; [(t, s, d) for (s, t, d) in pairs_u0]; [(s, s, 0.0) for s in sites]])
         # more partners than sites: all the others, drawing only the centres
         pairs_u0, _ = ST.site_pairs(SampledPairs(ncenters = 2, npartners = 30), h; coords, rng = Xoshiro(6))
         @test all(x -> count(((s, t, _),) -> s == x || t == x, pairs_u0) == 8,
-            ST._kmeans_centers(Xoshiro(6), ST._planar(coords, :lonlat), 2))
+            ST._kmeans_centers(Xoshiro(6), ST._planar(coords, :lonlat), 2; nstart = 10))
         # one site
         @test ST.site_pairs(SampledPairs(), zeros(1, 1)) == ST.site_pairs(AllPairs(), zeros(1, 1)) ==
               (Tuple{Int,Int,Float64}[], [(1, 1, 0.0)])
@@ -404,6 +409,22 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         pairs_u0, _ = ST.site_pairs(SampledPairs(ncenters = 3, npartners = 4, scale = 10.0), hxy; coords = xy,
             crs = :projected, rng = Xoshiro(8))
         @test Set(pairs_u0) ⊇ Set((s, t, hxy[s, t]) for s in (1, 6, 11) for t in s+1:s+4)
+        # `nstart` starts, the one with the smallest within-cluster sum of squares kept: 10 find the three clusters from every
+        # generator, Xoshiro(3) included, and one is the single start above
+        Pxy = ST._planar(xy, :projected)
+        @test all(seed -> ST._kmeans_centers(Xoshiro(seed), Pxy, 3; nstart = 10) == [1, 6, 11], 1:50)
+        @test [ST._kmeans_centers(Xoshiro(seed), Pxy, 3; nstart = 1) for seed in 1:50] == found
+        @test ST._kmeans_centers(Xoshiro(3), Pxy, 3; nstart = 2) == [1, 6, 11]   # the second start draws the three clusters
+        # the starts are drawn in turn from the generator, before the partners: the centres pair with all the others
+        centres(design, seed) = (pairs_u0 = first(ST.site_pairs(design, hxy; coords = xy, crs = :projected, rng = Xoshiro(seed)));
+            [x for x in 1:15 if count(((s, t, _),) -> s == x || t == x, pairs_u0) == 14])
+        @test centres(SampledPairs(ncenters = 3, npartners = 14), 3) == [1, 6, 11]
+        @test centres(SampledPairs(ncenters = 3, npartners = 14, nstart = 1), 3) == [2, 11, 14]
+        rng = Xoshiro(3)
+        @test ST._kmeans_centers(rng, Pxy, 3; nstart = 10) == [1, 6, 11] && rand(rng) != rand(Xoshiro(3))
+        # k-means with more centres than clusters, and of identical sites
+        @test length(ST._kmeans_centers(Xoshiro(4), Pxy, 15; nstart = 3)) == 15
+        @test ST._kmeans_centers(Xoshiro(4), zeros(2, 5), 2; nstart = 4) == [1]
         # the equirectangular projection keeps the distances of a 300 km box to within 3%
         P = ST._planar(coords, :lonlat)
         @test all(isapprox(hypot(P[1, i] - P[1, j], P[2, i] - P[2, j]), h[i, j]; rtol = 3e-2) for i in 1:9, j in 1:9 if i != j)
@@ -415,7 +436,8 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         @test_throws ArgumentError ST.site_pairs(design, h; coords, crs = :utm, rng = Xoshiro(1))
         @test_throws ArgumentError ST.site_pairs(design, h; coords = [(NaN, 45.0); coords[2:end]], rng = Xoshiro(1))
         @test_throws ArgumentError ST.site_pairs(design, h[:, 1:3]; coords, rng = Xoshiro(1))
-        for bad in ((ncenters = 0,), (npartners = 0,), (ncenters = 2.0,), (scale = 0.0,), (scale = -1.0,), (scale = Inf,))
+        for bad in ((ncenters = 0,), (npartners = 0,), (ncenters = 2.0,), (scale = 0.0,), (scale = -1.0,), (scale = Inf,),
+            (nstart = 0,), (nstart = -1,), (nstart = 2.0,), (nstart = true,), (nstart = nothing,))
             @test_throws ArgumentError SampledPairs(; bad...)
         end
         for bad in (0, -0.5, Inf, true, 1 // 0)
@@ -459,7 +481,8 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
     @testset "printing" begin
         for (d, s) in ((AllPairs(), "AllPairs()"), (AllPairs(maxdist = 1 // 2), "AllPairs(maxdist = 1//2)"),
             (AllPairs(maxdist = 0.4), "AllPairs(maxdist = 0.4)"), (SampledPairs(), "SampledPairs()"),
-            (SampledPairs(ncenters = 4, scale = 50), "SampledPairs(ncenters = 4, scale = 50.0)"))
+            (SampledPairs(ncenters = 4, scale = 50), "SampledPairs(ncenters = 4, scale = 50.0)"),
+            (SampledPairs(nstart = 1), "SampledPairs(nstart = 1)"), (SampledPairs(nstart = 10), "SampledPairs()"))
             @test repr(d) == s && eval(Meta.parse(s)) == d
         end
         @test AllPairs(maxdist = 1 // 2) != AllPairs(maxdist = 0.5)

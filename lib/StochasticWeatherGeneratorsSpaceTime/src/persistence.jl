@@ -45,8 +45,8 @@ SWGC.from_plain(::Type{AllPairs}, fields::NamedTuple, version::VersionNumber) =
     AllPairs(; maxdist=_decode_maxdist(_saved_fields(AllPairs, fields, version).maxdist))
 
 function SWGC.from_plain(::Type{SampledPairs}, fields::NamedTuple, version::VersionNumber)
-    f = _saved_fields(SampledPairs, fields, version)
-    return SampledPairs(; ncenters=f.ncenters, npartners=f.npartners, scale=f.scale)
+    f = _saved_fields(SampledPairs, fields, version; added=(nstart=1,))
+    return SampledPairs(; ncenters=f.ncenters, npartners=f.npartners, scale=f.scale, nstart=f.nstart)
 end
 
 function SWGC.to_plain(x::ConditionalField)

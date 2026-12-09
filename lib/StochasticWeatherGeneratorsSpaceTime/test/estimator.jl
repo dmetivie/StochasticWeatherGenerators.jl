@@ -118,10 +118,22 @@ end
         @test plain_roundtrip(PairwiseCensored(pairs = AllPairs(maxdist = 1 // 2))).pairs.maxdist === 1 // 2
         @test plain_roundtrip(AllPairs(maxdist = 0.3)) === AllPairs(maxdist = 0.3) && plain_roundtrip(AllPairs()) === AllPairs()
         @test plain_roundtrip(SampledPairs(npartners = 2)) === SampledPairs(npartners = 2)
+        @test plain_roundtrip(SampledPairs(nstart = 3)) === SampledPairs(nstart = 3) && SampledPairs(nstart = 3) != SampledPairs()
+        @test hash(SampledPairs(nstart = 3)) != hash(SampledPairs())
         # a saved design with an invalid value is refused by the constructor
         tree = SWGC.to_plain(SampledPairs())
         tree["fields"]["ncenters"] = 0
         @test occursin("ncenters", message(() -> SWGC.from_plain(tree)))
+        tree = SWGC.to_plain(SampledPairs())
+        tree["fields"]["nstart"] = 0
+        @test occursin("nstart", message(() -> SWGC.from_plain(tree)))
+        # a design written before `nstart` loads with one start, also inside an estimator
+        tree = SWGC.to_plain(SampledPairs(ncenters = 4))
+        delete!(tree["fields"], "nstart")
+        @test SWGC.from_plain(tree) === SampledPairs(ncenters = 4, nstart = 1)
+        tree = JSON.parse(JSON.json(SWGC.to_plain(PairwiseCensored(pairs = SampledPairs(npartners = 3), given = :none))))
+        delete!(tree["fields"]["pairs"]["fields"], "nstart")
+        @test SWGC.from_plain(tree) == PairwiseCensored(pairs = SampledPairs(npartners = 3, nstart = 1), given = :none)
     end
 
     @testset "the files written before pair designs" begin

@@ -62,6 +62,10 @@
   `:genz`, chosen once per call so that the sum over the pairs specializes on it; and a field of `PairwiseCensored`,
   `nothing` by default for the model's choice, `:tsay_ke` for a `ConditionalField`, whose likelihood stays the codepaper's
   bit for bit. A `PairwiseCensored` saved without it loads with `nothing`.
+- `nstart`, a keyword of `SampledPairs` (default 10): the k-means that places the centres runs from `nstart` k-means++
+  starts drawn in turn from the generator and keeps the one with the smallest within-cluster sum of squares, as R's
+  `kmeans(nstart = …)`, so that two centres seldom share a cluster. A design saved without it loads with `nstart = 1`, the
+  single start of the versions without it.
 
 ### Verified against the codepaper
 The tests compare with the fixtures of `test/reference/codepaper`, produced by `david_proj` of `HMM_Spatial_codepaper`
