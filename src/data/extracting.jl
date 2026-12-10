@@ -92,7 +92,11 @@ Whether the ECA file of the station covers `date_start` to `date_end` and has at
 function isvalid_data_ECA(STAID::Integer, date_start, date_end, path::String, var::String; skipto=19, header=18, url=false, portion_valid_data=1)
     file = url ? Base.download(string(path, @sprintf("STAID%06.d.txt", STAID))) : joinpath(path, string("ECA_blend_$(lowercase(var))/$(uppercase(var))_", @sprintf("STAID%06.d.txt", STAID)))
     if isfile(file)
-        data = CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
+        data = try
+            CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
+        finally
+            url && rm(file; force=true)
+        end
         @assert 0 ≤ portion_valid_data ≤ 1
         total_time = length(date_start:Day(1):date_end)
         @subset!(data, date_start .≤ :DATE .≤ date_end)
