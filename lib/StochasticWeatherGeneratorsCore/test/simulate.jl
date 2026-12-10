@@ -22,7 +22,6 @@
         @test f32[:TX] isa Array{Float32,3} && f32[:TX] == Float32.(full[:TX][:, :, 1:3])
         @test SWGC.provenance(full).seed === UInt64(42) && SWGC.provenance(full).burnin == 365
         @test SWGC.provenance(full).generator == "SeasonalClimatology" && SWGC.provenance(full).members == 1:5
-        @test Threads.nthreads() == 1 || Threads.nthreads() >= 2   # run the suite with `-t 4` to exercise threads
     end
 
     @testset "threads do not share the burn-in buffers" begin

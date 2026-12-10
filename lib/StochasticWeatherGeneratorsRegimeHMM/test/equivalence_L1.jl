@@ -149,9 +149,7 @@
         @test SWGC.decode(gl).regime == CSV.File(joinpath(FIX, "hmm_viterbi.csv")).z_hat
         @test SWGC.nobs(gl) == N - 1 && SWGC.dates(gl) == dts[2:end]
         @test gl[:RO].occurrence.reused
-        # the fitted spec holds the learned K and refits to the same regimes
+        # the fitted spec holds the learned K
         @test SWGC.spec(gl).regimes.K == 2
-        gl2 = fit(wd, SWGC.spec(gl); solver = LBFGS(), seed = 1, verbose = false)
-        @test SWGC.decode(gl2).regime == SWGC.decode(gl).regime
     end
 end

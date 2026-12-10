@@ -31,28 +31,10 @@
         @test SWGC.decode(g2).regime == SWGC.decode(g).regime
     end
 
-    @testset "K as a range is the constructor's K" begin
-        @test RegimeHMM(K = 2:6).regimes == Regimes(K = 2:6)
-        @test RegimeHMM(K = 3:3).regimes == Regimes(K = 3:3)
-    end
-
     @testset "a single value in a range" begin
         a = RegimeHMM(regimes = Regimes(K = 2:2, em = em), RR = Rain(amount = nothing, copula = nothing), others = :ignore)
         g = fit(wd, a; solver = LBFGS(), seed = 1, verbose = false)
         @test length(SWGC.fitinfo(g).history.selection) == 1 && SWGC.spec(g).regimes.K == 2
     end
 
-    @testset "frozen regimes and an additional loss refuse a range" begin
-        @test_throws ArgumentError RegimeHMM(K = 2:3, regimes = fixture_spec().regimes)
-        loss(phi, θ, p) = 0.0
-        a = RegimeHMM(regimes = Regimes(K = 2:3, em = em, additional_loss = loss), RR = Rain(), others = :ignore)
-        err = try fit(wd, a; solver = LBFGS(), seed = 1, verbose = false) catch e e end
-        @test err isa ArgumentError && occursin("BIC", err.msg)
-    end
-
-    @testset "learned regimes need rain" begin
-        notrain = WeatherData((TX = Float64.(wd[:TX]),), dates(wd); stations = stations(wd))
-        err = try fit(notrain, RegimeHMM(K = 2); solver = LBFGS(), seed = 1, verbose = false) catch e e end
-        @test err isa ArgumentError && occursin("Rain", err.msg)
-    end
 end

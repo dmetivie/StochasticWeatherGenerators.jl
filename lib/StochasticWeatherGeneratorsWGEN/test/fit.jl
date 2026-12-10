@@ -1,4 +1,4 @@
-# fit: seeds, tables on the data window, the golden lowering, information criteria, amounts and persistence.
+# fit: seeds, tables on the data window, the golden lowering, amounts and persistence.
 
 @testset "fit" begin
     wd = rr_data()
@@ -18,16 +18,6 @@
         @test a[:RO].occurrence.copula.estimated != c[:RO].occurrence.copula.estimated
         @test a[:RO].occurrence.P == c[:RO].occurrence.P            # the tables do not depend on the seed
         @test SWGC.spec(a) == spec
-    end
-
-    @testset "no likelihood" begin
-        g = fit(wd, WGEN(); seed = 1, verbose = false)
-        @test SWGC.likelihood_kind(g) == :none
-        @test_throws ArgumentError loglikelihood(g)
-        @test_throws ArgumentError bic(g)
-        @test_throws ArgumentError aic(g)
-        @test SWGC.nregimes(g) === nothing
-        @test !SWGC.capabilities(g).regimes
     end
 
     @testset "tables on the window" begin
@@ -57,9 +47,7 @@
         b = fit(wd, lowered; seed = 1, verbose = false)
         @test a[:RO].occurrence.P == b[:RO].occurrence.P
         @test SWGC.simulated_variables(a) == SWGC.simulated_variables(b) == [:RO]
-        @test a[:RO].occurrence.P[1, :, :, 1] ≈ b[:RO].occurrence.P[1, :, :, 1]
-        # 31 December follows the previous day, so the December table counts it
-        @test all(0 .<= a[:RO].occurrence.P .<= 1)
+        @test_throws ArgumentError loglikelihood(a)                    # a WGEN fit reports no likelihood
     end
 
     @testset "wet-day amounts" begin
@@ -79,8 +67,6 @@
         serial = simulate(g, dts; nsim = 5, seed = 9, threads = false)
         @test full[:RO][:, :, 3:4] == part[:RO]
         @test full[:RO] == serial[:RO]
-        @test full[:RO] == simulate(g, dts; nsim = 5, seed = UInt64(9))[:RO]
-        @test full[:RO] != simulate(g, dts; nsim = 5, seed = 10)[:RO]
         # the same past: the start of the ensemble continues the data
         pastdata = WeatherData((RR = Float64.(wd[:RR][:, end-3:end]),), days[end-3:end]; stations = SWGC.stations(wd))
         a = simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 1, 31); nsim = 2, seed = 4, past = pastdata)

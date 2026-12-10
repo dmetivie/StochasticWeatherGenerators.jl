@@ -6,7 +6,7 @@
 
     @testset "fitted generator" begin
         @test g isa FittedGenerator{SeasonalClimatology}
-        @test spec(g) == SeasonalClimatology() || spec(g) isa SeasonalClimatology
+        @test spec(g).window == 15 && spec(g).K == 0 && isempty(spec(g).joint)   # the spec given to `fit`
         @test dates(g) == collect(w) && stations(g) == [10, 20, 30] && variables(g) == [:TX, :TN, :RR]
         info = fitinfo(g)
         @test info.seed === UInt64(1) && info.rng_derivation == SWGC.RNG_DERIVATION

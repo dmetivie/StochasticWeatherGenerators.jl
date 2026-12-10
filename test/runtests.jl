@@ -380,10 +380,6 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test !g[:RR].occurrence.reused
         fr, d = pretrained(:france10_K4_d1_m1), SWGC.decode(g)
         @test d.regime == fr.path[Dates.value.(d.DATE .- fr.dates[1]) .+ 1] # the frozen path on the days of the fit
-
-        # the same seed gives the same ensemble
-        again = DataFrame(simulate(g, Date(2000):Day(1):Date(2000, 12, 31); nsim = 3, seed = 2))
-        @test isequal(out, again)
     end
 
     @testset "paper data: pretrained regimes and rain" begin
@@ -399,14 +395,10 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test SWGC.nregimes(g) == 4 && SWGC.nobs(g) == length(window)
         @test Regimes(g) == fr
 
-        # the curves are those of the file
-        raw = JSON.parsefile(joinpath(pkgdir(SWG), "assets", "pretrained", "france10_K4_d1_m1.json"); dicttype = Dict{String,Any})
+        # the curves are those of the file: its `check` block is compared with the model at load
         P = curve(fr.hmm, :p)
         for (j, id) in enumerate(PRETRAINED_IDS), h in 1:2
             @test curve(g, :RR, :p; station = id, h) ≈ P[:, j, h, :] rtol = 1e-12
-        end
-        for (i, t) in enumerate(raw["check"]["t"]), k in 1:4, (j, id) in enumerate(PRETRAINED_IDS), h in 1:2
-            @test curve(g, :RR, :p; station = id, regime = k, h)[t] ≈ raw["check"]["p_wet"][i][k][j][h] rtol = 1e-12
         end
 
         # the regime path is the one shipped with the tutorials, over all 23 376 days

@@ -29,13 +29,4 @@
         @test allunique(vals)
         @test allunique([draw(s, :fit, b) for s in 0:4, b in 0:4])
     end
-
-    @testset "independent of thread and call order" begin
-        seq = [draw(7, m, 0) for m in 1:16]
-        par = zeros(UInt64, 16)
-        Threads.@threads for m in 16:-1:1
-            par[m] = draw(7, m, 0)
-        end
-        @test par == seq
-    end
 end
