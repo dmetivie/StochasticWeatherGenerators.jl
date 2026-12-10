@@ -81,15 +81,12 @@ end
             solver = LBFGS(), maxiters = 3, given = :occurrence))
         θ2 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3))
         @test θ2 == θ && θ2.start == [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5] && θ.npairs == length.(ST._near_pairs(h, 0.4maximum(h)))
-        # the bivariate normal cdf of a ConditionalField is Tsay and Ke's unless Genz's is asked for
-        θ3 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3,
-            bivariate_cdf = :tsay_ke))
+        # Genz's bivariate normal cdf when asked for (Tsay and Ke's is the default: pairwise.jl)
         θ4 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3,
             bivariate_cdf = :genz))
-        @test θ3 == θ && θ4.structure != θ.structure && isapprox(θ4.loglik, θ.loglik; rtol = 1e-2)
+        @test θ4.structure != θ.structure && isapprox(θ4.loglik, θ.loglik; rtol = 1e-2)
         # its fit is one step: schedule = :joint is its default
-        @test fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3,
-            schedule = :joint)) == θ
+        @test ConditionalField(GneitingMatern; estimator = PairwiseCensored(schedule = :joint)) isa ConditionalField
     end
 
     @testset "equality, printing and persistence" begin

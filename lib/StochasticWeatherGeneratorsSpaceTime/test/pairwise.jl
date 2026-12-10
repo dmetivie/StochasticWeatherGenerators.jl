@@ -305,16 +305,8 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         end
     end
 
-    @testset "the same bits for any number of threads" begin
-        script = """
-        using StochasticWeatherGeneratorsSpaceTime, Random
-        import ForwardDiff
-        import StochasticWeatherGeneratorsSpaceTime as ST
-        $MV_THREADS_PROBE
-        print(mv_threads_probe())
-        """
-        n = Threads.nthreads() == 1 ? 2 : 1
-        @test readchomp(`$(Base.julia_cmd()) --project=$(Base.active_project()) -t $n -e $script`) == mv_threads_probe()
+    @testset "the same bits at each call" begin
+        # another number of threads: the child process of edge_cases.jl
         @test mv_threads_probe() == mv_threads_probe()
     end
 
