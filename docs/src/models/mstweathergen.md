@@ -310,6 +310,8 @@ The factors are built once per (label, node) cell that the transitions can visit
 
 per cell, and a map of a change of cell ``(M p D)^2 \times 8`` bytes per ordered pair of cells that a path can reach (none when the two laws are equal). At the size of the vignette (``p = 3``, ``D = 108``, ``M = 1``) a cell takes 2.4 MiB and a map 0.8 MiB: the 16 cells of 4 labels and 4 seasons take 38 MiB, and their 112 maps 90 MiB. `show(g)` prints the memory of the factors and the maps.
 
+**Reproducibility.** A seed fixes the simulation whatever the number of Julia threads. The factors and the maps come from BLAS and LAPACK, whose last digits depend on the number of BLAS threads (`LinearAlgebra.BLAS.get_num_threads()`), so one seed can give simulations that differ in the last digits on two machines. `LinearAlgebra.BLAS.set_num_threads(1)` before `fit`, `load_generator` and `simulate` removes that dependence; different processors can still differ in the last digits, because OpenBLAS picks its kernels by processor.
+
 ## References
 
 ```@bibliography

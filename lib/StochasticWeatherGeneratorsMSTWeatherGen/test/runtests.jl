@@ -11,6 +11,8 @@ import StochasticWeatherGeneratorsMSTWeatherGen as MST
 import StochasticWeatherGeneratorsSpaceTime as ST
 using StochasticWeatherGeneratorsSpaceTime: MultivariateGneitingMatern
 
+BLAS.set_num_threads(1)   # the last digits of the simulation factors depend on the BLAS thread count
+
 include("helpers.jl")
 
 @testset "StochasticWeatherGeneratorsMSTWeatherGen" begin
