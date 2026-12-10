@@ -59,7 +59,7 @@ function fit_regimes(src::FrozenRegimes, data, past, rain; seed = 0, solver = no
     return R, idx
 end
 
-# the start of a Baum-Welch fit: a SliceEM initialization, or the given HMM after a size check
+# the start of a Baum-Welch fit: a SliceEM initialization, or the given HMM after a size and season check
 function _regimes_start(rng, src::Regimes, K, D, T, m, occ, Y, n2t, Ypast)
     m0 = _new_hmm(K, D, T; memory = m, season = (A = src.season, B = occ.season))
     if _is_sliceem(src.init)
@@ -70,7 +70,19 @@ function _regimes_start(rng, src::Regimes, K, D, T, m, occ, Y, n2t, Ypast)
     size(h)[1:3] == (K, D, T) && _hmm_memory(h) == m || throw(ArgumentError(
         "init has $(size(h)[1]) regimes, $(size(h)[2]) stations and memory $(_hmm_memory(h)); " *
         "Regimes(K = $K) on this data needs $K, $D and $m"))
+    _check_init_seasons(h, (A = src.season, B = occ.season), T)
     return h
+end
+
+# the degrees `want` of the curves of a given HMM init `h` of period T, e.g. (A = 1, B = 1), checked against its bases
+function _check_init_seasons(h, want::NamedTuple, T)
+    have = map(k -> _trig_degree(getproperty(h, Symbol(:basis_, k)), T), keys(want))
+    have == values(want) && return nothing
+    seasons(v) = "(" * join(("$k = $(something(d, "another basis"))" for (k, d) in zip(keys(want), v)), ", ") * ")"
+    throw(ArgumentError("init has the seasons $(seasons(have)) and this fit asks for $(seasons(values(want))) " *
+        "(A from Regimes(season), B from Occurrence(season)" *
+        (haskey(want, :R) ? ", R from Spatial(season), by default the season of Regimes" : "") *
+        "): give these seasons the init's degrees, or fit the init with them"))
 end
 
 # the HMM with independent stations fitted from `src.starts` starts drawn in turn from `rng`, the one of largest

@@ -48,6 +48,27 @@
         @test Regimes(2, 1, r.init, r.em, :wetness, B.BIC(), B.BaumWelch(), 1, nothing, nothing).starts == 1
     end
 
+    @testset "a given init has the seasons of the fit" begin
+        start(src, occ) = B._regimes_start(Xoshiro(0), src, 2, 3, 366, 1, occ, falses(3, 10), ones(Int, 10), falses(3, 1))
+        @test start(Regimes(K = 2, init = hmm), Occurrence()) === hmm
+        for (src, occ, msg) in ((Regimes(K = 2, season = 2, init = hmm), Occurrence(), "(A = 1, B = 1) and this fit asks for (A = 2, B = 1)"),
+                                (Regimes(K = 2, init = hmm), Occurrence(season = 0), "asks for (A = 1, B = 0)"))
+            err = try start(src, occ) catch e e end
+            @test err isa ArgumentError && occursin(msg, err.msg)
+        end
+        # a spatial init also has the range curve R; degree 0 is the constant basis, and a basis that is not
+        # TrigBasis(366, d), of another kind or period, matches no degree
+        bases(R) = (basis_A = SPSM.TrigBasis(366, 1), basis_B = SPSM.TrigBasis(366, 0), basis_R = R)
+        @test B._check_init_seasons(bases(SPSM.TrigBasis(366, 2)), (A = 1, B = 0, R = 2), 366) === nothing
+        err = try B._check_init_seasons(bases(SPSM.TrigBasis(366, 2)), (A = 1, B = 0, R = 1), 366) catch e e end
+        @test err isa ArgumentError && occursin("R = 2) and this fit asks for (A = 1, B = 0, R = 1)", err.msg) &&
+              occursin("Spatial(season)", err.msg)
+        for other in (B.season_basis(Monthly()), SPSM.TrigBasis(365, 2))
+            err = try B._check_init_seasons(bases(other), (A = 1, B = 0, R = 2), 366) catch e e end
+            @test err isa ArgumentError && occursin("R = another basis", err.msg)
+        end
+    end
+
     @testset "reserved values raise not_available" begin
         for f in (() -> Regimes(season = Monthly()), () -> Regimes(season = (A = 1, B = 1)))
             err = try f(); nothing catch e; e end

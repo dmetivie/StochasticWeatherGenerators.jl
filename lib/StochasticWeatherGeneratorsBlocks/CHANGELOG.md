@@ -104,6 +104,8 @@
 - `Regimes(emission = Spatial())` on a single station is refused when resolved, not after the independent fit.
 - A `NamedTuple` season is kept in the order of the parameters, so that equal specs are `==` with equal hashes.
 - `transitions(g)` returns a copy of the transition matrices that the simulation reads.
+- A given HMM as `init` must have the seasons of the fit (`Regimes(season)`, `Occurrence(season)` and, for a spatial
+  HMM, `Spatial(season)`): its bases replaced them without a word.
 
 ## [1.0.0] - Unreleased
 

@@ -98,6 +98,7 @@ function fit_occurrences(rng::AbstractRNG, src::Regimes, sp::Spatial, occ::Occur
         size(m)[1:3] == (K, D, T) && _hmm_memory(m) == M || throw(ArgumentError(
             "init has $(size(m)[1]) regimes, $(size(m)[2]) stations and memory $(_hmm_memory(m)); " *
             "Regimes(K = $K) on this data needs $K, $D and $M"))
+        _check_init_seasons(m, (A = src.season, B = occ.season, R = dR), T)
         c = _spatial_parts(m)
         start = _new_spatial_hmm(c.a, c.A, c.B, c.R, T, h; QMC_m = sp.QMC_m, basis_A = m.basis_A, basis_B = m.basis_B,
             basis_R = m.basis_R)

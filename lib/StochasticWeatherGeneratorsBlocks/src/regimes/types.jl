@@ -69,7 +69,8 @@ Regime source learned from the rain occurrence by a periodic HMM with `K` regime
 
 `Regimes(hmm, path)` freezes the SmoothPeriodicStatsModels HMM `hmm` and its regime path (a table with a date and a
 `z` column, or `(dates, z)`); `Regimes(g)` freezes the regimes of a fitted generator.
-`init` is a `SliceEM`, a `SmoothARPeriodicHMM` or, with `emission = Spatial()`, a `SmoothARPeriodicHMMSpatial`; `em`
+`init` is a `SliceEM`, a `SmoothARPeriodicHMM` or, with `emission = Spatial()`, a `SmoothARPeriodicHMMSpatial`, with
+the sizes and seasons of the fit; `em`
 holds `maxiter`, `tol` and `robust`. `emission = nothing` makes the stations independent given the regime, and a
 [`Spatial`](@ref) ties them by a latent Gaussian field. With `starts > 1` and a `SliceEM` init, the HMM with independent
 stations is fitted from `starts` random starts and the one of largest loglikelihood is kept.

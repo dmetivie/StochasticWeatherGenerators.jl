@@ -112,6 +112,7 @@ _hmm_memory(m) = Int(round(log2(size(m)[4])))
 _hmm_a(m) = copy(m.stored.a)
 _hmm_coefs(m) = (A = Array{Float64}(_coef(m).A), B = Array{Float64}(_coef(m).B))
 _hmm_degrees(m) = (A = (SPSM.nbasis(m.basis_A) - 1) ÷ 2, B = (SPSM.nbasis(m.basis_B) - 1) ÷ 2)
+_trig_degree(b, T) = (d = (SPSM.nbasis(b) - 1) ÷ 2; b == _trig(T, d) ? d : nothing)   # `nothing` for another basis
 _hmm_p(m) = SPSM.curve(m, :p)                           # K×D×H×T
 _hmm_A(m) = SPSM.curve(m, :A)                           # K×K×T
 
