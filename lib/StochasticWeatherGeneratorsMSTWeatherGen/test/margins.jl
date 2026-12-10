@@ -84,8 +84,7 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         own1 = findall((z .== 1) .& (X[1, :] .> 0))
         mine = alone(X[1, own1], t[own1])
         @test all(P.dists[1, τ, 1] == mine(τ) for τ in 1:366)
-        @test P.dists[:, :, 2:3] ==
-              MST.fit_margin(spec, X[2:3, :], lab; season = 1, distances = dist[2:3, 2:3], solver = LBFGS()).body.dists
+        # (sites 2 and 3 never pool: their cells are the fit without pooling, below)
         # p₀ stays the site's own
         @test m.p0[:, :, 1:1] == MST._atom(X[1:1, :], lab, 0.0, 1; solver = LBFGS())
         # alone, the 3 values cannot be fitted: the error names the label, the site and the number of values

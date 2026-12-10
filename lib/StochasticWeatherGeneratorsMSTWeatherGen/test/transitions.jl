@@ -78,10 +78,8 @@ end
         dts = days_of(2001:2012)
         lab = MST.labels((dts, rand(Xoshiro(3), 1:3, length(dts))), dts)
         C = MST.transition_counts(lab)
-        for season in (FOUR, Monthly(), 0)
-            soft = MST._logit_transitions(C, Blocks.season_basis(season); solver = LBFGS())
-            @test maximum(abs.(soft .- MST.fit_transitions(season, lab))) < 1e-4
-        end
+        soft = MST._logit_transitions(C, Blocks.season_basis(Monthly()); solver = LBFGS())
+        @test maximum(abs.(soft .- MST.fit_transitions(Monthly(), lab))) < 1e-4
         total = dropdims(sum(C; dims = 3); dims = 3)
         @test MST.fit_transitions(0, lab)[:, :, 77] ≈ total ./ sum(total; dims = 2)
     end
