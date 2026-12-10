@@ -257,6 +257,15 @@ B.dependence_likelihood_kind(::FakeField) = :composite
         # a block for a variable absent from the data
         err = try SWGC.resolve(RegimeHMM(WIND = Temperature(), regimes = NoRegimes()), wd) catch e e end
         @test err isa ArgumentError && occursin("no column WIND", err.msg) && occursin("RR, TX", err.msg)
+        # a block keyed by an alias of a variable of the data names the canonical key
+        err = try SWGC.resolve(RegimeHMM(TMAX = Temperature(), regimes = NoRegimes()), wd) catch e e end
+        @test err isa ArgumentError && occursin("TMAX is TX here: name the block TX = …", err.msg) && !occursin("no column", err.msg)
+        walias = WeatherData((TMAX = 10 .+ rand(Xoshiro(1), 2, 10), PRCP = rand(Xoshiro(2), 2, 10)), Date(2001, 1, 1):Day(1):Date(2001, 1, 10))
+        err = try SWGC.resolve(RegimeHMM(TMAX = Temperature(), regimes = NoRegimes()), walias) catch e e end   # the column is named TMAX
+        @test err isa ArgumentError && occursin("TMAX is TX here", err.msg)
+        @test keys(SWGC.resolve(RegimeHMM(TX = Temperature(), regimes = NoRegimes()), walias).blocks) == (:TX, :RR)
+        err = try SWGC.resolve(RegimeHMM(PET = Temperature(), regimes = NoRegimes()), wd) catch e e end   # an alias of a variable not in the data
+        @test err isa ArgumentError && occursin("no column PET", err.msg)
         # learned regimes need one rain block
         err = try SWGC.resolve(RegimeHMM(K = 3), toy_data(:TX, :QQ)) catch e e end
         @test err isa ArgumentError && occursin("Rain", err.msg)

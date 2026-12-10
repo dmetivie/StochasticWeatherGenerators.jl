@@ -127,7 +127,12 @@ function SWGC.resolve(a::RegimeHMM, data)
     vars = collect(Symbol, SWGC.variables(data))
     kindof = SWGC.kinds(data)
     for v in keys(a.blocks)
-        v in vars || throw(ArgumentError(
+        v in vars && continue
+        i = SWGC._varindex(vars, collect(Symbol, data.names), v)   # the key may be a column name or an alias of a variable
+        i === nothing || throw(ArgumentError(
+            "$v is $(vars[i]) here: name the block $(vars[i]) = …, as RegimeHMM($(vars[i]) = …); block keys are the canonical " *
+            "variable names ($(join(vars, ", ")))"))
+        throw(ArgumentError(
             "no column $v in the data for the block RegimeHMM($v = …); the variables are $(join(vars, ", "))"))
     end
     temperature = [v for v in vars if kindof[v] === :temperature]
