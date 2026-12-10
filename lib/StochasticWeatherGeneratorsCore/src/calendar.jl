@@ -28,6 +28,12 @@ struct NoLeap365 <: AbstractCalendar end
 
 360-day calendar (twelve 30-day months) mapped on 366 indices by `round(Int, (30(m - 1) + d) * 366 / 360)`.
 It takes any date-like value with `year`, `month` and `day` methods, e.g. CFTime `DateTime360Day`.
+
+Not supported yet:
+- `save_generator` of a generator fitted on such dates: their type is not one it can write;
+- the month of the monthly parts of StochasticWeatherGeneratorsBlocks (monthly tables, `MomentMatching` months,
+  `by = :month` groups) comes from the period index, which puts the 30th of February, March, April, June, July and
+  November in the next month.
 """
 struct Day360 <: AbstractCalendar end
 
