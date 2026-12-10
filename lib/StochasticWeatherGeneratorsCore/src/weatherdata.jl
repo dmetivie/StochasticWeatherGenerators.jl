@@ -26,6 +26,9 @@ The table is wide (one column per variable) or long (`variable` and `value` colu
 
 The array forms take a D×N×V array `A` (gridded data) or a NamedTuple of D×N matrices (or N vectors for one site);
 `coords` is a NamedTuple of per-station vectors such as `(LAT = lat, LON = lon)`.
+
+As a Tables.jl table, a `WeatherData` has one row per (station, date), station by station, with the date, station and
+variable columns. The site metadata (LAT/LON/ALT) is not in the table: [`sites`](@ref) returns it.
 """
 struct WeatherData{D,S,T,C<:AbstractCalendar}
     dates::Vector{D}
