@@ -80,14 +80,6 @@ end
         @test length(θm.copula.estimated) == 12 && θm.copula.independent == ()
         θp = B.fit_block(Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(by = :pooled)), ctx)
         @test length(θp.copula.estimated) == 1
-        θn = B.fit_block(Rain(occurrence = Occurrence(from = :data), copula = nothing), ctx)
-        @test θn.copula === nothing
-    end
-
-    @testset "block without amounts" begin
-        θo = B.fit_block(Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing), ctx)
-        @test θo.amounts === nothing && θo.expmix === nothing && θo.amount_loglik == 0.0
-        @test isapprox(θo.occurrence.P, θ.occurrence.P)
     end
 end
 

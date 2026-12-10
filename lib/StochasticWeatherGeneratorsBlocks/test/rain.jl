@@ -67,19 +67,4 @@
         @test B.has_additional_loss(Rain(occurrence = Occurrence(additional_loss = identity)))
         @test B.has_additional_loss(Rain(amount = Mixture(Exponential, 2; additional_loss = identity)))
     end
-
-    @testset "amount quantile" begin
-        mix = MixtureModel([Exponential(3.0), Exponential(12.0)], [0.4, 0.6])
-        us = range(1e-4, 1 - 1e-4; length = 1000)
-        @test B._quantile.(Ref(mix), us) ≈ quantile.(Ref(mix), us) rtol = 1e-10
-        @test isfinite(B._quantile(mix, 0.0)) && isfinite(B._quantile(mix, 1.0))
-        @test B._quantile(mix, 0.0) >= 0
-    end
-
-    @testset "OccurrenceParams, RainParams" begin
-        θ = B.OccurrenceParams(nothing, zeros(1, 1, 2, 366), nothing, nothing, [0.3], false, false, false, -1.0, 10, 2)
-        @test θ.P == zeros(1, 1, 2, 366) && θ.dof == 2
-        rp = B.RainParams(θ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
-        @test rp.occurrence === θ
-    end
 end

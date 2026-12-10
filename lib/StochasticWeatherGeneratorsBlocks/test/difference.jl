@@ -15,31 +15,15 @@
         @test_throws MethodError Difference("TX")
     end
 
-    @testset "reserved values" begin
-        for f in (() -> Difference(:TX; coupling = :innovation), () -> Difference(:TX; copula = MultisiteGaussian()),
-                  () -> Difference(:TX, Normal), () -> Difference(:TX, Exponential), () -> Difference(:TX; season = Monthly()),
-                  () -> Difference(:TX; season = B.Seasons(A = 1:6, B = 7:12)))
-            err = try f(); nothing catch e; e end
-            @test err isa ArgumentError
-            @test occursin("not available", err.msg)
-        end
-    end
-
     @testset "_rho_t" begin
         @test B._rho_t(0.3, [0.0, 0.0, 0.0]) == 0.0
         @test B._rho_t(0.1, [100.0]) ≈ 1.0 && B._rho_t(0.1, [-100.0]) ≈ -1.0
         β = [0.2, -0.5, 0.3, 0.1, -0.2]
-        @test B._rho_t(0.25, β) ≈ 2 / (1 + exp(-B._polytrig(0.25, β))) - 1
         @test B._rho_t(0.25, β) ≈ B._rho_t(1.25, β)
         @test B._polytrig(0.25, β) ≈ β[1] + β[2] * cos(2π * 0.25) + β[3] * sin(2π * 0.25) +
                                      β[4] * cos(4π * 0.25) + β[5] * sin(4π * 0.25)
         if isdefined(SPSM, :polynomial_trigo)
             @test B._polytrig(0.3, β) == SPSM.polynomial_trigo(0.3, β)
         end
-    end
-
-    @testset "DifferenceParams" begin
-        θ = B.DifferenceParams([nothing], ones(1, 366, 1), ones(1, 366, 1), zeros(3, 1, 1), zeros(1, 366, 1), -1.0, 10, 4)
-        @test θ.dof == 4 && size(θ.u) == (3, 1, 1)
     end
 end

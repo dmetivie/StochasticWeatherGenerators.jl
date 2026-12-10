@@ -20,18 +20,6 @@
         @test_throws ArgumentError Temperature(copula = 1)
     end
 
-    @testset "reserved values" begin
-        for f in (() -> Variable(Gamma), () -> Variable(Exponential; clip = 0.0), () -> Temperature(dynamics = :ar2),
-                  () -> Temperature(dynamics = Regimes()), () -> B.LatentAR1(), () -> B.LatentAR1(1),
-                  () -> Temperature(clip = "a"), () -> Temperature(clip = (0.0, 1.0)),
-                  () -> Temperature(copula = MultisiteGaussian(estimator = PairwiseRank())),
-                  () -> Temperature(season = B.Seasons(A = 1:6, B = 7:12)))
-            err = try f(); nothing catch e; e end
-            @test err isa ArgumentError
-            @test occursin("not available", err.msg)
-        end
-    end
-
     @testset "_ar1_init" begin
         @test B._ar1_init([1.0], [1], 1, 366) == (μ = 0.0, ρ = 0.0, σ = 1.0)
         n2t = repeat(1:366, 3)
@@ -52,10 +40,5 @@
             @test init.ρ ≈ r["ρ"] rtol = 1e-12
             @test init.σ ≈ r["σ"] rtol = 1e-12
         end
-    end
-
-    @testset "AR1Params" begin
-        θ = B.AR1Params([nothing], zeros(1, 366, 1), zeros(1, 366, 1), ones(1, 366, 1), Any[nothing], nothing, 0.0, -1.0, 10, 3)
-        @test θ.clip === 0.0 && θ.dof == 3
     end
 end

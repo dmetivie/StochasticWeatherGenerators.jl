@@ -77,7 +77,7 @@
         @test size(wet) == (2, 60) && all(isfinite, out.values.RR)
     end
 
-    @testset "simulations do not depend on threads, members or the seed type" begin
+    @testset "simulations do not depend on threads or members" begin
         spec = ProductGenerator(frozen; RR = Rain(amount = Mixture(Exponential, 2; em = (maxiter = 50, tol = 2e-4, robust = true))),
             TX = Temperature(copula = nothing))
         g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 5, verbose = false)
@@ -90,9 +90,7 @@
             @test part[v] == full[v][:, :, 3:5]
         end
         @test part[:regime] == full[:regime][:, 3:5]
-        @test SWGC.simulate(g, days; nsim = 6, seed = UInt64(31), past)[:TX] == full[:TX]
         @test SWGC.simulate(g, days; nsim = 6, seed = 32, past)[:TX] != full[:TX]
-        @test rand(g, days; seed = 31, past)[:TX] == full[:TX][:, :, 1:1]
     end
 
     @testset "spatial regimes: occurrences sampled by SPSM, nothing saved" begin

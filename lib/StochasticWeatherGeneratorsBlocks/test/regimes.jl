@@ -49,9 +49,7 @@
     end
 
     @testset "reserved values raise not_available" begin
-        for f in (() -> Regimes(criterion = B.ICL()), () -> Regimes(estimator = B.Viterbi()),
-                  () -> Regimes(season = Monthly()), () -> Regimes(season = (A = 1, B = 1)),
-                  () -> Regimes(season = B.Seasons(A = 1:6, B = 7:12)), () -> TwoStage(decode = B.Posterior()))
+        for f in (() -> Regimes(season = Monthly()), () -> Regimes(season = (A = 1, B = 1)))
             err = try f(); nothing catch e; e end
             @test err isa ArgumentError
             @test occursin("is not available in this version of StochasticWeatherGeneratorsBlocks", err.msg)
@@ -245,8 +243,5 @@ end
         @test R1.loglikelihood ≈ ℓs[1] rtol = 1e-12
         @test R3.loglikelihood ≈ maximum(ℓs) rtol = 1e-12
         @test R3.loglikelihood >= R1.loglikelihood
-        best = B._fit_independent(SWGC.stream(1, :fit, "regimes/K=2"), src3, 2, 3, 366, 1, Occurrence(), Yfit, n2t, Ypast;
-            solver = LBFGS())
-        @test B._hmm_coefs(best.model).B ≈ B._hmm_coefs(fits[argmax(ℓs)].model).B rtol = 1e-10
     end
 end

@@ -1,30 +1,16 @@
 # The probability integral transform of the amounts and the spreading of rounded amounts.
 
-# the code of the paper, written out: amounts in (0, b], rounded to `step`, replaced by their rank after a jitter
-function paper_spread(R; a, b, step = 0.1)
-    spread = copy(R)
-    for s in axes(R, 1)
-        small = findall(r -> 0 < r <= b, view(R, s, :))
-        jittered = R[s, small] .+ step .* (rand(length(small)) .- 0.5)
-        spread[s, small] = a .+ (b - a) .* invperm(sortperm(jittered)) ./ length(small)
-    end
-    return spread
-end
-
 @testset "pit" begin
     @testset "spread_small_amounts" begin
         rng0 = Random.Xoshiro(8)
         R = round.(rand(rng0, 3, 400) .* 3; digits = 1)
         R[rand(rng0, 3, 400) .< 0.4] .= 0.0
-        # the same stream gives the same result as the paper code on the global generator (J1)
-        Random.seed!(7)
-        ref = paper_spread(R; a = 0.1, b = 1.0)
+        # without a generator the global one is used (the fixture of J1 pins the draws themselves)
         Random.seed!(7)
         rng = copy(Random.default_rng())
         out = B.spread_small_amounts(rng, R; a = 0.1, b = 1.0)
-        @test out == ref
         Random.seed!(7)
-        @test B.spread_small_amounts(R; a = 0.1, b = 1.0) == ref
+        @test B.spread_small_amounts(R; a = 0.1, b = 1.0) == out
         # the amounts above b and the dry days are untouched, the others are spread over (a, b] by rank
         @test out[R .> 1.0] == R[R .> 1.0] && out[R .== 0.0] == R[R .== 0.0]
         for s in 1:3

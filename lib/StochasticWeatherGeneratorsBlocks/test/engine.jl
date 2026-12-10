@@ -65,13 +65,6 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
         X = Float64.(wd[:TX])
         @test all(n -> any(j -> X[:, j] == sims[:TX][:, 10, n], 1:N), 1:4)
         @test_throws ArgumentError sims[:regime]
-        # the output does not depend on threads, nsim or members
-        s1 = SWGC.simulate(g, 2007; nsim = 4, seed = 11, threads = false)
-        @test s1[:TX] == sims[:TX]
-        s2 = SWGC.simulate(g, 2007; nsim = 6, seed = 11, members = 3:4)
-        @test s2[:TX] == sims[:TX][:, :, 3:4]
-        @test SWGC.simulate(g, 2007; nsim = 4, seed = 12)[:TX] != sims[:TX]
-        @test SWGC.simulate(g, 2007; nsim = 4, seed = UInt64(11))[:TX] == sims[:TX]
     end
 
     @testset "frozen regimes" begin

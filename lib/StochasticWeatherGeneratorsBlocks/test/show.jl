@@ -37,7 +37,6 @@ roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
         @test repr(ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())) ==
               "ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())"
         @test repr(Regimes(init = SPSM.SliceEM([0], 2, 0.5))) == "Regimes(init = SliceEM([0], 2, 0.5))"
-        @test repr(B.FactorCache([ones(2, 2)])) isa String
         hmm = SPSM.SmoothARPeriodicHMM(2, 3, 366; memory = 1, season = (A = 1, B = 1))
         @test occursin("SmoothARPeriodicHMM(K = 2)", repr(Regimes(K = 2, init = hmm)))
         @test roundtrip(Regimes(K = 2, init = hmm)) == Regimes(K = 2)

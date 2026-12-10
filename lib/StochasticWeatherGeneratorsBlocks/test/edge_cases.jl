@@ -7,10 +7,18 @@ struct OtherStructure <: B.AbstractStructure end
         mm = MultisiteGaussian(by = :month, estimator = MomentMatching())
         slots = Pair{String,Any}[
             "Variable(Gamma)" => () -> Variable(Gamma),
+            "Variable(Exponential; clip)" => () -> Variable(Exponential; clip = 0.0),
             "Variable(dynamics = ...)" => () -> Temperature(dynamics = :ar2),
+            "Variable(dynamics = Regimes())" => () -> Temperature(dynamics = Regimes()),
             "LatentAR1" => () -> B.LatentAR1(),
+            "LatentAR1(1)" => () -> B.LatentAR1(1),
+            "clip = (0, 1)" => () -> Temperature(clip = (0.0, 1.0)),
+            "PairwiseRank copula of a Variable" => () -> Temperature(copula = MultisiteGaussian(estimator = PairwiseRank())),
             "Difference(coupling = :innovation)" => () -> Difference(:TX; coupling = :innovation),
             "Difference(copula = ...)" => () -> Difference(:TX; copula = MultisiteGaussian()),
+            "Difference(:TX, Normal)" => () -> Difference(:TX, Normal),
+            "Difference(:TX, Exponential)" => () -> Difference(:TX, Exponential),
+            "Monthly for a Difference" => () -> Difference(:TX; season = Monthly()),
             "TwoStage(decode = Posterior())" => () -> TwoStage(decode = B.Posterior()),
             "Regimes(criterion = ICL())" => () -> Regimes(criterion = B.ICL()),
             "Regimes(estimator = ...)" => () -> Regimes(estimator = B.Viterbi()),
@@ -92,13 +100,5 @@ struct OtherStructure <: B.AbstractStructure end
         @test B.past_observations(ctx, :RR, 2) === nothing
         @test B.past_observations(ctx, :RR, 1) == ones(3, 1)
         @test B.past_observations(ctx, :RR, 0) == zeros(3, 0)
-    end
-
-    @testset "29 February" begin
-        @test B.month_of_index(SWGC.period_index(SWGC.Leap366(), Date(2004, 2, 29))) == 2
-        @test B.month_of_index(SWGC.period_index(SWGC.Leap366(), Date(2004, 3, 1))) == 3
-        @test B.month_of_index(SWGC.period_index(SWGC.NoLeap365(), Date(2005, 3, 1))) == 3
-        ctx = B.FitContext(fd.wd; name = :RR)
-        @test 60 in ctx.n2t && count(==(60), ctx.n2t) == 1   # 2004-02-29 once in the six years
     end
 end

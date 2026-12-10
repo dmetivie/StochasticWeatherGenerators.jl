@@ -10,6 +10,9 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
     frozen = Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"])
     spec = ProductGenerator(frozen; RR = Rain(), TX = Temperature(), TN = Difference(:TX))
     g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 7, verbose = false)
+    # the same generator with learned regimes
+    gl = SWGC.fit(wd, ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
+        RR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
     prm = SWGC.params(g)
     @test prm.order == [:RR, :TX, :TN] && SWGC.nregimes(g) == 2
     @test SWGC.simulated_variables(g) == [:RR, :TX, :TN]
@@ -60,8 +63,6 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         @test SWGC.bic(g) ≈ -2SWGC.loglikelihood(g) + SWGC.dof(g) * log(SWGC.nobs(g))
         @test SWGC.loglikelihood(g) ≈ sum(fb.loglik for fb in values(prm.blocks))
         # with learned regimes the Stage-1 likelihood is a block of its own
-        gl = SWGC.fit(wd, ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
-            RR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
         bl = SWGC.bic(gl; by = :block)
         @test keys(bl) == (:regimes, :RR) && bl.regimes ≈ -2 * SWGC.params(gl).regimes.loglikelihood +
               SWGC.params(gl).regimes.dof * log(N - 1)
@@ -69,8 +70,6 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
     end
 
     @testset "decode with data" begin
-        gl = SWGC.fit(wd, ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
-            RR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
         dl = SWGC.decode(gl)
         @test SWGC.decode(gl, wd).regime == dl.regime && SWGC.decode(gl, wd).DATE == dl.DATE
         @test SWGC.decode(gl, wd; method = :viterbi).regime == dl.regime

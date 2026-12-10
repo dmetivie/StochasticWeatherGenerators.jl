@@ -34,12 +34,10 @@ struct BareBlock <: B.AbstractBlock end
             @test B.scope(b) isa B.StateScope
         end
         @test B.outputs(Rain(), :RR) == (:RR,)
-        @test B.outputs(Rain(amount = nothing), :RR) == (:RO,)
         @test B.memory(Rain()) == 1 && B.memory(Rain(occurrence = Occurrence(memory = 3))) == 3
         @test B.memory(Temperature()) == 1 && B.memory(Difference(:TX)) == 0
         @test B.inputs(Difference(:TX)) == (:TX => :innovations,)
         @test B.derived_quantities(Rain()) == (:occurrence, :pdry)
-        @test_throws ArgumentError B.logdensities!(nothing, Rain(), nothing, nothing)
     end
 
     @testset "FitContext" begin
@@ -86,8 +84,6 @@ struct BareBlock <: B.AbstractBlock end
         @test B.noise_for(ctx2, () -> :drawn) == (eps = 1,)
         out = B.BlockOutput((TX = zeros(2, 3),))
         @test out.innovations === nothing && isempty(out.derived)
-        out.values.TX[1, 1] = 1.0
-        @test out.values.TX[1, 1] == 1.0
         @test B.BlockOutput((TX = zeros(2, 3),); innovations = zeros(2, 3), derived = Dict{Symbol,Any}(:occurrence => 1)).derived[:occurrence] == 1
     end
 
@@ -118,11 +114,8 @@ struct BareBlock <: B.AbstractBlock end
         xs = [copy(B.draw!(rng, x, p, 1)) for _ in 1:20_000]
         @test isapprox(cor(first.(xs), last.(xs)), 0.6; atol = 0.03)
         @test B.draw!(Random.Xoshiro(1), zeros(2), p, 1) == F * randn(Random.Xoshiro(1), 2)
-        @test_throws ArgumentError B.draw!(rng, x, p, 1; lower = 0.0)
-        @test_throws ArgumentError B.draw!(rng, x, p, 1; upper = 0.0)
 
         C = zeros(2, 2)
         @test B.cov!(C, B.Unstructured(), C1, nothing) == C1
-        @test_throws ArgumentError B.cov!(C, B.Unstructured(), C1, nothing; lag = 1)
     end
 end

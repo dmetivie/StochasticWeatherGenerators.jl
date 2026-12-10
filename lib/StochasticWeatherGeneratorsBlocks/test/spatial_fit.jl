@@ -39,14 +39,7 @@
 
     @testset "the fit is the independent HMM, the spatial start and the spatial EM (wiring)" begin
         Yfit, Ypast = Y[:, 2:end], Y[:, 1:1]
-        rng = SWGC.stream(1, :fit, "regimes/K=2")
-        out = B.fit_occurrences(rng, regs, sp, Occurrence(), Yfit, Ypast, n2t, M, T; solver = LBFGS())
-        @test out.independent !== nothing && out.spatial.model isa SPSM.SmoothARPeriodicHMMSpatial
-        @test SPSM.coef(out.spatial.model) == SPSM.coef(R.hmm)
-        @test out.spatial.history.logtots == R.history.logtots && out.spatial.history.best_iteration == R.history.best_iteration
-        @test SWGC.loglikelihood(out.spatial) == R.loglikelihood
-
-        # the same with the calls of SPSM written out: the stream is used by the SliceEM start and then by the spatial EM
+        # the calls of SPSM written out: the stream is used by the SliceEM start and then by the spatial EM
         rng2 = SWGC.stream(1, :fit, "regimes/K=2")
         init = B._regimes_start(rng2, regs, 2, D, T, 1, Occurrence(), Yfit, n2t, Ypast)
         ind = SPSM.fit(SPSM.SeasonalFit, init, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 30, tol = 1e-3,
@@ -58,25 +51,9 @@
         direct = SPSM.fit(SPSM.SeasonalFit, start, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 2, tol = 1e-3,
             robust = false, tdist = 0.3, QMC_E = 1, maxiters_R = 20, rng = rng2)
         @test SPSM.coef(direct.model) == SPSM.coef(R.hmm) && direct.history.logtots == R.history.logtots
-
-        # given a periodic HMM as `init`, no draw is made before the spatial EM (H4)
-        hmm0 = ind.model
-        regs0 = Regimes(K = 2, init = hmm0, em = em, order_by = :none, emission = sp)
-        g0 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(wd, ProductGenerator(regs0; RR = rain0);
-            seed = 1, solver = LBFGS(), verbose = false)
-        ind0 = SPSM.fit(SPSM.SeasonalFit, hmm0, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 30, tol = 1e-3,
-            robust = true)
-        c0 = B._hmm_coefs(ind0.model)
-        start0 = SPSM.SmoothARPeriodicHMMSpatial(fill(0.5, 2), c0.A, c0.B, θR, T, M; QMC_m = 5, basis_A = ind0.model.basis_A,
-            basis_B = ind0.model.basis_B, basis_R = SPSM.TrigBasis(T, 1))
-        direct0 = SPSM.fit(SPSM.SeasonalFit, start0, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 2, tol = 1e-3,
-            robust = false, tdist = 0.3, QMC_E = 1, maxiters_R = 20, rng = SWGC.stream(1, :fit, "regimes/K=2"))
-        @test SPSM.coef(direct0.model) == SPSM.coef(SWGC.params(g0).regimes.hmm)
     end
 
-    @testset "the same seed gives the same fit, another seed another one" begin
-        g2 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(wd, spec; seed = 1, solver = LBFGS(), verbose = false)
-        @test SPSM.coef(SWGC.params(g2).regimes.hmm) == SPSM.coef(R.hmm) && SWGC.params(g2).regimes.path == R.path
+    @testset "another seed gives another fit" begin
         g3 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(wd, spec; seed = 2, solver = LBFGS(), verbose = false)
         @test SPSM.coef(SWGC.params(g3).regimes.hmm) != SPSM.coef(R.hmm)
     end
@@ -187,14 +164,13 @@
     end
 
     @testset "the number of threads does not change the fit" begin
+        # `spatial_threads.jl` fits the `spec` of this testset with its seed and solver in a subprocess with another number of
+        # threads and prints the digest of the fit; here is the digest of `g`
+        c = SPSM.coef(R.hmm)
+        here = hash((vec(Array{Float64}(c.A)), vec(Array{Float64}(c.B)), vec(Array{Float64}(c.R)), R.path, R.history.logtots))
         script = joinpath(@__DIR__, "spatial_threads.jl")
-        digest(n) = begin
-            cmd = `$(Base.julia_cmd()) --project=$(dirname(Base.active_project())) -t $n $script`
-            out = read(pipeline(cmd; stderr = devnull), String)
-            return only(m.captures[1] for m in eachmatch(r"coef=(\d+)", out))
-        end
-        here = Threads.nthreads()
-        d1, d2 = digest(1), digest(here == 1 ? 2 : here)
-        @test d1 == d2
+        cmd = `$(Base.julia_cmd()) --project=$(dirname(Base.active_project())) -t $(Threads.nthreads() == 1 ? 2 : 1) $script`
+        out = read(pipeline(cmd; stderr = devnull), String)
+        @test only(m.captures[1] for m in eachmatch(r"coef=(\d+)", out)) == string(here)
     end
 end

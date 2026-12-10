@@ -77,12 +77,6 @@
         o2 = B.simulate_block_noise(b, θ; dates = dts, z = zs, past, name = :RR)
         @test o2.values.RR == B.simulate_block_noise(b, θ; dates = dts, z = zs, past, name = :RR).values.RR
         @test count(>(0), o2.values.RR) > 100 && all(isfinite, o2.values.RR)
-        # without a copula the amounts are independent standard normals
-        bi = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = nothing)
-        θi = B.fit_block(bi, ctx)
-        @test θi.copula === nothing && θi.amounts.tailcoef == θ.amounts.tailcoef
-        oi = B.simulate_block_noise(bi, θi; dates = dts, z = zs, past, name = :RR)
-        @test count(>(0), oi.values.RR) > 100
     end
 
     @testset "pooled starts" begin

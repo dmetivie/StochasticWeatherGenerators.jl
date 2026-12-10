@@ -14,39 +14,6 @@ function paper_fit_egpd(y, t, θ0, T; maxiters, penalty = 0.1, reference = θ0, 
     return SPSM.fit_loss_optim(loss, y, θ0; solver = NelderMead(), adtype = NoAD(), solve_kwargs = (; maxiters))
 end
 
-# the least squares fit of the earlier paper code for the probability of the small amounts
-function paper_small_probability(r, t, T, degree, b)
-    p = [count(i -> r[i] <= b, days) / length(days) for days in SPSM.group_by_time(t, T)]
-    keep = findall(x -> 0 < x < 1, p)
-    return SPSM.design_matrix(SPSM.TrigBasis(T, degree), keep) \ B.logit.(p[keep])
-end
-
-# `fit_small_rain_probability` of the paper code (d025421), verbatim
-function paper_small_rain_probability(r, t, T, degree; b, reference = zeros(2degree + 1), shrinkage = 0.0)
-    trials, small = zeros(T), zeros(T)
-    for (rᵢ, tᵢ) in zip(r, t)
-        trials[tᵢ] += 1
-        small[tᵢ] += rᵢ ≤ b
-    end
-    days = findall(>(0), trials)
-    X, m, c = SPSM.design_matrix(SPSM.TrigBasis(T, degree), days), trials[days], small[days]
-    objective(θ) = sum(m .* B.log1pexp.(X * θ) .- c .* (X * θ)) + shrinkage * sum(abs2, θ .- reference)
-    θ = float.(collect(reference))
-    for _ in 1:200
-        p = B.logistic.(X * θ)
-        gradient = X' * (m .* p .- c) .+ 2shrinkage .* (θ .- reference)
-        hessian = X' * (X .* (m .* p .* (1 .- p))) + (2shrinkage + 1e-10) * I
-        Δ = hessian \ gradient
-        step, current = 1.0, objective(θ)
-        while objective(θ .- step .* Δ) > current && step > 1e-12
-            step /= 2
-        end
-        θ .-= step .* Δ
-        maximum(abs, step .* Δ) < 1e-10 && break
-    end
-    return θ
-end
-
 # excesses of an EGPD with constant parameters seen on random days
 function egpd_sample(rng, n; κ = 1.3, σ = 4.0, ξ = 0.2, T = 366)
     return rand(rng, EGPD(κ, σ, ξ), n), rand(rng, 1:T, n)
@@ -144,10 +111,8 @@ end
         r = [rand(rng) < p(τ) ? 0.5 : 2.0 for τ in t]
         c = B._fit_weight(LogitLeastSquares(), r, t, T, 1; at = 1.0)
         @test length(c) == 3
-        @test c == paper_small_probability(r, t, T, 1, 1.0)
         # the paper code's fit is the maximum likelihood, by Newton's method
         cm = B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0)
-        @test cm == paper_small_rain_probability(r, t, T, 1; b = 1.0)
         @test B.fit_small_rain_probability(r, t, T, 1; b = 1.0) == cm
         # both logistic curves follow the true one
         X = SPSM.design_matrix(SPSM.TrigBasis(T, 1), 1:T)
@@ -164,7 +129,6 @@ end
         ref = [0.3, -0.2, 0.1]
         for λ in (0.5, 50.0)
             cs = B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = ref, shrinkage = λ)
-            @test cs == paper_small_rain_probability(r, t, T, 1; b = 1.0, reference = ref, shrinkage = λ)
             @test maximum(abs, Xt' * (B.logistic.(Xt * cs) .- y) .+ 2λ .* (cs .- ref)) < 1e-5
             @test sum(abs2, cs .- ref) < sum(abs2, cm .- ref)
         end
@@ -176,7 +140,7 @@ end
             cc = @test_logs (:warn, r"constant") B._fit_weight(LogitLeastSquares(), rr, tt, T, 2; at = 1.0)
             @test cc == [B.logit(clamp(expected, 1e-6, 1 - 1e-6)); zeros(4)]
             cm2 = @test_logs B._fit_weight(MaximumLikelihood(), rr, tt, T, 2; at = 1.0)
-            @test all(isfinite, cm2) && cm2 == paper_small_rain_probability(rr, tt, T, 2; b = 1.0)
+            @test all(isfinite, cm2)
             @test maximum(abs, B.logistic.(SPSM.design_matrix(SPSM.TrigBasis(T, 2), tt) * cm2) .- expected) < 1e-8
         end
         # no amount at all

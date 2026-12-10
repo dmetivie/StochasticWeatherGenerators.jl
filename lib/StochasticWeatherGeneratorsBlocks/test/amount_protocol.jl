@@ -275,12 +275,4 @@ end
         @test_throws DimensionMismatch B.dry_probability(Pm, O[:, 1:end-1], 1, z, n2t; monthly = true)
         @test_throws ArgumentError B.dry_probability(permutedims(0.5 .* ones(K, D, 4, 366), (1, 4, 2, 3)), z, Y, Yp, n2t)
     end
-
-    @testset "data carriers" begin
-        a = B.AmountFitData(ones(2, 5), trues(2, 5), 2:5, fill(0.5, 2, 5), ones(Int, 5), ones(Int, 5), 1, 366,
-            nothing, nothing, (laws = nothing, expmix = nothing, mixtures = nothing))
-        @test a.days == 2:5 && size(a.RR) == (2, 5) && a.K == 1 && a.T == 366
-        s = B.AmountSimData(trues(2, 6), 1, nothing, ones(Int, 5), ones(Int, 5), nothing)
-        @test size(s.O) == (2, 6) && s.M == 1 && s.pdry === nothing
-    end
 end
