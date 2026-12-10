@@ -285,13 +285,15 @@ end
 The fitted field of a [`ConditionalField`](@ref): its `structure` at the site `distances`, the `lag` of the sampler and the
 composite loglikelihood `loglik` with the number of pairs at lag 0 and at the other lags in `npairs`.
 
-`regressions` caches the regression of a day on its past, and `start`, `converged` and `iterations` record the fit.
+`regressions` caches the regression of a day on its past, `two_sided` the regressions of the Gibbs sampler on both sides
+(built at their first use), and `start`, `converged` and `iterations` record the fit.
 """
 struct ConditionalFieldParams{M}
     structure::M
     distances::Matrix{Float64}
     lag::Int
     regressions::Vector{Tuple{Matrix{Float64},Matrix{Float64}}}
+    two_sided::_TwoSidedCache{Float64}
     loglik::Float64
     converged::Bool
     iterations::Int
@@ -302,8 +304,9 @@ end
 function ConditionalFieldParams(structure, distances::AbstractMatrix, lag::Integer; loglik=NaN, converged=true, iterations=0,
     npairs=(0, 0), start=Float64[structure.c, structure.a, structure.α, structure.β, structure.δ, structure.ν])
     h = Matrix{Float64}(distances)
-    return ConditionalFieldParams(structure, h, Int(lag), _regressions(structure, h, lag), Float64(loglik),
-        Bool(converged), Int(iterations), (Int(npairs[1]), Int(npairs[2])), Vector{Float64}(start))
+    return ConditionalFieldParams(structure, h, Int(lag), _regressions(structure, h, lag),
+        _TwoSidedCache(Matrix{Float64}[]), Float64(loglik), Bool(converged), Int(iterations),
+        (Int(npairs[1]), Int(npairs[2])), Vector{Float64}(start))
 end
 
 # ---------------------------------------------------------------- the amount-dependence protocol
@@ -402,7 +405,8 @@ end
 _draw_field(rng, ::ForwardSampler, θ::ConditionalFieldParams, Y, pdry) =
     simulate_latent_field(rng, θ.structure, θ.distances, Y, pdry; lag=θ.lag, regressions=θ.regressions)
 _draw_field(rng, s::GibbsSampler, θ::ConditionalFieldParams, Y, pdry) =
-    simulate_latent_field_gibbs(rng, θ.structure, θ.distances, Y, pdry; lag=θ.lag, sweeps=s.sweeps, regressions=θ.regressions)
+    simulate_latent_field_gibbs(rng, θ.structure, θ.distances, Y, pdry; lag=θ.lag, sweeps=s.sweeps, regressions=θ.regressions,
+        two_sided=θ.two_sided)
 
 function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, c::ConditionalField,
     θ::ConditionalFieldParams, s::Blocks.AmountSimData)

@@ -105,14 +105,15 @@ Starts from [`simulate_latent_field`](@ref); each of the `sweeps` Gibbs sweeps t
 `n` from its truncated normal law given the `lag` days before and the `lag` days after it.
 """
 function simulate_latent_field_gibbs(rng::AbstractRNG, model, distances, Y, pdry; lag=10, sweeps=10,
-    regressions=_regressions(model, distances, lag))   # SWG: `rng`, `regressions` of the forward draw
+    regressions=_regressions(model, distances, lag), two_sided=nothing)   # SWG: `rng`, `regressions` of the forward draw, `two_sided`
     _check_count("sweeps", sweeps, 0)   # SWG
     X = simulate_latent_field(rng, model, distances, Y, pdry; lag, regressions)   # SWG: `rng`, `regressions`
     N = size(Y, 2)
-    C = [covariance(model, distances, u) for u in 0:2lag]
+    # SWG: the regressions on both sides come from a cache shared by the calls, or one of this call
+    shared = two_sided === nothing ? _TwoSidedCache([covariance(model, distances, u) for u in 0:2lag]) : two_sided
     lower, upper = _truncation_bounds(Y, pdry)   # SWG
-    neighbor_regressions = Dict{Tuple{Int,Int},Tuple{Matrix{eltype(C[1])},Matrix{eltype(C[1])}}}()   # SWG: renamed from `regressions`
-    regression(p, f) = get!(() -> _two_sided_regression(C, p, f), neighbor_regressions, (p, f))   # SWG: the body taken out
+    neighbor_regressions = Dict{Tuple{Int,Int},valtype(shared.regressions)}()   # SWG: renamed from `regressions`
+    regression(p, f) = get!(() -> _two_sided(shared, model, distances, lag, p, f), neighbor_regressions, (p, f))   # SWG
     for _ in 1:sweeps, n in 1:N
         p, f = min(n - 1, lag), min(N - n, lag)
         W, Σ = regression(p, f)
@@ -123,6 +124,27 @@ function simulate_latent_field_gibbs(rng::AbstractRNG, model, distances, Y, pdry
 end
 simulate_latent_field_gibbs(model, distances, Y, pdry; kw...) =
     simulate_latent_field_gibbs(Random.default_rng(), model, distances, Y, pdry; kw...)   # SWG
+
+# the regressions of a day on its p days before and f days after, built at their first use from the lag covariances
+# C(0), …, C(2lag) (also built then when `C` is empty) and shared by the threads
+struct _TwoSidedCache{T}
+    lock::ReentrantLock
+    C::Vector{Matrix{T}}
+    regressions::Dict{Tuple{Int,Int},Tuple{Matrix{T},Matrix{T}}}
+end
+_TwoSidedCache(C::AbstractVector{<:AbstractMatrix{T}}) where {T} =
+    _TwoSidedCache{T}(ReentrantLock(), Vector{Matrix{T}}(C), Dict{Tuple{Int,Int},Tuple{Matrix{T},Matrix{T}}}())
+
+function _two_sided(cache::_TwoSidedCache, model, distances, lag, p, f)
+    return lock(cache.lock) do
+        get!(cache.regressions, (p, f)) do
+            isempty(cache.C) && append!(cache.C, [covariance(model, distances, u) for u in 0:2lag])
+            p + f < length(cache.C) || throw(ArgumentError(
+                "the cache holds the lag covariances up to $(length(cache.C) - 1), not $(p + f)"))
+            _two_sided_regression(cache.C, p, f)
+        end
+    end
+end
 
 # the regression of a day on its p days before and f days after, and its residual covariance, from the lag covariances
 # `C = [C(0), C(1), …]` (SWG: taken out of `simulate_latent_field_gibbs`)

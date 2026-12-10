@@ -323,6 +323,21 @@
             og = Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2)
             @test og.values.RR == Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2).values.RR
             @test og.derived[:occurrence] == o3.derived[:occurrence] && og.values.RR != o3.values.RR
+            # the regressions on both sides are built once per fitted field: a warm cache, and threads filling a cold one
+            # together, draw the field of the function that builds its own
+            @test Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2,
+                noise = (occurrence = Y[:, w], amount = Xoshiro(11))).values.RR == outg.values.RR
+            cold = ST.ConditionalFieldParams(θ.copula.structure, h, 10)
+            Xs = fetch.([Threads.@spawn ST._draw_field(Xoshiro(11), GibbsSampler(sweeps = 1), cold, Y[:, w], pw) for _ in 1:4])
+            @test all(==(Xgg), Xs) && length(cold.two_sided.C) == 21
+            # a regression depends on the days on each side, not on the lag: a cache of lag 10 serves lag 3, and one of
+            # lag 3 cannot serve lag 10
+            gibbs(lag, cache) = ST.simulate_latent_field_gibbs(Xoshiro(2), θ.copula.structure, h, Y[:, w], pw; lag,
+                sweeps = 1, two_sided = cache)
+            @test gibbs(3, cold.two_sided) == gibbs(3, nothing)
+            c3 = ST._TwoSidedCache(Matrix{Float64}[])
+            gibbs(3, c3)
+            @test_throws "the cache holds the lag covariances up to 6, not 10" gibbs(10, c3)
         end
     end
 end

@@ -10,7 +10,8 @@
 - `sampler`, a keyword of `ConditionalField`: `ForwardSampler()`, the default and the sampler of the codepaper, draws each
   day given its `lag` previous days; `GibbsSampler(sweeps = 3)` starts from that draw and then redraws each day `sweeps`
   times given its `lag` previous and `lag` next days. `simulate_latent_field_gibbs` is the Gibbs sampler alone, a port of
-  the codepaper's (`d025421`).
+  the codepaper's (`d025421`). The fitted field builds the regressions of the Gibbs sampler once, at their first use,
+  and its members and threads share them, with the same numbers bit for bit.
 - `PairwiseCensored`, its estimator: the pairwise censored likelihood of the latent field rebuilt from the amounts, with the
   settings of the codepaper by default. `solver = nothing` is the codepaper's `LBFGS(linesearch = BackTracking())`
   (`default_covariance_solver()`, defined when OptimizationOptimJL is loaded, as it is by `StochasticWeatherGenerators`),
