@@ -95,44 +95,73 @@ function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
         mix = _mixtures(mk)
         return sum(n -> logpdf(mix[ctx.n2t[n]], RR[s, n]), idx; init = 0.0)
     end
-    fits = Matrix{Any}(undef, D, K)
-    ll, nobs, dof = 0.0, 0, 0
     days = m.pool === nothing ? nothing : [Int[n for n in F if ctx.z[n] == k] for k in 1:K]
     dist = m.pool === nothing ? nothing : _site_distances(ctx.data)
     npooled = m.pool === nothing ? nothing : ones(Int, K, D)
+    # the cells in order: what each fits (its values and days) and how it is scored; the fits, which are independent, run
+    # on threads, then the warnings, likelihoods and counts are added in the order of the cells, whatever the threads
+    stations = SWGC.stations(ctx.data)
+    cells = NamedTuple[]
+    wets = Vector{Vector{Int}}(undef, D)
     for s in 1:D
-        pooled = nothing
-        wetdays = [n for n in F if RR[s, n] > 0]
+        wets[s] = Int[n for n in F if RR[s, n] > 0]
         for k in 1:K
-            idx = [n for n in wetdays if ctx.z[n] == k]
+            idx = Int[n for n in wets[s] if ctx.z[n] == k]
             v, from, _, ns = days === nothing ? (RR[s, idx], idx, length(idx), 1) :
                              pooled_values(m.pool, RR, s, days[k], >(0.0), dist)
             npooled === nothing || length(v) < 2 || (npooled[k, s] = ns)
             if length(v) < 2
-                @warn "Rain $(ctx.name): regime $k has $(length(idx)) wet day(s) at station $(SWGC.stations(ctx.data)[s]); " *
+                @warn "Rain $(ctx.name): regime $k has $(length(idx)) wet day(s) at station $(stations[s]); " *
                       "the amounts of all regimes are used for it"
-                if pooled === nothing
-                    length(wetdays) >= 2 || throw(ArgumentError(
-                        "station $(SWGC.stations(ctx.data)[s]) has $(length(wetdays)) wet day(s): too few to fit amounts"))
-                    pooled = first(fit1(RR[s, wetdays], wetdays))
-                end
-                mk = pooled
-                # the cell counts its own amounts, scored with the law of all regimes
-                ll += ownll(mk, s, idx)
-                nobs += length(idx)
-            elseif length(v) > length(idx)
-                # a cell with the amounts of other stations counts its own in the loglikelihood
-                mk = first(fit1(v, from))
-                ll += ownll(mk, s, idx)
-                nobs += length(idx)
+                length(wets[s]) >= 2 || throw(ArgumentError(
+                    "station $(stations[s]) has $(length(wets[s])) wet day(s): too few to fit amounts"))
+                push!(cells, (; s, k, kind = :all, idx, v = Float64[], from = Int[]))
             else
-                mk, h = fit1(v, from)
-                ll += _loglik_history(h)
-                nobs += length(idx)
+                push!(cells, (; s, k, kind = length(v) > length(idx) ? :own : :fit, idx, v, from))
             end
-            fits[s, k] = mk
-            dof += length(_coef(mk))
         end
+    end
+    # the jobs: the cells that fit their values, and the fit of all the wet days of each station that has a cell using it
+    jobs = Tuple[]
+    jobof = zeros(Int, length(cells))
+    pooledjob = zeros(Int, D)
+    for (c, cell) in enumerate(cells)
+        if cell.kind === :all
+            if pooledjob[cell.s] == 0
+                push!(jobs, (RR[cell.s, wets[cell.s]], wets[cell.s]))
+                pooledjob[cell.s] = length(jobs)
+            end
+            jobof[c] = pooledjob[cell.s]
+        else
+            push!(jobs, (cell.v, cell.from))
+            jobof[c] = length(jobs)
+        end
+    end
+    results = Vector{Any}(undef, length(jobs))
+    Threads.@threads for j in eachindex(jobs)
+        results[j] = try
+            fit1(jobs[j]...)
+        catch e
+            e isa InterruptException && rethrow()
+            e
+        end
+    end
+    for r in results
+        r isa Exception && throw(r)
+    end
+    fits = Matrix{Any}(undef, D, K)
+    ll, nobs, dof = 0.0, 0, 0
+    for (c, cell) in enumerate(cells)
+        mk, h = results[jobof[c]]
+        if cell.kind === :fit
+            ll += _loglik_history(h)
+        else
+            # a cell with the amounts of other stations, or with those of all regimes, counts its own in the loglikelihood
+            ll += ownll(mk, cell.s, cell.idx)
+        end
+        nobs += length(cell.idx)
+        fits[cell.s, cell.k] = mk
+        dof += length(_coef(mk))
     end
     return identity.(fits), ll, nobs, dof, npooled
 end

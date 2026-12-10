@@ -80,6 +80,11 @@
 - `past` holds observations only: a date is no longer accepted (it read the training data and the decoded regime of that
   day), and `simulate_regimes!` always draws the first regime from the climatological frequency at the first period
   index, unless `given` imposes the path.
+- Faster simulation and fits, with the same numbers bit for bit: `BlockOutput` is parametric in its values, the per-day
+  loops of `Temperature`, `Rain` (occurrence and amount levels) and `Difference` run in functions of concrete types, the
+  correlated normals of `MultisiteGaussian` are drawn without allocating (same random stream), the amounts of a
+  `Mixture` are fitted on threads, and moment matching draws all its normals in the order of the pairs, then solves the
+  pairs on threads. The results do not depend on the number of threads.
 
 ### Fixed
 - A `Mixture` cell that falls back to the fit of all regimes (fewer than two wet amounts) counted the wet amounts of its

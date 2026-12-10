@@ -259,8 +259,8 @@ end
 
 The output of a block: writable D×L `values` per variable, the standardized `innovations`, and `derived` quantities.
 """
-struct BlockOutput
-    values::NamedTuple
+struct BlockOutput{V<:NamedTuple}
+    values::V
     innovations::Union{Nothing,Matrix{Float64}}
     derived::Dict{Symbol,Any}
 end

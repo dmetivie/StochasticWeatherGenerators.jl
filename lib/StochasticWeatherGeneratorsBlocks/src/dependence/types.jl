@@ -177,6 +177,13 @@ function draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, p::GaussianDependenc
     return x
 end
 
+# `draw!` for a Float64 `x`, with the standard normals in the buffer `buf`: the same values and stream without allocating
+function _draw!(rng::AbstractRNG, x::AbstractVector{Float64}, buf::AbstractVector{Float64}, p::GaussianDependenceParams,
+        g::Integer)
+    randn!(rng, buf)
+    return mul!(x, factor(p, g), buf)
+end
+
 """
     fit_dependence(dep, estimator, X, mask, groups; rng, weights = nothing)
 

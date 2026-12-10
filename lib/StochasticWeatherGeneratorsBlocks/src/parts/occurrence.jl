@@ -185,13 +185,15 @@ end
 
 # occurrence given the regimes, drawn with the probabilities of `θ`; `O` is D×(M+L) and holds the lags first
 function _simulate_occurrence!(rng::AbstractRNG, O::Matrix{Bool}, occ::Occurrence, θ::OccurrenceParams, ctx::BlockSimContext)
+    return _occ_kernel!(rng, O, occ.memory, θ, θ.copula, ctx.z, ctx.n2t, _noise_part(ctx.noise, :occurrence))
+end
+
+# the draws of `_simulate_occurrence!`; a function of its arguments so that it is compiled for their types
+function _occ_kernel!(rng, O::Matrix{Bool}, M::Int, θ::OccurrenceParams, cop, z, t, noise)
     D, ML = size(O)
-    M = occ.memory
     L = ML - M
-    z, t = ctx.z, ctx.n2t
-    noise = _noise_part(ctx.noise, :occurrence)
-    cop = θ.copula
-    x = cop === nothing ? Float64[] : zeros(D)
+    x = zeros(D)
+    buf = zeros(D)
     lag(s, n, i) = O[s, M+n-i]
     for n in 1:L
         k, tn = z[n], t[n]
@@ -199,7 +201,7 @@ function _simulate_occurrence!(rng::AbstractRNG, O::Matrix{Bool}, occ::Occurrenc
         kk = k
         if cop !== nothing
             if noise === nothing
-                draw!(rng, x, cop, group_index(cop, k, tn))
+                _draw!(rng, x, buf, cop, group_index(cop, k, tn))
             else
                 copyto!(x, view(noise, :, n))
             end

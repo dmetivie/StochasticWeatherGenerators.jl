@@ -28,16 +28,25 @@ function fit_dependence(dep::MultisiteGaussian, est::MomentMatching, Y::Abstract
     nosign = Tuple{Int,Int,Int,Float64}[]
     for m in 1:12
         idx = findall(==(m), months)
+        todo = Tuple{Int,Int,Float64}[]            # the pairs with a defined correlation, in order
         for i in 1:D-1, j in i+1:D
             ρ = _pair_cor(Y, i, j, idx)
-            if isnan(ρ)
-                push!(undefined, (m, i, j))
-                continue
+            isnan(ρ) ? push!(undefined, (m, i, j)) : push!(todo, (i, j, ρ))
+        end
+        # the normals of a chunk of pairs are drawn first, in the order of the pairs, then the pairs are solved on threads:
+        # the result does not depend on the number of threads
+        for chunk in Iterators.partition(todo, _MM_CHUNK)
+            Zs = [randn(rng, 2, est.nsim) for _ in chunk]
+            sol = Vector{Tuple{Float64,Bool}}(undef, length(chunk))
+            Threads.@threads for p in eachindex(chunk)
+                i, j, ρ = chunk[p]
+                sol[p] = _match_pair(Zs[p], view(thr, 1, i, :, m), view(thr, 1, j, :, m), memory, ρ, est)
             end
-            Z = randn(rng, 2, est.nsim)
-            ω, bracketed = _match_pair(Z, view(thr, 1, i, :, m), view(thr, 1, j, :, m), memory, ρ, est)
-            bracketed || push!(nosign, (m, i, j, ρ))
-            Ω[m][i, j] = Ω[m][j, i] = ω
+            for (p, (i, j, ρ)) in enumerate(chunk)
+                ω, bracketed = sol[p]
+                bracketed || push!(nosign, (m, i, j, ρ))
+                Ω[m][i, j] = Ω[m][j, i] = ω
+            end
         end
     end
     isempty(undefined) || @warn "Ω: the occurrence correlation of $(length(undefined)) pair(s) is undefined (a constant " *
@@ -47,6 +56,9 @@ function fit_dependence(dep::MultisiteGaussian, est::MomentMatching, Y::Abstract
     _ensure_posdef!(Ω)
     return Ω
 end
+
+# the number of pairs whose normal draws are held at once
+const _MM_CHUNK = 256
 
 # the correlation of the 0/1 series `Y[i, idx]` and `Y[j, idx]`, NaN when one is constant or there are fewer than 2 days
 function _pair_cor(Y, i, j, idx)

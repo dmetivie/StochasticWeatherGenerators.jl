@@ -150,16 +150,22 @@ nparams(::Difference, θ::DifferenceParams) = θ.dof
 function simulate_block!(rng, out::BlockOutput, b::Difference, θ::DifferenceParams, ctx::BlockSimContext)
     name = first(keys(out.values))
     TN = out.values[name]
-    D, L = size(TN)
     haskey(ctx.parents, b.parent) || throw(ArgumentError("block $name needs its parent $(b.parent)"))
     parent = ctx.parents[b.parent]
     ε = parent.innovations
     ε === nothing && throw(ArgumentError("the parent $(b.parent) of $name has no innovations"))
-    Xp = parent.values[b.parent]
-    noise = ctx.noise
-    dif = zeros(D, L)
+    dif = zeros(size(TN))
+    _difference_kernel!(rng, TN, dif, parent.values[b.parent], ε, θ, ctx.z, ctx.n2t, ctx.noise)
+    out.derived[:difference] = dif
+    return out
+end
+
+# the values `TN` and differences `dif` (D×L) below the parent values `Xp`, given its innovations `ε`; a function of its
+# arguments so that it is compiled for their types
+function _difference_kernel!(rng, TN, dif, Xp, ε, θ, z, n2t, noise)
+    D, L = size(TN)
     for s in 1:D, n in 1:L
-        k, t = ctx.z[n], ctx.n2t[n]
+        k, t = z[n], n2t[n]
         η = noise === nothing ? randn(rng) : noise[s, n]
         r = θ.ρ[k, t, s]
         v = muladd(sqrt(1 - r^2), η, r * ε[s, n])
@@ -167,6 +173,5 @@ function simulate_block!(rng, out::BlockOutput, b::Difference, θ::DifferencePar
         dif[s, n] = d
         TN[s, n] = Xp[s, n] - d
     end
-    out.derived[:difference] = dif
-    return out
+    return TN
 end

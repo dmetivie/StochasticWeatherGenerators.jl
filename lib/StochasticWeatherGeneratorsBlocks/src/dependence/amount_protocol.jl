@@ -113,14 +113,17 @@ function fit_amount_dependence(dep::MultisiteGaussian, ctx::FitContext, a::Amoun
 end
 
 # the levels `cdf(Normal(), x)` of the wet sites of each day with a wet site, `x` given by `draw_x!(x, n)` or by the noise
-function _normal_levels!(draw_x!, U::AbstractMatrix{Float64}, s::AmountSimData)
+_normal_levels!(draw_x!, U::AbstractMatrix{Float64}, s::AmountSimData) = _normal_levels!(draw_x!, U, s.O, s.M, s.noise)
+
+# the same on the occurrence `O` and the `noise`, a function of them so that it is compiled for their types
+function _normal_levels!(draw_x!, U::AbstractMatrix{Float64}, O::Matrix{Bool}, M::Int, noise)
     D, L = size(U)
     x = zeros(D)
     for n in 1:L
-        any(view(s.O, :, s.M + n)) || continue
-        s.noise isa AbstractMatrix ? copyto!(x, view(s.noise, :, n)) : draw_x!(x, n)
+        any(view(O, :, M + n)) || continue
+        noise isa AbstractMatrix ? copyto!(x, view(noise, :, n)) : draw_x!(x, n)
         for i in 1:D
-            s.O[i, s.M+n] && (U[i, n] = cdf(Normal(), x[i]))
+            O[i, M+n] && (U[i, n] = cdf(Normal(), x[i]))
         end
     end
     return U
@@ -130,12 +133,17 @@ end
 _noise_rng(rng, s::AmountSimData) = s.noise isa AbstractRNG ? s.noise : rng
 
 function simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, ::Nothing, θ, s::AmountSimData)
-    r = _noise_rng(rng, s)
-    return _normal_levels!((x, n) -> randn!(r, x), U, s)
+    return _independent_levels!(_noise_rng(rng, s), U, s)
 end
+
+_independent_levels!(r, U, s) = _normal_levels!((x, n) -> randn!(r, x), U, s)
 
 function simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, ::MultisiteGaussian,
         θ::GaussianDependenceParams, s::AmountSimData)
-    r = _noise_rng(rng, s)
-    return _normal_levels!((x, n) -> draw!(r, x, θ, group_index(θ, s.z[n], s.n2t[n])), U, s)
+    return _gaussian_levels!(_noise_rng(rng, s), U, θ, s)
+end
+
+function _gaussian_levels!(r, U, θ, s)
+    buf = zeros(size(U, 1))
+    return _normal_levels!((x, n) -> _draw!(r, x, buf, θ, group_index(θ, s.z[n], s.n2t[n])), U, s)
 end

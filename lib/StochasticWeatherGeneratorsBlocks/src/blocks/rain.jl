@@ -117,7 +117,11 @@ _rain_pastkey(past::NamedTuple, out::Symbol) = haskey(past, out) ? out : (haskey
 
 function simulate_block!(rng, out::BlockOutput, b::Rain, θ::RainParams, ctx::BlockSimContext)
     outkey = first(keys(out.values))
-    Y = out.values[outkey]
+    return _simulate_rain!(rng, out, out.values[outkey], outkey, b, θ, ctx)
+end
+
+# the simulation of a Rain block into the values `Y`, a function of them so that it is compiled for their type
+function _simulate_rain!(rng, out, Y, outkey, b::Rain, θ::RainParams, ctx::BlockSimContext)
     D, L = size(Y)
     occ = b.occurrence
     M = occ.memory
@@ -162,6 +166,6 @@ function simulate_block!(rng, out::BlockOutput, b::Rain, θ::RainParams, ctx::Bl
 end
 
 # the amount of station `s` in regime `k` at period index `t` at the level `u` of its law
-_amount_quantile(θ::RainParams, k::Int, t::Int, s::Int, u::Real) =
+_amount_quantile(θ::RainParams, k::Int, t::Int, s::Int, u::Real)::Float64 =
     θ.expmix !== nothing ? _expmix_quantile(view(θ.expmix[1], :, t, k, s), view(θ.expmix[2], :, t, k, s), u) :
     θ.mixtures !== nothing ? _quantile(θ.mixtures[k, t, s], u) : _quantile(θ.amounts.laws[k, t, s], u)

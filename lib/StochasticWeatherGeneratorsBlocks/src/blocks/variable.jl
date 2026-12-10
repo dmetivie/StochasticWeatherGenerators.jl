@@ -162,16 +162,21 @@ end
 function simulate_block!(rng, out::BlockOutput, b::Variable, θ::AR1Params, ctx::BlockSimContext)
     name = first(keys(out.values))
     Y = out.values[name]
-    D, L = size(Y)
-    z, t = ctx.z, ctx.n2t
-    cop = θ.copula
-    noise = ctx.noise
-    ε = zeros(D, L)
+    ε = zeros(size(Y))
     y0 = _previous_day(get(ctx.past, name, nothing))
+    _ar1_kernel!(rng, Y, ε, θ, θ.copula, ctx.z, ctx.n2t, y0, ctx.noise)
+    return BlockOutput(out.values, ε, out.derived)
+end
+
+# the recursion of the values `Y` and standardized innovations `ε` (D×L); a function of its arguments so that it is
+# compiled for their types
+function _ar1_kernel!(rng, Y, ε, θ, cop, z, t, y0, noise)
+    D, L = size(Y)
     x = zeros(D)
+    buf = zeros(D)
     yprev = zeros(D)
     drawε!(n) = if cop !== nothing
-        draw!(rng, x, cop, group_index(cop, z[n], t[n]))
+        _draw!(rng, x, buf, cop, group_index(cop, z[n], t[n]))
     else
         randn!(rng, x)
     end
@@ -200,5 +205,5 @@ function simulate_block!(rng, out::BlockOutput, b::Variable, θ::AR1Params, ctx:
             Y[s, n] = c === nothing ? yprev[s] : (yprev[s] > c ? yprev[s] : c)
         end
     end
-    return BlockOutput(out.values, ε, out.derived)
+    return Y
 end
