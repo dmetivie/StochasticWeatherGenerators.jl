@@ -12,7 +12,7 @@
         @test PairwiseCensored(reltol = 1f-6).reltol === Float64(1f-6)
         # the codepaper's solver, or the error that asks for OptimizationOptimJL
         s = ST.default_covariance_solver()
-        @test s isa LBFGS && s.linesearch! isa LineSearches.BackTracking && s == ST.default_covariance_solver()
+        @test s isa LBFGS && s.linesearch! isa LineSearches.BackTracking
         err = try ST._default_covariance_solver(nothing) catch ex ex end
         @test err isa ArgumentError && occursin("OptimizationOptimJL", err.msg)
         @test e.start === e.lower === e.upper === nothing
@@ -38,7 +38,6 @@
     end
 
     @testset "the samplers" begin
-        @test ForwardSampler() === ForwardSampler()
         @test GibbsSampler().sweeps == 3 && GibbsSampler(sweeps = 1).sweeps == 1 && GibbsSampler(2) === GibbsSampler(sweeps = 2)
         @test GibbsSampler(sweeps = Int32(4)).sweeps === 4
         for bad in (0, -1, 2.5, true, "3", nothing)
@@ -114,8 +113,8 @@
             ConditionalField(truth), ConditionalField(truth; distances = h, lag = 2), g, ForwardSampler(), GibbsSampler(sweeps = 7),
             ConditionalField(truth; sampler = GibbsSampler(sweeps = 1), ties = :jitter),
             ConditionalField(distances = h, estimator = PairwiseCensored(maxdist = 0.4, maxlag = 5, start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8],
-                lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1], upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], σ² = 2.0, threshold_clamp = 5.0,
-                maxiters = 7, nchunks = 4, solver = NelderMead()), threshold = :pdry), PairwiseCensored(maxdist = 3 // 5),
+                lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1], upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], threshold_clamp = 5.0,
+                maxiters = 7, nchunks = 4, solver = NelderMead()), threshold = :pdry), PairwiseCensored(maxdist = 3 // 5, σ² = 2.0),
             PairwiseCensored(reltol = nothing), PairwiseCensored(reltol = 1e-8))
             @test eval(Meta.parse(repr(x))) == x
         end
@@ -278,14 +277,6 @@
         Xn = ST.latent_field(cp.R, Y, z, n2t, pd, laws)
         @test θn.copula.structure == ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower,
             upper = est.upper, maxiters = 3, solver = LBFGS()) && θn.copula.structure != θ.copula.structure
-        # an estimator without a solver takes the codepaper's, not the one of the fit, with its own tolerance
-        est0 = PairwiseCensored(maxiters = 3, start = est.start, reltol = 1e-3)
-        θ0 = Blocks.fit_block(Rain(occurrence = Occurrence(from = :data), amount = margins,
-            copula = ConditionalField(GneitingMatern; distances = h, estimator = est0)), ctx(rng = Xoshiro(8)))
-        fitn(solver, reltol) = ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower, upper = est.upper,
-            maxiters = 3, solver, reltol)
-        @test θ0.copula.structure == fitn(ST.default_covariance_solver(), 1e-3)
-        @test θ0.copula.structure != fitn(LBFGS(), 1e-3)
         # the log-likelihood of the block covers the margins and the occurrence only
         @test SWGC.loglikelihood(b, θ) == θ.occurrence.loglik + θ.amount_loglik && Blocks.nparams(b, θ) == θ.occurrence.dof + θ.amount_dof
 

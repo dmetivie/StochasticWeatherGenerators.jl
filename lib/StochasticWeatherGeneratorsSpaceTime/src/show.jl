@@ -22,10 +22,16 @@ function _hash_fields(a, fields, h::UInt)
     h = hash(nameof(typeof(a)), h)
     for f in fields
         x = getfield(a, f)
-        h = f in (:solver, :adtype) ? hash(x === nothing ? nothing : repr(x), h) : hash(x, h)
+        h = f in (:solver, :adtype) ? hash(x === nothing ? nothing : repr(x), h) : hash(_hash_value(x), h)
     end
     return h
 end
+
+# -0.0 == 0.0 but their hashes differ: the values are hashed with the sign of their zeros dropped
+_hash_value(x::AbstractFloat) = x + zero(x)
+_hash_value(x::AbstractArray{<:AbstractFloat}) = x .+ zero(eltype(x))
+_hash_value(x::NamedTuple) = map(_hash_value, x)
+_hash_value(x) = x
 
 Base.:(==)(a::PairwiseCensored, b::PairwiseCensored) = _same_fields(a, b, _ESTIMATOR_FIELDS)
 Base.hash(a::PairwiseCensored, h::UInt) = _hash_fields(a, _ESTIMATOR_FIELDS, h)

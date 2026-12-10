@@ -29,7 +29,18 @@ function _check_distances(h)
     all(iszero, diag(h)) || throw(ArgumentError("distances must have a zero diagonal"))
     isapprox(h, h'; rtol=1e-12, atol=0) || throw(ArgumentError("distances must be symmetric"))
     all(>=(0), h) || throw(ArgumentError("distances must be nonnegative"))
+    ij = _colocated(h)
+    ij === nothing || throw(ArgumentError(
+        "the sites $(ij[1]) and $(ij[2]) are at distance 0: the field of two sites at one place is singular"))
     return Matrix{Float64}(h)
+end
+
+# the first two distinct sites at distance 0, or `nothing`
+function _colocated(h)
+    for j in axes(h, 2), i in 1:j-1
+        iszero(h[i, j]) && return (i, j)
+    end
+    return nothing
 end
 
 # ---------------------------------------------------------------- the estimator
@@ -247,6 +258,8 @@ function _check_estimator(e::PairwiseCensored)
     e.pairs === nothing || e.pairs isa AllPairs || throw(ArgumentError(
         "a ConditionalField scores all the pairs within a distance: its estimator needs pairs = AllPairs(…) (or nothing), " *
         "got $(repr(e.pairs))"))
+    e.σ² == 1 || throw(ArgumentError(
+        "the field of a ConditionalField has unit variance: its estimator needs σ² = 1, got σ² = $(e.σ²)"))
     _gneiting_settings(e)
     return e
 end
@@ -257,8 +270,10 @@ function _check_structure(m::GneitingMatern)
         throw(ArgumentError("the parameters of the GneitingMatern must be finite, got $m"))
     (m.σ² > 0 && m.c > 0 && m.a > 0 && m.ν > 0) ||
         throw(ArgumentError("σ², c, a and ν of the GneitingMatern must be positive, got $m"))
-    (0 <= m.α <= 1 && 0 <= m.β <= 1 && m.δ >= 0) ||
-        throw(ArgumentError("α and β of the GneitingMatern must be in [0, 1] and δ nonnegative, got $m"))
+    (0 < m.α <= 1 && 0 <= m.β <= 1 && m.δ >= 0) ||
+        throw(ArgumentError("α of the GneitingMatern must be in (0, 1], β in [0, 1] and δ nonnegative, got $m"))
+    m.σ² == 1 || throw(ArgumentError(
+        "the field of a ConditionalField has unit variance: its GneitingMatern needs σ² = 1, got $m"))
     return m
 end
 
@@ -306,6 +321,10 @@ function _field_distances(c::ConditionalField, data, D::Integer)
             "ConditionalField needs the coordinates of the stations (the columns LAT and LON) or " *
             "`ConditionalField(distances = …)`"))
         h = SWGC.distances(data)
+        ij = _colocated(h)
+        ij === nothing || throw(ArgumentError(
+            "the stations $(SWGC.stations(data)[ij[1]]) and $(SWGC.stations(data)[ij[2]]) have the same coordinates: the " *
+            "field of two stations at one place is singular"))
     else
         h = c.distances
     end

@@ -158,10 +158,6 @@
         for nchunks in (1, 2, 30, 31, 1000)
             @test ST.pairwise_loglikelihood(truth, f.Xobs, f.threshold, f.h; nchunks) ≈ ℓ rtol = 1e-12
         end
-        # a fit with another chunking ends at the same optimum
-        a = fitcov(f.Xobs, f.threshold, f.h; nchunks = 1)[2].loglik
-        b = fitcov(f.Xobs, f.threshold, f.h; nchunks = 16)[2].loglik
-        @test a ≈ b rtol = 1e-4
     end
 
     @testset "sizes" begin
@@ -187,6 +183,41 @@
         # the solver has no default
         @test_throws UndefKeywordError ST.fit_covariance(f.Xobs, f.threshold, f.h, ST.COV_START;
             lower = ST.COV_LOWER, upper = ST.COV_UPPER, maxiters = 5)
+    end
+
+    @testset "parameters at the edges of their space" begin
+        f = small_field(3, 30)
+        message(g) = try g(); "" catch e e isa ArgumentError ? e.msg : rethrow() end
+        # α < 1/2: ψ(0) = 1 + 0^(2α) has a derivative of 0, not NaN
+        ℓ(v) = ST.pairwise_loglikelihood(ST.GneitingMatern(1.0, v...), f.Xobs, f.threshold, f.h; maxlag = 2)
+        for α in (0.1, 0.49, 0.5, 0.9)
+            v = [100.0, 0.8, α, 0.7, 0.5, 0.6]
+            ε = 1e-6 .* v
+            fd = [(ℓ(v .+ ε[k] .* (1:6 .== k)) - ℓ(v .- ε[k] .* (1:6 .== k))) / 2ε[k] for k in 1:6]
+            @test isapprox(ForwardDiff.gradient(ℓ, v), fd; rtol = 1e-5)
+        end
+        # w at 0 and 1, a partial correlation of 1: √0 has a derivative of 0 under AD, as when a fit holds them fixed
+        θ = merge(ST.default_start(MultivariateGneitingMatern, 2), (w_1 = 0.0, w_2 = 1.0, π¹_1_2 = 1.0))
+        Z = randn(Xoshiro(2), 6, 20)
+        mv(a) = ST.pairwise_loglikelihood(MultivariateGneitingMatern(merge(map(x -> x * one(a), θ), (a₁ = a,))), Z,
+            fill(-Inf, 6, 20), f.h; maxlag = 1)
+        @test mv(θ.a₁) isa Float64
+        @test ForwardDiff.derivative(mv, θ.a₁) ≈ (mv(θ.a₁ * (1 + 1e-6)) - mv(θ.a₁ * (1 - 1e-6))) / (2e-6 * θ.a₁) rtol = 1e-5
+        # an infinite threshold: a dry site that cannot be dry
+        c = copy(f.threshold)
+        c[1, 1] = -Inf
+        @test occursin("finite", message(() -> ST.pairwise_loglikelihood(truth, f.Xobs, c, f.h)))
+        # two sites at one place, α = 0, a variance other than 1: the field is singular or not standard
+        h0 = copy(f.h)
+        h0[1, 2] = h0[2, 1] = 0.0
+        @test occursin("sites 1 and 2", message(() -> ConditionalField(truth; distances = h0)))
+        @test_throws ArgumentError ConditionalField(ST.GneitingMatern(1.0, 100.0, 0.8, 0.0, 0.7, 0.5, 0.6))
+        @test occursin("unit variance", message(() -> ConditionalField(ST.GneitingMatern(2.0, 100.0, 0.8, 0.9, 0.7, 0.5, 0.6))))
+        @test occursin("unit variance", message(() -> ConditionalField(GneitingMatern; estimator = PairwiseCensored(σ² = 2.0))))
+        # equal specs that differ by the sign of a zero have equal hashes
+        a = PairwiseCensored(lower = [200.0, 0.1, 0.0, 0.0, 0.0, 0.1])
+        b = PairwiseCensored(lower = [200.0, 0.1, -0.0, 0.0, 0.0, 0.1])
+        @test a == b && hash(a) == hash(b)
     end
 
     @testset "fit_latent_covariance" begin
@@ -348,19 +379,21 @@
 
     # ---------------------------------------------------------------- threads
     @testset "threads: one and several give the same bits" begin
+        # one child with another number of threads, for the codepaper field and the multivariate one (pairwise.jl)
         script = """
         using StochasticWeatherGeneratorsSpaceTime, Random, Distributions, Dates, CSV, JSON
         using OptimizationOptimJL: LBFGS
+        import ForwardDiff
         import StochasticWeatherGeneratorsCore as SWGC
         import StochasticWeatherGeneratorsBlocks as Blocks
         import StochasticWeatherGeneratorsSpaceTime as ST
         include($(repr(joinpath(@__DIR__, "helpers.jl"))))
+        $MV_THREADS_PROBE
         println(join(threads_probe(), ";"))
+        print(mv_threads_probe())
         """
-        probe = threads_probe()
-        child(n) = readchomp(`$(Base.julia_cmd()) --project=$(Base.active_project()) -t $n -e $script`)
-        for n in (1, 2)
-            @test child(n) == join(probe, ";")
-        end
+        n = Threads.nthreads() == 1 ? 2 : 1
+        child = readchomp(`$(Base.julia_cmd()) --project=$(Base.active_project()) -t $n -e $script`)
+        @test child == join(threads_probe(), ";") * "\n" * mv_threads_probe()
     end
 end

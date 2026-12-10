@@ -182,10 +182,10 @@ function _cvine_correlation(π::AbstractVector, p::Integer)
         rest = one(T)
         for k in 1:j-1
             z = π[_cpc_index(k, j, p)]
-            L[j, k] = z * sqrt(rest)
+            L[j, k] = z * _sqrt0(rest)
             rest *= 1 - z^2
         end
-        L[j, j] = sqrt(rest)
+        L[j, j] = _sqrt0(rest)
     end
     R = Matrix{T}(undef, p, p)
     for j in 1:p, i in 1:j
@@ -222,6 +222,9 @@ end
 # ψ(u; r, α) = 1 + (|u| / r)^2α, exactly 1 at u = 0
 _ψ(u, r, α) = iszero(u) ? one(r * α) : 1 + (abs(u) / r)^(2α)
 
+# √x with a zero derivative at x = 0, where `sqrt` has an infinite one that gives NaN under AD
+_sqrt0(x) = x > 0 ? sqrt(x) : zero(x)
+
 # the temporal factors of lag `u` shared by every pair of variables
 function _lag_factors(m::MultivariateGneitingMatern, u)
     return (a₁=_ψ(u, m.a₁, m.α₁)^m.β, a₂=_ψ(u, m.a₂, m.α₂)^-m.β, d₁=_ψ(u, m.d₁, m.ε₁)^m.δ, d₂=_ψ(u, m.d₂, m.ε₂)^-m.δ,
@@ -246,8 +249,8 @@ function _pair_coefficients(m::MultivariateGneitingMatern, f, i::Integer, j::Int
         νᵢⱼ = (νᵢ + νⱼ) / 2
         n = exp((νᵢ + νⱼ) * log(cᵢⱼ) - νᵢ * log(cᵢ) - νⱼ * log(cⱼ) + loggamma(νᵢⱼ) - (loggamma(νᵢ) + loggamma(νⱼ)) / 2) *
             sqrt((1 - m.A[i]^2) * (1 - m.A[j]^2)) * sqrt((1 - m.B[i]^2) * (1 - m.B[j]^2))
-        wT = sqrt(m.w[i] * m.w[j]) * sqrt((1 - m.C[i]^2) * (1 - m.C[j]^2))
-        wS = sqrt((1 - m.w[i]) * (1 - m.w[j]))
+        wT = _sqrt0(m.w[i] * m.w[j]) * sqrt((1 - m.C[i]^2) * (1 - m.C[j]^2))
+        wS = _sqrt0((1 - m.w[i]) * (1 - m.w[j]))
     end
     return (temporal=wT * m.R¹[i, j] / τ, spatial=wS * m.R²[i, j] * n / (η * κ), range=cᵢⱼ * sqrt(η), ν=νᵢⱼ,
         scale=2^(1 - νᵢⱼ) / gamma(νᵢⱼ))

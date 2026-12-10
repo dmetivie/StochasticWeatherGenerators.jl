@@ -101,14 +101,14 @@ end
 function _pairwise_loglikelihood_items(model, X, c, Φc, erf_c, items_u0, items_u; maxlag, keep=nothing, group=nothing,
     kernel=pair_loglikelihood_censored, bivariate_cdf=:tsay_ke, nchunks=16)
     constants = _cdf_constants(bivariate_cdf)
-    if model isa AbstractVector
-        T = mapreduce(_eltype, promote_type, model)
-        params_u0 = [_lag_pair_params(m, items_u0, 0, constants) for m in model]
-        params_u = [[_lag_pair_params(m, items_u, u, constants) for m in model] for u in 1:maxlag]
-    else
-        T = _eltype(model)
-        params_u0 = _lag_pair_params(model, items_u0, 0, constants)
-        params_u = [_lag_pair_params(model, items_u, u, constants) for u in 1:maxlag]
-    end
+    models = model isa AbstractVector ? model : [model]
+    T = mapreduce(_eltype, promote_type, models)
+    # the pair parameters of each structure (columns) at the lags 0:maxlag (rows), one task each
+    tasks = [Threads.@spawn(_lag_pair_params(m, u == 0 ? items_u0 : items_u, u, constants)) for u in 0:maxlag, m in models]
+    params_u0, params_u = _lag_params(map(fetch, tasks), Val(model isa AbstractVector))
     return _chunked_loglikelihood(params_u0, params_u, X, c, Φc, erf_c, nchunks, zero(T); kernel, group, keep)
 end
+
+# the parameters at lag 0 and at the lags 1:maxlag, of every structure or of the only one
+_lag_params(P::Matrix, ::Val{true}) = (P[1, :], [P[u, :] for u in 2:size(P, 1)])
+_lag_params(P::Matrix, ::Val{false}) = (P[1, 1], [P[u, 1] for u in 2:size(P, 1)])

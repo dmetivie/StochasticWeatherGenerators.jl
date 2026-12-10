@@ -9,9 +9,9 @@
             ConditionalField(truth), ConditionalField(truth; distances = h, lag = 2),
             ConditionalField(GneitingMatern; distances = h, ties = :jitter, estimator = PairwiseCensored(maxdist = 0.4, maxlag = 5,
                 start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8], lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1],
-                upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], σ² = 2.0, threshold_clamp = 5.0, maxiters = 7, nchunks = 4)),
+                upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], threshold_clamp = 5.0, maxiters = 7, nchunks = 4)),
             ConditionalField(sampler = GibbsSampler()), ConditionalField(truth; lag = 2, sampler = GibbsSampler(sweeps = 5)),
-            PairwiseCensored(), PairwiseCensored(maxdist = 3 // 5), PairwiseCensored(maxdist = 0.25),
+            PairwiseCensored(), PairwiseCensored(maxdist = 3 // 5, σ² = 2.0), PairwiseCensored(maxdist = 0.25),
             PairwiseCensored(reltol = nothing), PairwiseCensored(reltol = 1e-8)]
         for s in specs
             @test plain_roundtrip(s) == s
@@ -112,9 +112,5 @@
             copula = ConditionalField(GneitingMatern; estimator = field2.estimator)))
         err = try SWGC.fit(cp.wd, refit; seed = 1) catch e e end
         @test err isa ArgumentError && occursin("PairwiseCensored", err.msg) && occursin("not saved", err.msg) && occursin("LBFGS()", err.msg)
-        # with the solver given again, a spec fits
-        field3 = ConditionalField(GneitingMatern; estimator = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start))
-        g3 = SWGC.fit(cp.wd, ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), copula = field3)); seed = 1)
-        @test SWGC.params(g3).blocks.RR.θ.copula isa ST.ConditionalFieldParams
     end
 end

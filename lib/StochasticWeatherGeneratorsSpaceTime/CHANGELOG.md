@@ -41,7 +41,8 @@
   multivariate field, with a threshold per value and day, one structure per group of days (`group`), a selection of days
   (`keep`), and `given = :none` (unconditional, with the symmetrized bivariate normal cdf of `norm_cdf_2d_vfast`) or
   `given = :occurrence` (the kernel of `PairwiseCensored`). It is summed by the chunked accumulator of the codepaper's
-  likelihood, now general in its kernel, groups and selection, and does not depend on the number of threads.
+  likelihood, now general in its kernel, groups and selection, and does not depend on the number of threads. The pair
+  parameters of each structure and lag are computed in parallel tasks.
 - The pair designs `AllPairs(; maxdist = 2//3)`, the codepaper's, and `SampledPairs(; ncenters = 15, npartners = 15,
   scale = 100.0)`, MSTWeatherGen's (centres by k-means of the site coordinates, partners drawn with the weight
   `1 / ((h / scale)² + 1)`); `site_pairs` draws the site pairs of a design, and `item_pairs` expands them to pairs of
@@ -70,6 +71,17 @@
   turn) or `:joint` (all the parameters in one step), `nothing` by default for the model's choice. A `ConditionalField`
   fits its six parameters in one step: it takes `nothing` or `:joint`, refuses `:stepwise`, and its fit is unchanged. A
   `PairwiseCensored` saved without it loads with `nothing`.
+
+### Fixed (against the codepaper and the first version of the multivariate field)
+- The temporal factor ψ(0) = 1 of `GneitingMatern` has zero derivatives: the codepaper's `1 + (0 / a)^(2α)` gives a NaN
+  gradient for α < 1/2, so that its fits stop on α = 1/2 and report convergence, or fail from a start below it. The values
+  are unchanged; the codepaper fits with the default solver are unchanged bit for bit, and a fit whose line search tried
+  α < 1/2 moves in its last digits.
+- The square roots of `w`, `1 - w` and the C-vine of `MultivariateGneitingMatern` have a zero derivative at 0: a `w` at 0
+  or 1, or a partial correlation at ±1, gave a NaN gradient.
+- `ConditionalField` refuses two stations at one place (the field is singular), `α = 0` and a variance other than 1, in
+  its structure or its estimator; `pairwise_loglikelihood` of a `GneitingMatern` refuses an infinite threshold; equal
+  specs that differ by the sign of a zero have equal hashes.
 
 ### Verified against the codepaper
 The tests compare with the fixtures of `test/reference/codepaper`, produced by `david_proj` of `HMM_Spatial_codepaper`

@@ -31,7 +31,7 @@ matern(h, c, ν) = matern_scaled(h, c, ν, 2^(1 - ν) / gamma(ν))
 Covariance of two sites at distance `h`, a number or an array, and `u` days apart.
 """
 function covariance(m::GneitingMatern, h, u)
-    ψ = 1 + (u / m.a)^(2m.α)
+    ψ = _ψ(u, m.a, m.α)   # SWG: exactly 1 at u = 0, with zero derivatives
     return m.σ² .* matern.(h, m.c * ψ^(m.β / 2), m.ν) ./ ψ^(m.δ + m.β)
 end
 
@@ -207,7 +207,7 @@ function _active_pair_indices(X, pairs_u0, pairs_u, maxlag)
 end
 
 function _lag_pair_params(m::GneitingMatern, pairs, u, scale, constants::F=_bivariate_cdf_constants) where {F}   # SWG: `constants`
-    ψ = 1 + (u / m.a)^(2m.α)
+    ψ = _ψ(u, m.a, m.α)   # SWG: 0^(2α) has a NaN derivative for α < 1/2
     c_u = m.c * ψ^(m.β / 2)
     amp = m.σ² / ψ^(m.δ + m.β)
     return map(pairs) do (i, j, h)
@@ -301,6 +301,7 @@ approximation [`norm_cdf_2d_vfast`](@ref) in both orders, or `:genz`, [`norm_cdf
 function pairwise_loglikelihood(model, X, threshold, distances; maxdist=2maximum(distances) / 3, maxlag=10, nchunks=16,
     bivariate_cdf=:tsay_ke)   # SWG: `nchunks`, `bivariate_cdf`
     _check_field_sizes(X, threshold, distances)   # SWG
+    all(isfinite, threshold) || throw(ArgumentError("the thresholds must be finite: clamp them, e.g. to ±6"))   # SWG
     _cdf_constants(bivariate_cdf)   # SWG
     pairs_u0, pairs_u = _near_pairs(distances, maxdist)
     Φc = cdf.(Normal(), threshold)
