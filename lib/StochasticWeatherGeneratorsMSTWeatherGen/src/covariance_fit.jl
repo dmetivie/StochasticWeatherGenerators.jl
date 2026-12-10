@@ -130,8 +130,8 @@ function _Field(Z::AbstractMatrix, T::AbstractMatrix, items_u0, items_u, thresho
     return _Field(Matrix{Float64}(Z), c, cdf.(Normal(), c), erf.(c ./ sqrt(2)), items_u0, items_u)
 end
 
-# what one fit sees: the spec, the days kept, the period indices `ts` of the later days with their design matrices and
-# the index `group[n]` of day n in `ts` (one structure when `ts` has one entry)
+# what one fit sees: the spec, the days kept, the period indices `ts` of the later days with distinct design rows, their
+# design matrices and the index `group[n]` in `ts` of the structure of day n (one structure when `ts` has one entry)
 struct _Problem{P,K,F}
     spec::P
     field::F
@@ -139,34 +139,48 @@ struct _Problem{P,K,F}
     ts::Vector{Int}
     design::Vector{Matrix{Float64}}
     group::Vector{Int}
+    p::Int
 end
 
 function _Problem(spec, field, keep::_Keep, n2t::AbstractVector{<:Integer})
+    p = count(n -> _group(n) === :c, SPSM.paramnames(spec))
+    SPSM.paramnames(spec) == _parameter_names(p) || throw(ArgumentError(
+        "the covariance spec must have the parameters $(_parameter_names(p)) in this order"))
     ts = sort!(unique(n2t[keep.later]))
-    # a constant spec has one structure
-    (isempty(ts) || all(b -> b isa SPSM.ConstantBasis, spec.bases)) && (ts = isempty(ts) ? [1] : ts[1:1])
+    isempty(ts) && (ts = [1])
+    full = [Matrix{Float64}(SPSM.design_matrix(b, ts)) for b in spec.bases]
+    # the period indices with the same design rows (a constant or indicator spec) share the structure of the first
+    index = Dict{Vector{Float64},Int}()
+    first = Int[]
+    at = map(eachindex(ts)) do i
+        get!(index, reduce(vcat, (d[i, :] for d in full))) do
+            push!(first, i)
+            length(first)
+        end
+    end
     pos = zeros(Int, 366)
-    pos[ts] .= eachindex(ts)
+    pos[ts] .= at
     group = [keep.later[n] ? pos[n2t[n]] : 1 for n in eachindex(n2t)]
-    design = [Matrix{Float64}(SPSM.design_matrix(b, ts)) for b in spec.bases]
-    return _Problem(spec, field, keep, ts, design, group)
+    return _Problem(spec, field, keep, ts[first], [d[first, :] for d in full], group, p)
 end
 
 # the structures of the coefficients β, one per period index of the problem
 function _structures(P::_Problem, β::AbstractVector)
     spec = P.spec
-    names = SPSM.paramnames(spec)
-    η = map(j -> P.design[j] * view(β, SPSM.blockrange(spec, j)), Tuple(1:length(names)))
-    θ(i) = map((n, l, e) -> _differentiable(n, l, SPSM.apply_link(l, e[i]), eltype(β)), names, spec.links, η)
-    return [MultivariateGneitingMatern(NamedTuple{names}(θ(i))) for i in eachindex(P.ts)]
+    η = map(j -> P.design[j] * view(β, SPSM.blockrange(spec, j)), Tuple(eachindex(spec.links)))
+    return [_structure(map((l, e) -> SPSM.apply_link(l, e[i]), spec.links, η), P.p) for i in eachindex(P.ts)]
 end
 
-# under AD, a w fixed at 0 or 1 moves inside (0, 1) by a rounding: SpaceTime's √(wᵢwⱼ) and √((1 - wᵢ)(1 - wⱼ)) have no
-# derivative there, and their zero partials would give NaN
-_differentiable(_, _, x, ::Type{Float64}) = x
-function _differentiable(name, link, x, ::Type)
-    (_fixed(link) && _group(name) === :w) || return x
-    return x == 0 ? 1e-100 : x == 1 ? prevfloat(1.0) : x
+# the structure of the values `v` of the parameters of `p` variables in the order of `default_start`: the arithmetic of
+# SpaceTime's constructor from a NamedTuple, without its lookups by name
+function _structure(v::Tuple, p::Int)
+    T = float(promote_type(map(typeof, v)...))
+    q = p * (p - 1) ÷ 2
+    variable(g) = T[v[15+(g-1)*p+i] for i in 1:p]
+    π¹ = T[v[15+6p+i] for i in 1:q]
+    π² = T[v[15+6p+q+i] for i in 1:q]
+    return MultivariateGneitingMatern{T}(ntuple(i -> T(v[i]), 15)..., ntuple(variable, 6)...,
+        ST._cvine_correlation(π¹, p), ST._cvine_correlation(π², p))
 end
 
 # the largest Matérn smoothness ν that is scored: BesselK takes ⌊ν⌋ recurrence steps, so that a far solver step in link
@@ -404,7 +418,7 @@ function fit_covariance(Z::AbstractMatrix, T::AbstractMatrix, lab::Labels, dista
         inlabel = BitVector(lab.z .== k)
         if lv === nothing
             P = _Problem(spec, field, _Keep(inlabel, inlabel), lab.n2t)
-            verbose && @info "MSTWeatherGen: covariance of label $k ($(count(inlabel)) days, $(length(P.ts)) period indices)"
+            verbose && @info "MSTWeatherGen: covariance of label $k ($(count(inlabel)) days, $(length(P.ts)) structures)"
             β[:, k], loglik[k], steps = _fit_problem(P, θ0, p, D, e.maxlag, opts, "label $k")
             history[k] = (days = count(inlabel), steps = steps)
         else

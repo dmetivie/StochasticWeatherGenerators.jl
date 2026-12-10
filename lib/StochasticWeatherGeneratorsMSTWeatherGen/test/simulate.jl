@@ -196,5 +196,12 @@ lagcov(Z, u) = (N = size(Z, 2); Z[:, u+1:N] * transpose(Z[:, 1:N-u]) / (N - u))
         @test τ == [16, 46, 77, 107, 138, 168, 199, 229, 260, 290, 321, 351]
         @test node[1] == 1 && node[31] == 1 && node[32] == 2 && node[366] == 12
         @test MST._nodes(1, 400)[1] == 1:366
+        # a NamedTuple of indicator seasons: the nodes are its common levels, exact on every day; one smooth part is smooth
+        lev = [Blocks.season_of_index(FOUR, τ) for τ in 1:366]
+        τ, node = MST._nodes((c = FOUR, w = 0), 12)
+        @test τ == [1, 61, 153, 245] && node == lev
+        τ, node = MST._nodes((c = FOUR, w = Monthly()), 3)
+        @test length(τ) == 12 && all(Blocks.month_of_index(τ[node[t]]) == Blocks.month_of_index(t) for t in 1:366)
+        @test MST._nodes((c = FOUR, w = 1), 12)[1] == MST._nodes(1, 12)[1]
     end
 end

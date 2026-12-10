@@ -90,7 +90,8 @@ function _encode_smooth(m)
 end
 
 function _decode_smooth(x)
-    m = SPSM.SmoothDistribution(Blocks.decode_field(x.family), 366; K = Int(x.K), season = _decode_season(x.season))
+    m = SPSM.SmoothDistribution(Blocks.decode_field(x.family), 366; K = Int(x.K),
+        season = map(season_basis, _decode_season(x.season)))
     m.ps .= x.coefs
     return m
 end

@@ -34,10 +34,16 @@ Return the memory of the cached factors and maps, in bytes.
 factor_bytes(F::LatentFactors) = sum((sizeof(W) + sizeof(L) for f in F.factors for (W, L) in f); init = 0) +
                                  sum((sizeof(A) for A in values(F.maps)); init = 0)
 
-# the nodes of a season: the levels of an indicator or constant season (the first period index of each), else `n`
-# evenly spaced period indices, each period index taking its nearest node on the cyclic calendar
+# the nodes of a season: the levels of an indicator or constant season (the first period index of each), the common
+# levels of a NamedTuple of them, else `n` evenly spaced period indices, each period index taking its nearest node on the
+# cyclic calendar
 function _nodes(season, n::Integer)
-    lv = season isa NamedTuple ? nothing : _levels(season_basis(season))
+    lv = if season isa NamedTuple
+        bs = map(season_basis, season)
+        all(b -> _levels(b) !== nothing, bs) ? _pool_levels(bs) : nothing
+    else
+        _levels(season_basis(season))
+    end
     if lv !== nothing
         lev, L = lv
         return Int[something(findfirst(==(l), lev), 0) for l in 1:L], lev

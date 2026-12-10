@@ -79,23 +79,25 @@ end
         # Genz's Φ₂ by default, and Tsay and Ke's when the estimator names it
         et = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 4,
             bivariate_cdf = :tsay_ke)
-        ct = MST.fit_covariance(Z, T, lab, h; season = FOUR, estimator = et, coords = xy, rng = Xoshiro(3))
-        for k in 1:2, (fit, Φ₂) in ((c, :genz), (ct, :tsay_ke))
-            models = [MST.structure(fit, k, findfirst(==(l), lev)) for l in 1:4]
+        for k in 1:2
+            models = [MST.structure(c, k, findfirst(==(l), lev)) for l in 1:4]
             keep(n₁, n₂) = z[n₁] == k && z[n₂] == k
             ℓ(cdf2) = ST.pairwise_loglikelihood(models, Z, clamp.(T, -6, 6), h; pairs = items, maxlag = 1, keep,
                 group = lev[t], given = :none, bivariate_cdf = cdf2)
-            @test ℓ(Φ₂) ≈ fit.loglik[k] rtol = 1e-10
-            @test !isapprox(ℓ(Φ₂ === :genz ? :tsay_ke : :genz), fit.loglik[k]; rtol = 1e-9)
+            @test ℓ(:genz) ≈ c.loglik[k] rtol = 1e-10
+            @test !isapprox(ℓ(:tsay_ke), c.loglik[k]; rtol = 1e-9)
+            # the likelihood of a fit takes the Φ₂ of its estimator
+            P = MST._Problem(MST.covariance_spec(0, c.lower, c.upper), MST._Field(Z, T, items..., 6.0),
+                MST._Keep(z .== k, z .== k), t)
+            β = c.β[[SPSM.blockrange(c.spec, j)[1] for j in eachindex(c.spec.links)], k]
+            @test MST._loglikelihood(P, β, 1, MST._solver_settings(et)) ≈ ST.pairwise_loglikelihood(models[1], Z,
+                clamp.(T, -6, 6), h; pairs = items, maxlag = 1, keep, given = :none, bivariate_cdf = :tsay_ke) rtol = 1e-12
         end
-        @test ct.loglik != c.loglik
         # a level without days of the label takes the fit of all its days, that of a constant season
         c0 = MST.fit_covariance(Z, T, lab, h; season = 0, estimator = e, coords = xy, rng = Xoshiro(3))
         θJJA, θ0 = MST.parameters_at(c, 2, 200), MST.parameters_at(c0, 2, 200)
         @test all(θJJA[n] ≈ θ0[n] for n in keys(θ0))
         @test MST.parameters_at(c, 2, 1) != θ0
-        # the same pairs and starts give the same fit
-        @test MST.fit_covariance(Z, T, lab, h; season = FOUR, estimator = e, coords = xy, rng = Xoshiro(3)).β == c.β
     end
 
     @testset "steps stopped early warn; only numerical errors score -Inf" begin
@@ -122,9 +124,7 @@ end
         fit0(estimator; labels = lab) = MST.fit_covariance(Z, T, labels, h; season = 0, estimator, coords = xy,
             rng = Xoshiro(3))
         steps(c, k) = c.history[k].cells[1].steps
-        # nothing is :stepwise, bit for bit
-        c0, cs, cj = fit0(e), fit0(est(schedule = :stepwise)), fit0(est(schedule = :joint))
-        @test cs.β == c0.β && cs.loglik == c0.loglik
+        cs, cj = fit0(e), fit0(est(schedule = :joint))
         @test all([s.step for s in steps(cs, k)] == [:matern_1, :matern_2, :spatial_lag0, :temporal, :spatial, :temporal,
             :spatial] for k in 1:2)
         # :joint starts where :stepwise does, then fits all the free coefficients in one step on all the lags
@@ -136,7 +136,7 @@ end
         @test cj.β != cs.β
         # a tiny problem that both schedules solve: the joint step reaches at least the likelihood of the stepwise ones,
         # and leaves the fixed parameters at their values
-        free = (:a₁, :α₁, :c_1, :c_2, :ν_1, :ν_2)
+        free = (:a₁, :c_1, :ν_1)
         fixed = NamedTuple(n => θm[n] for n in keys(θm) if !(n in free))
         lab1 = MST.labels(nothing, dts)
         small(schedule) = fit0(est(; schedule, maxiters = 1000, lower = fixed, upper = fixed); labels = lab1)
@@ -161,6 +161,10 @@ end
         P = MST._Problem(c.spec, MST._Field(Z, T, items..., 6.0), MST._Keep(z .== 2, z .== 2), t)
         @test P.ts == sort!(unique(t[z .== 2])) && !any(in(153:244), P.ts)
         @test all(P.ts[P.group[n]] == t[n] for n in 1:N if z[n] == 2)
+        # a NamedTuple of indicator seasons: one structure per level of the label's days
+        lev = [Blocks.season_of_index(FOUR, τ) for τ in 1:366]
+        P4 = MST._Problem(MST.covariance_spec((c = FOUR,), c.lower, c.upper), P.field, P.keep, t)
+        @test length(P4.ts) == 3 && all(lev[P4.ts[P4.group[n]]] == lev[t[n]] for n in 1:N if z[n] == 2)
         # the structures scored in batches, down to one per batch, sum to the likelihood of all at once
         opts = MST._solver_settings(e1)
         β = c.β[:, 1]

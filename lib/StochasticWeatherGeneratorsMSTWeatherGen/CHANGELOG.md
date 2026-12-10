@@ -14,7 +14,8 @@
   bounds of the estimator: log for ranges, `c` and `ν`, an interval for the exponents, `A`, `B`, `C`, `w` and the
   partial correlations, a constant where `lower = upper`. An indicator or constant season fits each (label, level) cell
   on the pairs whose later day is in the level (a level without days of the label takes the label's fit over all its
-  days); a smooth season fits each label at once with one structure per period index of its days. The fit follows the
+  days); a smooth season fits each label at once with one structure per period index of its days (per common level when
+  a NamedTuple season has only indicators). The fit follows the
   stepwise schedule of the R package in link space: a Matérn start per variable, a spatial step at lag 0, then twice a
   temporal step and a spatial step; `c` starts at half the median distance of the site pairs. The bivariate normal cdf
   is the estimator's `bivariate_cdf`, Genz's (`:genz`) when it is `nothing`.
@@ -29,7 +30,8 @@
 - The simulation: the label path from the transitions (or `given = (regime = z,)`, without `past`), then the latent
   field by a vector autoregression of order `order` on the factors of each (label, node) cell that the labels can
   visit (`latent_factors`, `LatentFactors`, `visited_labels`, `simulate_latent!`), built once and shared by the members;
-  the nodes are the levels of an indicator season, else `nodes` evenly spaced period indices. The first `order` days
+  the nodes are the levels of an indicator season (the common levels of a NamedTuple of them), else `nodes` evenly
+  spaced period indices. The first `order` days
   come from the stationary law of the first cell. The output
   does not depend on the number of threads; `show(g)` prints the memory of the factors. MSTWeatherGen does not use
   `past`, as data or as a date (an `ArgumentError`): its first day is drawn from its law on day 1, and it declares
