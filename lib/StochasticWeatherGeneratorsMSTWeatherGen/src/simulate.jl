@@ -299,43 +299,66 @@ cells, so that it follows the stationary law of the new cell; `Z` keeps the days
 """
 function simulate_latent!(rng::AbstractRNG, Z::AbstractMatrix{Float64}, F::LatentFactors, z::AbstractVector{<:Integer},
         t::AbstractVector{<:Integer})
-    N, M = size(Z, 2), F.order
+    N = size(Z, 2)
     length(z) == length(t) == N || throw(DimensionMismatch("$(length(z)) labels and $(length(t)) period indices for $N days"))
-    N == 0 && return Z
+    return _latent_days!(rng, Z, F, z, t, _LatentState(size(Z, 1), F.order))
+end
+
+# the state of the autoregression between two calls of `_latent_days!`: the last `order` days, the current cell and the
+# next day
+mutable struct _LatentState
+    S::Matrix{Float64}
+    ε::Vector{Float64}
+    s::Vector{Float64}
+    cur::Int
+    n::Int
+end
+_LatentState(d::Integer, M::Integer) =
+    _LatentState(Matrix{Float64}(undef, d, M), Vector{Float64}(undef, d), Vector{Float64}(undef, d * M), 0, 1)
+
+# the columns of Z: the days st.n, st.n + 1, … of the labels z at the period indices t, continuing from the state st
+function _latent_days!(rng::AbstractRNG, Z::AbstractMatrix{Float64}, F::LatentFactors, z::AbstractVector{<:Integer},
+        t::AbstractVector{<:Integer}, st::_LatentState)
+    M, d = F.order, length(st.ε)
+    size(Z, 1) == d || throw(DimensionMismatch("the latent field has $(size(Z, 1)) rows for a state of $d"))
+    length(z) == length(t) || throw(DimensionMismatch("$(length(z)) labels and $(length(t)) period indices"))
+    st.n + size(Z, 2) - 1 <= length(z) || throw(DimensionMismatch(
+        "days $(st.n) to $(st.n + size(Z, 2) - 1) asked for $(length(z)) labels"))
     cellof(n) = (c = F.cell[z[n], F.node[t[n]]];
         c == 0 ? throw(ArgumentError("label $(z[n]) at period index $(t[n]) has no factors: its cell is never visited " *
                                      "by the transitions")) : c)
-    d = size(Z, 1)
-    ε = Vector{Float64}(undef, d)
-    S = Matrix{Float64}(undef, d, M)
-    s = Vector{Float64}(undef, d * M)
-    cur = cellof(1)
-    start = F.factors[cur]
-    for n in 1:min(M, N)
-        W, L = start[n]
-        _draw_day!(rng, view(Z, :, n), W, L, S, n - 1, ε)
-        _push_day!(S, view(Z, :, n))
-    end
-    for n in M+1:N
-        c = cellof(n)
-        if c != cur
-            if F.switch === :transport
-                A = get(F.maps, (cur, c), nothing)
-                A === nothing && throw(ArgumentError("the change from cell $cur to cell $c on day $n has no transport " *
-                                                     "map in these factors"))
-                if !isempty(A)
-                    mul!(s, A, vec(S))
-                    copyto!(S, s)
+    S = st.S
+    for j in axes(Z, 2)
+        n, x = st.n, view(Z, :, j)
+        if n <= M
+            n == 1 && (st.cur = cellof(1))
+            W, L = F.factors[st.cur][n]
+            _draw_day!(rng, x, W, L, S, n - 1, st.ε)
+        else
+            c = cellof(n)
+            if c != st.cur
+                if F.switch === :transport
+                    A = get(F.maps, (st.cur, c), nothing)
+                    A === nothing && throw(ArgumentError("the change from cell $(st.cur) to cell $c on day $n has no " *
+                                                         "transport map in these factors"))
+                    if !isempty(A)
+                        mul!(st.s, A, vec(S))
+                        copyto!(S, st.s)
+                    end
                 end
+                st.cur = c
             end
-            cur = c
+            W, L = F.factors[c][M+1]
+            _draw_day!(rng, x, W, L, S, M, st.ε)
         end
-        W, L = F.factors[c][M+1]
-        _draw_day!(rng, view(Z, :, n), W, L, S, M, ε)
-        _push_day!(S, view(Z, :, n))
+        _push_day!(S, x)
+        st.n = n + 1
     end
     return Z
 end
+
+# the number of days of the latent field held at once by `simulate_member!`
+const SIM_BLOCK = 365
 
 const _NO_PAST = "MSTWeatherGen does not use `past`: its first day is drawn from its law on day 1"
 
@@ -368,10 +391,25 @@ function SWGC.simulate_member!(rng, buf, g::_MSTFit, ctx)
         Blocks.simulate_regimes!(SWGC.stream(ctx, "regimes"), z, prm.regimes, ctx)
     end
     F = _with_cells(prm.factors, prm.covariance, prm.distances, z, t)
-    Z = Matrix{Float64}(undef, length(prm.margins) * size(prm.distances, 1), length(t))
-    simulate_latent!(SWGC.stream(ctx, "field"), Z, F, z, t)
-    from_latent!(map(v -> buf[v], Tuple(keys(prm.margins))), prm.margins, Z, z, t)
+    _field_values!(SWGC.stream(ctx, "field"), map(v -> buf[v], Tuple(keys(prm.margins))), prm.margins, F, z, t)
     return nothing
+end
+
+# the values Y of the variables: the latent field drawn and transformed `block` days at a time, the state of the
+# autoregression carried from one block to the next
+function _field_values!(rng, Y::Tuple, margins, F::LatentFactors, z, t; block::Integer = SIM_BLOCK)
+    block >= 1 || throw(ArgumentError("block must be at least 1 day, got $block"))
+    N = length(t)
+    length(z) == N || throw(DimensionMismatch("$(length(z)) labels and $N period indices"))
+    st = _LatentState(length(margins) * _nsites(margins), F.order)
+    Z = Matrix{Float64}(undef, length(st.ε), min(N, block))
+    for a in 1:block:N
+        days = a:min(a + block - 1, N)
+        Zb = view(Z, :, 1:length(days))
+        _latent_days!(rng, Zb, F, z, t, st)
+        from_latent!(map(y -> view(y, :, days), Y), margins, Zb, view(z, days), view(t, days))
+    end
+    return Y
 end
 
 function Base.show(io::IO, ::MIME"text/plain", g::_MSTFit)

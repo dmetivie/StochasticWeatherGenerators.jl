@@ -152,6 +152,16 @@ lagcov(Z, u) = (N = size(Z, 2); Z[:, u+1:N] * transpose(Z[:, 1:N-u]) / (N - u))
         @test Zs == Zr
         @test isempty(MST.simulate_latent!(Xoshiro(1), Matrix{Float64}(undef, 6, 0), F, Int[], Int[]))
         @test_throws DimensionMismatch MST.simulate_latent!(Xoshiro(1), Matrix{Float64}(undef, 6, 3), F, [1, 1], [1, 1])
+        # the state goes from one call to the next, also within the first `order` days: the days drawn in pieces are
+        # those drawn at once, and a piece beyond the labels is an error
+        st = MST._LatentState(6, 3)
+        Zp = Matrix{Float64}(undef, 6, 100)
+        rng = Xoshiro(1)
+        for r in (1:1, 2:3, 4:4, 5:61, 62:100)
+            MST._latent_days!(rng, view(Zp, :, r), F, z, fill(10, 100), st)
+        end
+        @test Zp == Z
+        @test_throws "days 101 to 101 asked for 100 labels" MST._latent_days!(rng, zeros(6, 1), F, z, fill(10, 100), st)
     end
 
     @testset "only the visited cells are built" begin

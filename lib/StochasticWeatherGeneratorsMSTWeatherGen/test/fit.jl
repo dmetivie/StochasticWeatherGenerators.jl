@@ -100,6 +100,24 @@ const FAST = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3),
     g = fits[FOUR]
     model = g.spec
 
+    @testset "the variables drawn by blocks of days" begin
+        # any block length gives the same values, for runs shorter than the order, than a block, and across blocks
+        p = SWGC.params(g)
+        for N in (1, 2, 50, 731)
+            t = [SWGC.period_index(SWGC.Leap366(), d) for d in Date(2000, 2, 20):Day(1):Date(2000, 2, 20)+Day(N - 1)]
+            z = [mod1(n ÷ 9, 2) for n in 1:N]
+            F = MST._with_cells(p.factors, p.covariance, p.distances, z, t)
+            field(block) = MST._field_values!(Xoshiro(N), (zeros(D, N), zeros(D, N)), p.margins, F, z, t; block)
+            ref = field(N)
+            @test all(Y -> all(isfinite, Y), ref)
+            for block in (1, 2, 7, 365, max(N - 1, 1), N + 5)
+                @test field(block) == ref
+            end
+        end
+        @test_throws "at least 1 day" MST._field_values!(Xoshiro(1), (zeros(D, 2), zeros(D, 2)), p.margins, p.factors,
+            [1, 1], [1, 1]; block = 0)
+    end
+
     @testset "switch = :carryover" begin
         p = SWGC.params(g)
         @test p.switch === :transport && !isempty(p.factors.maps)

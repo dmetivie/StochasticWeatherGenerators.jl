@@ -33,7 +33,9 @@
   the nodes are the levels of an indicator season (the common levels of a NamedTuple of them), else `nodes` evenly
   spaced period indices. The first `order` days
   come from the stationary law of the first cell. The output
-  does not depend on the number of threads; `show(g)` prints the memory of the factors. MSTWeatherGen does not use
+  does not depend on the number of threads; `show(g)` prints the memory of the factors. A member holds its latent field
+  365 days at a time, the state of the autoregression carried from one block to the next (1 MB instead of 95 MB for 100
+  years at the size of the vignette). MSTWeatherGen does not use
   `past`, as data or as a date (an `ArgumentError`): its first day is drawn from its law on day 1, and it declares
   `given_without_past`.
 - Read-outs: `transitions(g)`, `covariance(g, k, t; lag)`, `marginal(g, v; label, station, t)` (a `MarginLaw` with
