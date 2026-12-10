@@ -24,12 +24,12 @@ end
 const _MIXTURE_EM = (maxiter = 5000, tol = 2e-4, robust = true)
 
 function Mixture(D::Type{<:Distribution}, n::Integer; kw...)
-    n >= 1 || throw(ArgumentError("the number of components must be at least 1, got $n"))
+    n >= 2 || throw(ArgumentError("the number of components must be at least 2, got $n"))
     return Mixture(ntuple(_ -> D, n)...; kw...)
 end
 
 function Mixture(Ds::Type{<:Distribution}...; season = 1, em = _MIXTURE_EM, additional_loss = nothing, pool = nothing)
-    isempty(Ds) && throw(ArgumentError("a Mixture needs at least one component family"))
+    length(Ds) >= 2 || throw(ArgumentError("a Mixture needs at least two component families, got $(length(Ds))"))
     for D in Ds
         any(F -> D <: F, MIXTURE_FAMILIES) ||
             not_available("Mixture with the family $(nameof(D)) (available: Exponential, Gamma, Weibull, LogNormal)")
@@ -89,6 +89,12 @@ function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
     C = length(m.families)
     fit1(v, from) = _fit_mixture(mix0, v; n2t = ctx.n2t[from], maxiter = m.em.maxiter, tol = m.em.tol,
         robust = m.em.robust, solver, additional_loss = m.additional_loss)
+    # the loglikelihood of the amounts on the days `idx` of station `s` under the mixture `mk`
+    function ownll(mk, s, idx)
+        isempty(idx) && return 0.0
+        mix = _mixtures(mk)
+        return sum(n -> logpdf(mix[ctx.n2t[n]], RR[s, n]), idx; init = 0.0)
+    end
     fits = Matrix{Any}(undef, D, K)
     ll, nobs, dof = 0.0, 0, 0
     days = m.pool === nothing ? nothing : [Int[n for n in F if ctx.z[n] == k] for k in 1:K]
@@ -108,16 +114,16 @@ function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
                 if pooled === nothing
                     length(wetdays) >= 2 || throw(ArgumentError(
                         "station $(SWGC.stations(ctx.data)[s]) has $(length(wetdays)) wet day(s): too few to fit amounts"))
-                    pooled = fit1(RR[s, wetdays], wetdays)
-                    ll += _loglik_history(pooled[2])
-                    nobs += length(wetdays)
+                    pooled = first(fit1(RR[s, wetdays], wetdays))
                 end
-                mk = pooled[1]
+                mk = pooled
+                # the cell counts its own amounts, scored with the law of all regimes
+                ll += ownll(mk, s, idx)
+                nobs += length(idx)
             elseif length(v) > length(idx)
                 # a cell with the amounts of other stations counts its own in the loglikelihood
                 mk = first(fit1(v, from))
-                mix = _mixtures(mk)
-                ll += sum(n -> logpdf(mix[ctx.n2t[n]], RR[s, n]), idx; init = 0.0)
+                ll += ownll(mk, s, idx)
                 nobs += length(idx)
             else
                 mk, h = fit1(v, from)

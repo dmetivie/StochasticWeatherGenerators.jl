@@ -1,7 +1,8 @@
 # Simulating a member: the regime path, then each block in dependency order, with conditioning on `given`.
 
-# the last `M` days of each variable of the data `pd`, in the order `stns`, as D×m matrices
-function _past_from_data(pd::WeatherData, stns, M::Integer)
+# the last `M` days of each variable of the data `pd`, in the order `stns`, as D×m matrices; a variable outside `vars`
+# is left out when it has a missing value
+function _past_from_data(pd::WeatherData, stns, M::Integer, vars)
     ids = SWGC.stations(pd)
     idx = Int[(i = findfirst(==(s), ids); i === nothing ? throw(ArgumentError("`past` has no data for station $s")) : i)
               for s in stns]
@@ -11,20 +12,42 @@ function _past_from_data(pd::WeatherData, stns, M::Integer)
     out = Pair{Symbol,Any}[]
     for v in SWGC.variables(pd)
         sub = pd[v][idx, n-c+1:n]
+        complete = true
         for j in 1:c, s in eachindex(idx)
-            ismissing(sub[s, j]) && throw(ArgumentError(
-                "`past` has a missing $v at station $(stns[s]) on $(dts[n-c+j]); the days before the first date must be complete"))
+            if ismissing(sub[s, j])
+                v in vars && throw(ArgumentError(
+                    "`past` has a missing $v at station $(stns[s]) on $(dts[n-c+j]); the days before the first date must be complete"))
+                complete = false
+            end
         end
-        push!(out, v => Matrix{Float64}(sub))
+        complete && push!(out, v => Matrix{Float64}(sub))
     end
     return (; out...)
+end
+
+# the variables of `past` that the blocks read: the data variable of each block that remembers past days
+function _past_variables(prm::ProductParams)
+    vars = Symbol[]
+    for (name, fb) in pairs(prm.blocks)
+        memory(fb.spec) > 0 || continue
+        push!(vars, name)
+        append!(vars, outputs(fb.spec, name))
+    end
+    return unique!(vars)
+end
+
+# the past of block `name` as it reads it: a block whose outputs do not include its name finds its data variable under
+# its first output, as a Rain block without amounts (output `:RO`) reads its own data variable
+function _block_past(past::NamedTuple, name::Symbol, outs::Tuple)
+    (name in outs || !haskey(past, name)) && return past
+    return merge(past, NamedTuple{(first(outs),)}((past[name],)))
 end
 
 function _sim_past(g, ctx)
     prm = SWGC.params(g)
     pst = SWGC.past(ctx)
     pst === nothing && return (;)
-    pst isa WeatherData && return _past_from_data(pst, SWGC.stations(ctx), prm.maxmemory)
+    pst isa WeatherData && return _past_from_data(pst, SWGC.stations(ctx), prm.maxmemory, _past_variables(prm))
     throw(ArgumentError("`past` must be data, got a $(typeof(pst))"))
 end
 
@@ -74,7 +97,8 @@ function _simulate_product!(getbuf, z::AbstractVector{<:Integer}, g, ctx, noise)
             v = entry isa Pair ? first(entry) : entry
             v => done[producer[v]]
         end for entry in inputs(b))...)
-        bctx = BlockSimContext(ctx, n2t, zc, K, parents, pastnt, noise === nothing ? nothing : get(noise, name, nothing))
+        bctx = BlockSimContext(ctx, n2t, zc, K, parents, _block_past(pastnt, name, outs),
+            noise === nothing ? nothing : get(noise, name, nothing))
         if all(o -> haskey(gv, o), outs)
             for o in outs
                 copyto!(vals[o], gv[o])
@@ -153,7 +177,7 @@ function simulate_block_noise(b::AbstractBlock, θ; dates, z, past::NamedTuple =
     core = SWGC.SimContext(dv, t, 0, 1, UInt64(0), nothing, (;), ids, calendar)
     outs = outputs(b, name)
     vals = NamedTuple{outs}(Tuple(fill(NaN, D, L) for _ in outs))
-    bctx = BlockSimContext(core, t, Vector{Int}(z), Int(K), parents, past, noise)
+    bctx = BlockSimContext(core, t, Vector{Int}(z), Int(K), parents, _block_past(past, name, outs), noise)
     out = simulate_block!(SWGC.stream(core, String(name)), BlockOutput(vals, nothing, Dict{Symbol,Any}()), b, θ, bctx)
     return out
 end

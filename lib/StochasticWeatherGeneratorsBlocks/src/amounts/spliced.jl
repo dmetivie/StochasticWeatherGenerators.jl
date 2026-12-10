@@ -54,6 +54,8 @@ function Spliced(body::ContinuousUnivariateDistribution, tail; at::Real, weight 
     weight isa SeasonalProbability || throw(ArgumentError(
         "weight must be a SeasonalProbability(…) or nothing, got $(repr(weight))"))
     (isfinite(at) && at > 0) || throw(ArgumentError("at must be positive, got $at"))
+    Distributions.partype(body) === Float64 || throw(ArgumentError(
+        "the body must have Float64 parameters (its lower bound is compared with the amounts), got $(repr(body))"))
     minimum(body) >= 0 || throw(ArgumentError("the body must lie on positive amounts, but its minimum is $(minimum(body))"))
     maximum(body) == at || throw(ArgumentError("the body must end at `at` = $at, but its maximum is $(maximum(body))"))
     return Spliced(body, tail, Float64(at), weight, _check_pool(pool, "Spliced"))
@@ -115,9 +117,12 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
     wet = [Int[n for n in F if RR[s, n] >= a && RR[s, n] > 0] for s in 1:D]
     nbelow = sum(count(n -> 0 < RR[s, n] < a, F) for s in 1:D)
     nbelow > 0 && @warn "Rain $(ctx.name): $nbelow positive amount(s) below $a are left out of the amounts"
-    for s in 1:D
-        length(wet[s]) >= 2 || throw(ArgumentError(
-            "station $(stations[s]) has $(length(wet[s])) wet day(s): too few to fit amounts"))
+    # without a pool every station needs two amounts; with one, a station is refused only if a cell falls back to it
+    too_few(s) = ArgumentError("station $(stations[s]) has $(length(wet[s])) wet day(s): too few to fit amounts")
+    if m.pool === nothing
+        for s in 1:D
+            length(wet[s]) >= 2 || throw(too_few(s))
+        end
     end
     # the tail fitted to the excesses over `at` of the amounts `r` seen at `t`, those with `above`
     fit_tail(r, t, above, start, maxiters; shrink = nothing) =
@@ -163,6 +168,7 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
         @warn "Rain $(ctx.name): regime $k has $(length(cells[k, s])) wet day(s) at station $(stations[s]); " *
               "the amounts of all regimes are used for it"
         if !haskey(allfit, s)
+            length(wet[s]) >= 2 || throw(too_few(s))
             r, t = RR[s, wet[s]], n2t[wet[s]]
             allfit[s] = (wpooled === nothing ? _fit_weight(m.weight.estimator, r, t, T, m.weight.season; at) : wpooled[s],
                 pooled === nothing ? fit_tail(r, t, r .> at, init, tail.maxiters) : pooled[s, :])

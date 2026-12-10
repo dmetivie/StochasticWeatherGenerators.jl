@@ -175,6 +175,10 @@
         @test err isa ArgumentError && occursin("3 stations", err.msg)
         @test_throws ArgumentError SWGC.resolve(ProductGenerator(Regimes(K = 2, emission = Spatial(distances = ones(2, 2) - I(2)));
             RR = rain0), wd)
+        # a single station has no pair to tie
+        wd1 = WeatherData((RR = Float64.(wd[:RR][1:1, :]),), dates(wd); stations = [7])
+        err = try SWGC.resolve(ProductGenerator(Regimes(K = 2, emission = Spatial(distances = zeros(1, 1))); RR = rain0), wd1); nothing catch e; e end
+        @test err isa ArgumentError && occursin("at least two stations", err.msg)
         # a monthly occurrence is not learned by regimes
         @test_throws ArgumentError SWGC.fit(wd, ProductGenerator(regs; RR = Rain(occurrence = Occurrence(season = Monthly()),
             amount = nothing, copula = nothing)); seed = 1, solver = LBFGS(), verbose = false)

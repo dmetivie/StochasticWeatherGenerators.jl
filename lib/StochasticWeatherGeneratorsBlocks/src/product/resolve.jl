@@ -115,6 +115,8 @@ function _resolve_product(p::ProductGenerator, data)
         p.regimes.ref_station <= length(SWGC.stations(data)) || throw(ArgumentError(
             "ref_station = $(p.regimes.ref_station) but the data has $(length(SWGC.stations(data))) stations"))
         if p.regimes.emission isa Spatial
+            length(SWGC.stations(data)) >= 2 || throw(ArgumentError(
+                "Regimes(emission = Spatial()) needs at least two stations, but the data has $(length(SWGC.stations(data)))"))
             _spatial_distances(p.regimes.emission, data)      # coordinates or distances of the right size
             for name in rains
                 p.blocks[name].occurrence.season isa Integer || not_available(

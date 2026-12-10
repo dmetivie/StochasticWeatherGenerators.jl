@@ -116,6 +116,10 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test SWGC.nregimes(g) == 2
         @test SWGC.simulated_variables(g) == [:RR, :TX]
         @test size(SWGC.transitions(g)) == (2, 2, 366)
+        # the read-out is a copy: changing it leaves the matrices that the simulation reads as they were
+        A = SWGC.transitions(g)
+        A[1, 1, 1] = -1.0
+        @test SWGC.params(g).regimes.A[1, 1, 1] != -1.0 && SWGC.transitions(g)[1, 1, 1] != -1.0
         @test SWGC.regime_model(g) === SWGC.params(g).regimes.hmm
         @test occursin("FittedBlock{Variable}: 2 parameters, 100 observations", sprint(show, MIME("text/plain"), fb))
         @test sprint(show, fb) == "FittedBlock{Variable}"

@@ -183,6 +183,37 @@
         @test emp.values.TX == none.values.TX && all(isfinite, emp.values.TX)
     end
 
+    @testset "past: only the variables that the blocks remember must be complete" begin
+        spec = ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature(copula = nothing), TN = Difference(:TX))
+        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        days = Date(2007, 1, 1):Day(1):Date(2007, 1, 10)
+        function pastwith(gap)       # the last 3 days, with a missing value of `gap` at station 1 on the last day
+            cols = [v => (M = Matrix{Union{Missing,Float64}}(wd[v][:, end-2:end]); v == gap && (M[1, end] = missing); M)
+                    for v in (:RR, :TX, :TN, :QQ)]
+            return WeatherData(NamedTuple(cols), dts[end-2:end]; stations = stations(wd))
+        end
+        simulate(gap) = SWGC.simulate(g, days; nsim = 2, seed = 3, past = pastwith(gap))
+        clean = simulate(nothing)
+        # QQ is no variable of the generator and TN has no memory: neither is read
+        for gap in (:QQ, :TN), v in (:RR, :TX, :TN)
+            @test simulate(gap)[v] == clean[v]
+        end
+        for gap in (:RR, :TX)
+            err = try simulate(gap); nothing catch e; e end
+            @test err isa ArgumentError && occursin("missing $gap", err.msg)
+        end
+    end
+
+    @testset "a Rain block under another name than RR remembers its past" begin
+        wx = WeatherData((XR = Float64.(wd[:RR]),), dts; stations = stations(wd))
+        g = SWGC.fit(wx, ProductGenerator(NoRegimes(); XR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(),
+            seed = 1, verbose = false)
+        day = Date(2007, 1, 1):Day(1):Date(2007, 1, 1)
+        wetfreq(x) = vec(mean(SWGC.simulate(g, day; nsim = 3000, seed = 4,
+            past = WeatherData((XR = fill(x, 3, 1),), [dts[end]]; stations = stations(wd)))[:RO][:, 1, :]; dims = 2))
+        @test all(wetfreq(1.0) .- wetfreq(0.0) .> 0.03)
+    end
+
     @testset "frozen regimes that stop before the data end: a Difference fits on an empty past" begin
         short = Regimes(hmm, (DATE = dts[1:N-30], z = z[1:N-30]); stations = ["1", "2", "3"])
         spec = ProductGenerator(short; TX = Temperature(copula = nothing), TN = Difference(:TX))

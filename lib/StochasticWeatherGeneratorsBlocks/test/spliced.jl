@@ -111,6 +111,8 @@
         # the body must end at `at`, be positive, and `at` must be positive
         @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), EGPD; at = 2.0)
         @test_throws ArgumentError Spliced(Uniform(-0.1, 1.0), EGPD; at = 1.0)
+        # a Float32 body has the lower bound 0.10000000149 > 0.1: the amounts of 0.1 mm would fall below it
+        @test_throws ArgumentError Spliced(Uniform(0.1f0, 1.0f0), EGPD; at = 1.0)
         @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), EGPD; at = NaN)
         @test_throws UndefKeywordError Spliced(Uniform(0.1, 1.0), EGPD)
         @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), 3; at = 1.0)

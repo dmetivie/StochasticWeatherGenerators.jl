@@ -81,6 +81,25 @@
   day), and `simulate_regimes!` always draws the first regime from the climatological frequency at the first period
   index, unless `given` imposes the path.
 
+### Fixed
+- A `Mixture` cell that falls back to the fit of all regimes (fewer than two wet amounts) counted the wet amounts of its
+  station a second time in `amount_nobs` and `amount_loglik`; it now scores its own amounts with that fit.
+- `MultisiteGaussian(independent = :last)` with `by = :month` or `:pooled` made the last group independent without a
+  word; it is refused, as is an `independent` index outside the groups of the fitted dependence.
+- `Spliced(…; pool)` refused a station with fewer than two wet days before pooling, while `Mixture(…; pool)` fitted it
+  from its neighbours; with a pool, only a cell that still falls back to its station is refused.
+- `Spliced` refuses a body whose parameters are not `Float64` (a `Float32` lower bound of 0.1 left the amounts of 0.1
+  out).
+- `Mixture` refuses a single component at construction (it could not be fitted).
+- The `Occurrence` takes the fit of all regimes for a regime with fewer than two days, as the other blocks do, not only for
+  a regime without days.
+- A `past` with a missing value in a variable that no block with memory reads (a variable of the data that is not
+  simulated, or a `Difference`) no longer refuses the simulation.
+- A `Rain` block without amounts under another name than `RR` reads its own observed past, as `RR` does.
+- `Regimes(emission = Spatial())` on a single station is refused when resolved, not after the independent fit.
+- A `NamedTuple` season is kept in the order of the parameters, so that equal specs are `==` with equal hashes.
+- `transitions(g)` returns a copy of the transition matrices that the simulation reads.
+
 ## [1.0.0] - Unreleased
 
 ### Added

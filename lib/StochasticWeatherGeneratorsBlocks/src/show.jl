@@ -114,7 +114,7 @@ Base.show(io::IO, x::Occurrence) = _show_call(io, "Occurrence", (),
     _changed(x, Occurrence(), (:memory, :season, :from, :copula, :counting, :additional_loss)))
 
 function Base.show(io::IO, x::Mixture)
-    d = Mixture(Exponential, 1)
+    d = Mixture(Exponential, 2)
     kws = _changed(x, d, (:season, :em, :additional_loss, :pool))
     fam = x.families
     if all(==(first(fam)), fam)

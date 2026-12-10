@@ -107,13 +107,44 @@
 
     @testset "regime without days (D10)" begin
         ctx0 = B.FitContext(wd; name = :RR, z = ones(Int, length(z)), K = 2, solver = LBFGS())
-        θ0 = @test_logs (:warn, r"regime\(s\) 2 have no day") (:warn, r"regime 2 has 0 wet day") match_mode = :any B.fit_block(
+        θ0 = @test_logs (:warn, r"regime\(s\) 2 have fewer than 2 days") (:warn, r"regime 2 has 0 wet day") match_mode = :any B.fit_block(
             Rain(occurrence = Occurrence(from = :data)), ctx0)
         @test isapprox(θ0.occurrence.P[2, :, :, :], θ0.occurrence.P[1, :, :, :]; rtol = 1e-8)
         for s in 1:3
             @test SPSM.coef(θ0.amounts[s, 2]) == SPSM.coef(θ0.amounts[s, 1])
         end
         @test θ0.expmix[2][:, :, 2, :] == θ0.expmix[2][:, :, 1, :]
+        # the empty regime counts no amount: the observations and the loglikelihood are those of one regime
+        θ1 = B.fit_block(Rain(occurrence = Occurrence(from = :data)),
+            B.FitContext(wd; name = :RR, z = ones(Int, length(z)), K = 1, solver = LBFGS()))
+        @test θ0.amount_nobs == θ1.amount_nobs == count(>(0), Float64.(wd[:RR])[:, 2:end])
+        @test θ0.amount_loglik ≈ θ1.amount_loglik rtol = 1e-10
+    end
+
+    @testset "a regime with one day takes the occurrence of all regimes" begin
+        occ = Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing)
+        z1 = ones(Int, length(z))
+        z1[100] = 2
+        θ = @test_logs (:warn, r"regime\(s\) 2 have fewer than 2 days") match_mode = :any B.fit_block(occ,
+            B.FitContext(wd; name = :RR, z = z1, K = 2, solver = LBFGS()))
+        θp = B.fit_block(occ, B.FitContext(wd; name = :RR, z = ones(Int, length(z)), K = 1, solver = LBFGS()))
+        @test isapprox(θ.occurrence.P[2, :, :, :], θp.occurrence.P[1, :, :, :]; rtol = 1e-8)
+    end
+
+    @testset "a Rain block reads its observed past under its own name" begin
+        bo = Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing)
+        θo = B.fit_block(bo, ctx)
+        day = Date(2007, 1, 2):Day(1):Date(2007, 1, 2)
+        P = θo.occurrence.P
+        t1 = SWGC.period_index(SWGC.Leap366(), day[1])
+        # a level between the wet probabilities after a dry and after a wet day: the day is wet after one of the two
+        u = reshape((P[1, :, 1, t1] .+ P[1, :, 2, t1]) ./ 2, 3, 1)
+        wetday(name, wetpast) = B.simulate_block_noise(bo, θo; dates = day, z = [1], K = 2, name,
+            past = NamedTuple{(name,)}((fill(Float64(wetpast), 3, 1),)), noise = (occurrence = u,)).derived[:occurrence]
+        for name in (:RR, :XR)
+            @test wetday(name, true) != wetday(name, false)
+        end
+        @test wetday(:XR, true) == wetday(:RR, true) && wetday(:XR, false) == wetday(:RR, false)
     end
 end
 

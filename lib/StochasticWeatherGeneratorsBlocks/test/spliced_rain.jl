@@ -161,7 +161,7 @@
 
     @testset "a regime without days copies the fit of the station (D10)" begin
         ctx0 = B.FitContext(wd; name = :RR, z = ones(Int, N), K = 2, solver = LBFGS())
-        θ0 = @test_logs (:warn, r"regime\(s\) 2 have no day") (:warn, r"regime 2 has 0 wet day") match_mode = :any B.fit_block(b, ctx0)
+        θ0 = @test_logs (:warn, r"regime\(s\) 2 have fewer than 2 days") (:warn, r"regime 2 has 0 wet day") match_mode = :any B.fit_block(b, ctx0)
         sp = θ0.amounts
         @test sp.fallback == [(2, 1), (2, 2), (2, 3)]
         # the probability of the station; regime 1, with all the days, is Newton's method started from it

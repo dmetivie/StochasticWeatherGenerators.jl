@@ -148,9 +148,9 @@ function _fit_occurrence(occ::Occurrence, ctx::FitContext)
     m0 = _new_hmm(K, D, T; memory = M, season = (A = Rsea, B = occ.season))
     model = _fit_hmm_given(m0, Yf, zf, K; n2t = tf, past = (; Y = Ypast), solver = _solver(ctx),
         additional_loss = occ.additional_loss)
-    absent = [k for k in 1:K if !any(==(k), zf)]
+    absent = [k for k in 1:K if count(==(k), zf) < 2]
     if !isempty(absent)
-        @warn "Occurrence of $name: regime(s) $(join(absent, ", ")) have no day in the window; " *
+        @warn "Occurrence of $name: regime(s) $(join(absent, ", ")) have fewer than 2 days in the window; " *
               "the occurrence of all regimes is used for them"
         pooled = _fit_hmm_given(_new_hmm(1, D, T; memory = M, season = (A = Rsea, B = occ.season)), Yf,
             ones(Int, length(zf)), 1; n2t = tf, past = (; Y = Ypast), solver = _solver(ctx),

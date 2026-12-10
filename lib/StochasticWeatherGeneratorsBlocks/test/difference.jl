@@ -4,6 +4,7 @@
         @test d.parent === :TX && d.marginal === Gamma && d.season == 1 && d.coupling === :raw
         @test d.coupling_season == 1 && d.copula === nothing && d.additional_loss === nothing
         @test Difference(:TX, Gamma; season = (α = 1, θ = 2), coupling_season = 3).coupling_season == 3
+        @test Difference(:TX; season = (θ = 2, α = 1)) == Difference(:TX; season = (α = 1, θ = 2))
         @test B.inputs(d) == (:TX => :innovations,)
         @test B.has_additional_loss(Difference(:TX; additional_loss = identity)) && !B.has_additional_loss(d)
 

@@ -6,7 +6,9 @@
         @test v == Variable(Normal)
         @test Variable(Normal; clip = 0).clip === 0.0
         @test Variable(Normal; clip = 0.5f0).clip === 0.5
-        @test Temperature(season = (σ = 1, μ = 2, ρ = 1)).season == (σ = 1, μ = 2, ρ = 1)
+        # the names of a season are kept in the order of the parameters, so equal seasons give equal specs
+        a, b = Temperature(season = (σ = 1, μ = 2, ρ = 1)), Temperature(season = (μ = 2, ρ = 1, σ = 1))
+        @test a.season == (μ = 2, ρ = 1, σ = 1) && a == b && hash(a) == hash(b)
         @test Temperature(copula = nothing).copula === nothing
         @test B.memory(v) == 1
         @test B.has_additional_loss(Temperature(additional_loss = identity)) && !B.has_additional_loss(v)

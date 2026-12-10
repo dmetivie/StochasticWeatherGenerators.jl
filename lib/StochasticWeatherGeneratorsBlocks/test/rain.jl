@@ -35,11 +35,13 @@
         @test m.em == (maxiter = 5000, tol = 2e-4, robust = true)
         @test Mixture(Exponential, Gamma).families == (Exponential, Gamma)
         @test Mixture(Gamma, 3; season = 2).families == (Gamma, Gamma, Gamma)
-        @test Mixture(Exponential).families == (Exponential,)
         @test Mixture(Weibull, LogNormal; em = (maxiter = 10,)).em == (maxiter = 10, tol = 2e-4, robust = true)
         @test Mixture(Exponential, 2; additional_loss = identity).additional_loss === identity
 
+        # a mixture has at least two components: one cannot be fitted
         @test_throws ArgumentError Mixture(Exponential, 0)
+        @test_throws ArgumentError Mixture(Exponential, 1)
+        @test_throws ArgumentError Mixture(Exponential)
         @test_throws ArgumentError Mixture()
         @test_throws ArgumentError Mixture(Normal, 2)
         @test_throws ArgumentError Mixture(Exponential, 2; season = -1)

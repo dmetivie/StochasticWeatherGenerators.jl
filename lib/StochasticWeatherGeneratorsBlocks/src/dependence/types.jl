@@ -69,7 +69,7 @@ end
 Gaussian dependence between stations with one correlation matrix per group `by` (`:regime`, `:month` or `:pooled`).
 
 `estimator = nothing` takes the block default. The groups in `independent` use the identity; `:last` stands for the last
-regime and is resolved once the number of regimes is known.
+regime (it needs `by = :regime`) and is resolved once the number of regimes is known.
 """
 struct MultisiteGaussian{S<:AbstractStructure,E,I} <: AbstractDependence
     by::Symbol
@@ -92,6 +92,8 @@ function MultisiteGaussian(; by = :regime, structure = Unstructured(), estimator
     (estimator === nothing || estimator isa AbstractDependenceEstimator) || throw(ArgumentError(
         "estimator must be PairwiseRank(), PearsonResiduals(), MomentMatching() or nothing, got $(repr(estimator))"))
     ind = _check_independent(independent)
+    ind === :last && by !== :regime && throw(ArgumentError(
+        "independent = :last is the last regime and needs by = :regime, got by = $(repr(by))"))
     return MultisiteGaussian(by, structure, estimator, ind)
 end
 
@@ -125,6 +127,8 @@ end
 
 function GaussianDependenceParams(by::Symbol, estimated::AbstractVector{<:AbstractMatrix},
         independent::Tuple{Vararg{Int}} = ())
+    all(in(1:length(estimated)), independent) || throw(ArgumentError(
+        "independent = $independent names groups outside 1:$(length(estimated))"))
     est = [Matrix{Float64}(C) for C in estimated]
     used = [g in independent ? Matrix{Float64}(I, size(C)...) : C for (g, C) in enumerate(est)]
     return GaussianDependenceParams(by, est, used, independent, FactorCache([_gaussian_factor(C) for C in used]))

@@ -96,6 +96,19 @@ end
         @test r0.fallback == [(2, 1)] && r0.tailcoef == @test_logs((:warn,), fit_amounts(s0, pd0))[1].tailcoef
         # the stations each cell was fitted on: a fallback cell reads its own station only
         @test fit_amounts(sp, pd)[5] == [1 1 1; 2 1 1] && fit_amounts(s0, pd)[5] === nothing && n0far == ones(Int, 2, 3)
+        # a station with no wet day is refused without a pool, and fitted from its neighbours with one, as a Mixture is
+        RRz = copy(pd.RR)
+        RRz[1, :] .= 0
+        dz = (; pd..., RR = RRz,
+            wd = WeatherData((RR = RRz,), dates(pd.wd); coords = (X = [0.0, 1.0, 3.0], Y = zeros(3)), crs = :projected))
+        @test_throws ArgumentError fit_amounts(s0, dz)
+        pz, _, _, _, nz = fit_amounts(sp, dz)
+        @test nz == [2 1 1; 2 1 1] && isempty(pz.fallback) && all(isfinite, pz.weight) && all(isfinite, pz.tailcoef)
+        mixz = Mixture(Exponential, 2; em = (maxiter = 300, tol = 2e-4, robust = true), pool = NearestSites())
+        @test fit_amounts(mixz, dz)[5] == nz
+        # a cell that cannot pool falls back to its station, which then needs two amounts of its own
+        err = try Test.collect_test_logs(() -> fit_amounts(far, dz)); nothing catch e; e end
+        @test err isa ArgumentError && occursin("station 1 has 0 wet day", err.msg)
     end
 
     @testset "the occurrence, the coordinates and the block" begin

@@ -148,7 +148,8 @@ function _check_season(season, what::AbstractString; names = nothing, monthly::B
         names === nothing && not_available("a NamedTuple season for $what")
         Set(keys(season)) == Set(names) || throw(ArgumentError(
             "the season of $what must name exactly $(join(repr.(names), ", ")), got $(join(repr.(keys(season)), ", "))"))
-        return NamedTuple{keys(season)}(Tuple(_check_degree(d, "season.$k of $what") for (k, d) in pairs(season)))
+        # in the order of `names`, so that equal seasons are `==` and hash alike
+        return NamedTuple{Tuple(names)}(Tuple(_check_degree(season[k], "season.$k of $what") for k in names))
     end
     not_available("season = $(repr(season)) for $what")
 end

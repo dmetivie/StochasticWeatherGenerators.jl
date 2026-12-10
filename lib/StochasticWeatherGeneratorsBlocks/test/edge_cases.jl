@@ -51,6 +51,15 @@ struct OtherStructure <: B.AbstractStructure end
         @test MultisiteGaussian(independent = [3, 1, 3]).independent == (1, 3)
         @test MultisiteGaussian(independent = ()).independent == ()
         @test MultisiteGaussian(independent = :last).independent === :last
+        # `:last` is the last regime, so it needs groups by regime; `independent` names groups that exist
+        for by in (:month, :pooled)
+            @test_throws ArgumentError MultisiteGaussian(by = by, independent = :last)
+        end
+        @test_throws ArgumentError Temperature(copula = MultisiteGaussian(by = :month, independent = :last))
+        I2 = Matrix(1.0I, 2, 2)
+        @test_throws ArgumentError B.GaussianDependenceParams(:pooled, [I2], (2,))
+        @test_throws ArgumentError B.GaussianDependenceParams(:regime, [I2, I2], (3,))
+        @test B.GaussianDependenceParams(:regime, [I2, I2], (1, 2)).independent == (1, 2)
         @test_throws ArgumentError MomentMatching(nsim = 1)
         @test_throws ArgumentError MomentMatching(bracket = (0.5, -0.5))
         @test_throws ArgumentError MomentMatching(bracket = (-2.0, 0.5))

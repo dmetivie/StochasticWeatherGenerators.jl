@@ -18,7 +18,7 @@ function SWGC.component(g::_ProductFit, v::Symbol)
 end
 
 SWGC.transitions(g::_ProductFit; kw...) = _regime_readout(g, :transitions) do R
-    R.A
+    copy(R.A)
 end
 
 SWGC.regime_model(g::_ProductFit; kw...) = _regime_readout(g, :regime_model) do R
