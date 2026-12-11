@@ -357,7 +357,7 @@ quantile_colors = plots_colors[[1, 3, 2]] # for the quantiles [0.9, 0.5, 0.1]
 
 quantile_band_legend(color) = [PolyElement(color=color, alpha=0.18), PolyElement(color=color, alpha=0.72, points=Point2f[(0, 1 / 3), (1, 1 / 3), (1, 2 / 3), (0, 2 / 3)]), LineElement(color=color)]
 
-include("utilities_plot.jl") #src
+include("../utilities_plot.jl") #src
 
 md"""
 ### Plot correlations
@@ -601,7 +601,7 @@ Since repeated calls to STICS are time-intensive, results are saved for reuse. B
 using Suppressor # to handle the STICS hard-printed output
 STICS_PATH = joinpath("C:/Users/metivier/Dropbox/PC (2)/Documents/GitLab/weather_data_mistea/stics_files/JavaSTICS-1.5.1-STICS-10.0.0", "bin", "stics_modulo.exe") #src
 WORK_PATH = joinpath("C:/Users/metivier/Dropbox/PC (2)/Documents/GitLab/weather_data_mistea/stics_files", "maize") #src
-include("utilities_stics.jl") #src
+include("../utilities_stics.jl") #src
 
 file_for_stics_utilities = joinpath(pkgdir(StochasticWeatherGenerators), "examples", "utilities_stics.jl")
 include(file_for_stics_utilities)
