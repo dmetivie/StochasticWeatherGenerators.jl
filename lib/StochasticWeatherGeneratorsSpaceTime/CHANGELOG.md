@@ -3,6 +3,14 @@
 ## [0.1.0] - Unreleased
 
 ### Added
+- `season`, `by` and `switch`, keywords of `ConditionalField`: a covariance per regime (`by = :regime`) whose parameters
+  change with the day of the year as trigonometric curves of degree `season`, on the links onto the bounds of the
+  estimator. Each regime is fitted apart on the pairs whose later day is in it, from the stationary fit; the fitted field
+  is a `SeasonalFieldParams` (`structure(θ, k, t)`, `parameters_at(θ, k, t)`), saved with the generator. A day is drawn
+  with the covariance of its regime and day of the year; at a change of regime `switch = :transport` moves the last `lag`
+  days by the optimal transport map between the two regimes (at 12 days of the year), and `:carryover`, the default,
+  keeps them. `simulate_seasonal_field` and `simulate_seasonal_field_gibbs` draw the field alone. The defaults
+  (`season = 0, by = :pooled`) give the stationary field as before, with the same numbers.
 - `ConditionalField`, a dependence of the amounts of a `Rain` block (a `copula`): a Gneiting-Matern latent Gaussian field
   conditioned on the occurrence through the dry probability, drawn day by day given its `lag` previous days. It implements the
   amount-dependence protocol of `StochasticWeatherGeneratorsBlocks` 1.1: it needs `pdry`, has the likelihood kind `:composite`

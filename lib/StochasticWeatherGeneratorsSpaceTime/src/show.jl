@@ -12,11 +12,16 @@ const _MGM_FIELDS = fieldnames(MultivariateGneitingMatern)
 function _same_fields(a, b, fields)
     for f in fields
         x, y = getfield(a, f), getfield(b, f)
-        same = f in (:solver, :adtype) ? _same_solver(x, y) : (x == y || (x isa Number && y isa Number && isequal(x, y)))
+        same = f in (:solver, :adtype) ? _same_solver(x, y) : _same_value(x, y)
         same || return false
     end
     return true
 end
+
+# equal, with NaN equal to NaN
+_same_value(x, y) = x == y || (x isa Number && y isa Number && isequal(x, y))
+_same_value(x::AbstractArray{<:Number}, y::AbstractArray{<:Number}) =
+    size(x) == size(y) && all(((a, b),) -> _same_value(a, b), zip(x, y))
 
 function _hash_fields(a, fields, h::UInt)
     h = hash(nameof(typeof(a)), h)
@@ -135,4 +140,31 @@ function Base.show(io::IO, ::MIME"text/plain", m::MultivariateGneitingMatern)
     println(io, "  ", join((string(n, " = ", r(getfield(m, n))) for n in _TEMPORAL_NAMES), ", "))
     println(io, "  ", join((string(n, " = ", r.(getfield(m, n))) for n in _VARIABLE_NAMES), ", "))
     print(io, "  R¹ = ", r.(m.R¹), ", R² = ", r.(m.R²))
+end
+
+Base.:(==)(a::SeasonalFieldParams, b::SeasonalFieldParams) = _same_fields(a, b, _SEASONAL_FIELDS)
+Base.hash(a::SeasonalFieldParams, h::UInt) = _hash_fields(a, _SEASONAL_FIELDS, h)
+
+function Base.show(io::IO, θ::SeasonalFieldParams)
+    print(io, "SeasonalFieldParams(season = ", θ.season, ", by = ", repr(θ.by), ", groups = ", size(θ.β, 2), ", lag = ",
+        θ.lag, ")")
+end
+
+# the range of each parameter over the year, per group
+function Base.show(io::IO, ::MIME"text/plain", θ::SeasonalFieldParams)
+    G = size(θ.β, 2)
+    println(io, "SeasonalFieldParams: Gneiting-Matern field, lag ", θ.lag, " days, ",
+        θ.by === :regime ? "per regime ($G)" : "pooled over the regimes", ", ",
+        θ.season == 0 ? "constant over the year" : "seasonal of degree $(θ.season)")
+    r(x) = round(x; sigdigits=4)
+    for g in 1:G
+        values = [getfield(θ.structures[g, t], n) for t in 1:366, n in _GM_NAMES]
+        ranges = map(eachindex(_GM_NAMES)) do j
+            lo, hi = extrema(view(values, :, j))
+            string(_GM_NAMES[j], " = ", lo == hi ? r(lo) : "$(r(lo))…$(r(hi))")
+        end
+        println(io, "  ", θ.by === :regime ? "regime $g" : "all days", ": ", join(ranges, ", "))
+        println(io, "    ", θ.days[g], " days, composite loglikelihood ", round(θ.loglik[g]; sigdigits=8))
+    end
+    print(io, "  ", θ.npairs[1], " pairs at lag 0 and ", θ.npairs[2], " at the other lags")
 end

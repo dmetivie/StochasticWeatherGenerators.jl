@@ -42,18 +42,20 @@ _regressions(model, distances, lag) = _regressions([covariance(model, distances,
 
 function _regressions(C::Vector{<:AbstractMatrix})::Vector{Tuple{Matrix{Float64},Matrix{Float64}}}
     isempty(C) && return Tuple{Matrix{Float64},Matrix{Float64}}[]
+    return map(m -> _forward_regression(C, m), 0:length(C)-1)
+end
+
+# the regression of a day on its m previous days, most recent first, from the lag covariances `C = [C(0), …, C(m), …]`
+function _forward_regression(C, m)
     D = size(C[1], 1)
-    lag = length(C) - 1
-    return map(0:lag) do m
-        m == 0 && return zeros(D, 0), Matrix(Symmetric(C[1]))
-        past = zeros(m * D, m * D)
-        for i in 1:m, j in 1:m
-            past[(i-1)*D+1:i*D, (j-1)*D+1:j*D] = C[abs(i - j)+1]
-        end
-        cross = reduce(hcat, C[2:m+1])
-        W = cross / past
-        return W, Matrix(Symmetric(C[1] - W * cross'))
+    m == 0 && return zeros(D, 0), Matrix(Symmetric(C[1]))
+    past = zeros(m * D, m * D)
+    for i in 1:m, j in 1:m
+        past[(i-1)*D+1:i*D, (j-1)*D+1:j*D] = C[abs(i - j)+1]
     end
+    cross = reduce(hcat, C[2:m+1])
+    W = cross / past
+    return W, Matrix(Symmetric(C[1] - W * cross'))
 end
 
 # SWG: truncation bounds of the latent field, `[threshold, ∞)` where wet and `(-∞, threshold]` where dry. A site whose

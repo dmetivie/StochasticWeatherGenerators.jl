@@ -47,11 +47,13 @@ catch
 end
 links = InterLinks("SmoothPeriodicStatsModels" => "$spsm_docs/$spsm_version/")
 
-# `SWG_DOCS_FAST=true` builds the site without the tutorials that run, to check the other pages.
+# `SWG_DOCS_FAST=true` builds the whole site without running the tutorials: their pages keep their text, headings and
+# links, but their code is shown in plain `julia` fences. It checks the other pages and the cross-references.
+# $env:SWG_DOCS_FAST = "true"; julia --project=docs docs/make.jl
 FAST = get(ENV, "SWG_DOCS_FAST", "false") == "true"
 
 # The tutorials are the scripts of `examples/v2`. Literate turns them into pages that Documenter executes, except the
-# scripts of `NOT_RUN`, too long for the build, whose code is shown in plain `julia` fences. `FAST` keeps only those.
+# scripts of `NOT_RUN`, too long for the build, whose code is shown in plain `julia` fences (as are all of them in `FAST`).
 # A script of `NOT_RUN` uses `#src` rather than `#hide`, which only `@example` blocks hide.
 examples_jl_path = joinpath(dirname(@__DIR__), "examples", "v2")
 examples_md_path = joinpath(@__DIR__, "src", "examples")
@@ -64,9 +66,9 @@ end
 
 for file in readdir(examples_jl_path)
     (startswith(file, "tuto") && endswith(file, ".jl")) || continue
-    if file in NOT_RUN
+    if file in NOT_RUN || FAST
         Literate.markdown(joinpath(examples_jl_path, file), examples_md_path, mdstrings=true, codefence="````julia" => "````")
-    elseif !FAST
+    else
         Literate.markdown(joinpath(examples_jl_path, file), examples_md_path, mdstrings=true)
     end
 end
@@ -78,9 +80,6 @@ tutorials = [
     "Multivariate SWG: application to a crop model" => joinpath("examples", "tuto_add_station_variable.md"),
     "Several variables in space and time (MSTWeatherGen)" => joinpath("examples", "tuto_mstweathergen.md"),
 ]
-# FAST lists only the tutorials it renders; links to the others stay unresolved
-FAST && filter!(t -> replace(basename(last(t)), ".md" => ".jl") in NOT_RUN, tutorials)
-
 pages = [
     "Home" => "index.md",
     "Get started" => "getstarted.md",
@@ -129,7 +128,7 @@ fmt = Documenter.HTML(
         StochasticWeatherGeneratorsMSTWeatherGen,
     ],
     checkdocs=:public,
-    warnonly=FAST ? [:cross_references] : false,
+    warnonly=false,
     pages=pages,
     plugins=[bib, links]
 )

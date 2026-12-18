@@ -14,6 +14,7 @@ ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Optimization = "7f7a1694-90dd-40f0-9382-eb1efda571ba"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+SmoothPeriodicStatsModels = "3d8e1505-165e-443f-a184-83a230b5a9e5"
 SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 StochasticWeatherGeneratorsBlocks = "5d2e8c4a-7b13-4f6e-a9d2-3c81f0b6e7a4"
 StochasticWeatherGeneratorsCore = "f9e87b90-698c-42a8-ad50-8a90f121d9fa"
@@ -23,6 +24,7 @@ TruncatedMVN = "502039d7-87d7-456d-8cc8-96307cceeee2"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 
 [sources]
+SmoothPeriodicStatsModels = {path = "../../../SmoothPeriodicStatsModels"}
 StochasticWeatherGeneratorsBlocks = {path = "../StochasticWeatherGeneratorsBlocks"}
 StochasticWeatherGeneratorsCore = {path = "../StochasticWeatherGeneratorsCore"}
 
@@ -38,6 +40,7 @@ LinearAlgebra = "1.11"
 Optimization = "5"
 OptimizationOptimJL = "0.4"
 Random = "1.11"
+SmoothPeriodicStatsModels = "4.2, 5"
 SpecialFunctions = "2"
 StochasticWeatherGeneratorsBlocks = "1.1"
 StochasticWeatherGeneratorsCore = "1"

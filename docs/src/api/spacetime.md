@@ -23,6 +23,19 @@ default_covariance_solver
 ConditionalFieldParams
 ```
 
+## The covariance by regime and season
+
+`ConditionalField(; season, by, switch)` fits one covariance per regime, or one whose parameters change with the day of
+the year, or both. Its fitted field is a `SeasonalFieldParams`.
+
+```@docs
+SeasonalFieldParams
+structure
+parameters_at
+simulate_seasonal_field
+simulate_seasonal_field_gibbs
+```
+
 ## The samplers
 
 ```@docs

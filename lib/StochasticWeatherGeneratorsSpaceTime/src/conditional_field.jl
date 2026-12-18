@@ -192,8 +192,9 @@ GibbsSampler(; sweeps=3) = GibbsSampler(sweeps)
 # ---------------------------------------------------------------- the dependence
 
 """
-    ConditionalField(structure = GneitingMatern; lag = 10, sampler = ForwardSampler(), estimator = PairwiseCensored(),
-                     threshold = :pdry, ties = :none, resolution = 0.1, clamp = 1e-6, distances = nothing)
+    ConditionalField(structure = GneitingMatern; lag = 10, sampler = ForwardSampler(), season = 0, by = :pooled,
+                     switch = :carryover, estimator = PairwiseCensored(), threshold = :pdry, ties = :none, resolution = 0.1,
+                     clamp = 1e-6, distances = nothing)
 
 The dependence of the amounts of a [`Rain`](@ref Blocks.Rain) block through a latent Gaussian field conditioned on the occurrence.
 
@@ -206,11 +207,20 @@ instance is used as it is, with `estimator = nothing`. `ties = :jitter` breaks t
 [`Spliced`](@ref Blocks.Spliced) body with a jitter of step `resolution`, `clamp` bounds the level of an amount in
 `[clamp, 1 - clamp]`, and `distances` is the D×D matrix of distances in km in the order of the stations, by default from
 their coordinates.
+
+`season` and `by` let the covariance change: each of its six parameters is a trigonometric curve of degree `season` in the
+day of the year (0, the default, is a constant), one for all the days (`by = :pooled`) or one per regime (`by = :regime`),
+on the link onto the bounds of the estimator. A pair of days is fitted with the covariance of its later day, and a day is
+drawn with its own (see [`SeasonalFieldParams`](@ref)). `switch` is what the sampler does at a change of regime: `:carryover`
+keeps the previous days, and `:transport` moves them by the optimal transport map between the laws of the two regimes.
 """
 struct ConditionalField{S,E} <: Blocks.AbstractDependence
     structure::S
     lag::Int
     sampler::Union{ForwardSampler,GibbsSampler}
+    season::Int
+    by::Symbol
+    switch::Symbol
     estimator::E
     threshold::Symbol
     ties::Symbol
@@ -219,9 +229,14 @@ struct ConditionalField{S,E} <: Blocks.AbstractDependence
     distances::Union{Nothing,Matrix{Float64}}
 end
 
-function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampler(),
-    estimator=structure isa Type ? PairwiseCensored() : nothing, threshold=:pdry, ties=:none, resolution=0.1, clamp=1e-6,
-    distances=nothing)
+function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampler(), season=0, by=:pooled,
+    switch=:carryover, estimator=structure isa Type ? PairwiseCensored() : nothing, threshold=:pdry, ties=:none,
+    resolution=0.1, clamp=1e-6, distances=nothing)
+    season = _check_count("season", season, 0)
+    by in (:pooled, :regime) || throw(ArgumentError("by must be :pooled or :regime, got $(repr(by))"))
+    switch in (:carryover, :transport) || throw(ArgumentError("switch must be :carryover or :transport, got $(repr(switch))"))
+    switch === :transport && by !== :regime && throw(ArgumentError(
+        "switch = :transport moves the field at a change of regime: it needs by = :regime, got by = $(repr(by))"))
     if structure isa Type
         structure === GneitingMatern ||
             throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
@@ -234,6 +249,9 @@ function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampl
         _check_structure(structure)
         estimator === nothing || throw(ArgumentError(
             "a ConditionalField with a given structure is not fitted: its estimator must be nothing, got $(repr(estimator))"))
+        season == 0 && by === :pooled || throw(ArgumentError(
+            "a given structure is one stationary covariance: it needs season = 0 and by = :pooled, got season = $season, " *
+            "by = $(repr(by))"))
     end
     sampler isa Union{ForwardSampler,GibbsSampler} ||
         throw(ArgumentError("sampler must be ForwardSampler() or GibbsSampler(…), got $(repr(sampler))"))
@@ -242,9 +260,12 @@ function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampl
     (clamp isa Real && !(clamp isa Bool) && 0 < clamp < 0.5) ||
         throw(ArgumentError("clamp must be in (0, 0.5), got $(repr(clamp))"))
     distances === nothing || (distances = _check_distances(distances))
-    return ConditionalField(structure, _check_count("lag", lag, 0), sampler, estimator, threshold, ties,
+    return ConditionalField(structure, _check_count("lag", lag, 0), sampler, season, by, switch, estimator, threshold, ties,
         _check_positive("resolution", resolution), Float64(clamp), distances)
 end
+
+# whether the covariance of a field changes with the regime or the season
+_varying(c::ConditionalField) = c.season > 0 || c.by === :regime
 
 # the estimator of a ConditionalField: the likelihood given the occurrence, on all the pairs within a distance, and the
 # start and bounds of a GneitingMatern
@@ -384,7 +405,12 @@ function Blocks.fit_amount_dependence(c::ConditionalField, ctx::Blocks.FitContex
     m, info = fit_covariance(X, threshold, h, start; lower, upper, maxiters=est.maxiters, maxdist, maxlag=est.maxlag, σ²=est.σ²,
         threshold_clamp=est.threshold_clamp, solver, reltol=est.reltol, adtype, nchunks=est.nchunks, bivariate_cdf,
         return_info=true)
-    return ConditionalFieldParams(m, h, c.lag; info.loglik, info.converged, info.iterations, npairs, start)
+    _varying(c) || return ConditionalFieldParams(m, h, c.lag; info.loglik, info.converged, info.iterations, npairs, start)
+    # the covariance per regime or season, from the stationary fit of all the days
+    F = _FieldData(X, threshold, h; maxdist, maxlag=est.maxlag, threshold_clamp=est.threshold_clamp, nchunks=est.nchunks,
+        bivariate_cdf)
+    return _fit_seasonal_field(c, F, a.z[days], a.n2t[days], a.K, m, lower, upper, h, npairs; solver, adtype,
+        maxiters=est.maxiters, reltol=est.reltol)
 end
 
 # the solver or backend of a fit, or the error of one that was not saved
@@ -407,9 +433,12 @@ _draw_field(rng, ::ForwardSampler, θ::ConditionalFieldParams, Y, pdry) =
 _draw_field(rng, s::GibbsSampler, θ::ConditionalFieldParams, Y, pdry) =
     simulate_latent_field_gibbs(rng, θ.structure, θ.distances, Y, pdry; lag=θ.lag, sweeps=s.sweeps, regressions=θ.regressions,
         two_sided=θ.two_sided)
+_draw_field(rng, c::ConditionalField, θ::ConditionalFieldParams, Y, s::Blocks.AmountSimData) =
+    _draw_field(rng, c.sampler, θ, Y, s.pdry)
 
-function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, c::ConditionalField,
-    θ::ConditionalFieldParams, s::Blocks.AmountSimData)
+# θ: a ConditionalFieldParams, or a SeasonalFieldParams (seasonal_field.jl)
+function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Float64}, c::ConditionalField, θ,
+    s::Blocks.AmountSimData)
     s.pdry === nothing && throw(ArgumentError("ConditionalField needs the dry probabilities of the occurrence"))
     Y = s.O[:, s.M+1:end]
     if s.noise isa AbstractMatrix{<:Real}
@@ -417,7 +446,7 @@ function Blocks.simulate_amount_levels!(rng::AbstractRNG, U::AbstractMatrix{Floa
             throw(DimensionMismatch("the amount noise is $(size(s.noise)) for $(size(U, 1)) stations and $(size(U, 2)) days"))
         X = s.noise
     else
-        X = _draw_field(s.noise isa AbstractRNG ? s.noise : rng, c.sampler, θ, Y, s.pdry)
+        X = _draw_field(s.noise isa AbstractRNG ? s.noise : rng, c, θ, Y, s)
     end
     for n in axes(U, 2), i in axes(U, 1)
         U[i, n] = Y[i, n] ? _level(X[i, n], s.pdry[i, n]) : NaN

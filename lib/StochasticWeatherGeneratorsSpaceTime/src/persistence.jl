@@ -52,14 +52,16 @@ end
 
 function SWGC.to_plain(x::ConditionalField)
     return SWGC.to_plain(x, (structure=x.structure isa Type ? Blocks.encode_field(x.structure) : x.structure, lag=x.lag,
-        sampler=x.sampler, estimator=x.estimator, threshold=x.threshold, ties=x.ties, resolution=x.resolution, clamp=x.clamp,
-        distances=x.distances))
+        sampler=x.sampler, season=x.season, by=x.by, switch=x.switch, estimator=x.estimator, threshold=x.threshold,
+        ties=x.ties, resolution=x.resolution, clamp=x.clamp, distances=x.distances))
 end
 
 function SWGC.from_plain(::Type{ConditionalField}, fields::NamedTuple, version::VersionNumber)
-    f = _saved_fields(ConditionalField, fields, version; added=(sampler=ForwardSampler(),))
-    return ConditionalField(Blocks.decode_field(f.structure); lag=f.lag, sampler=f.sampler, estimator=f.estimator,
-        threshold=f.threshold, ties=f.ties, resolution=f.resolution, clamp=f.clamp, distances=f.distances)
+    f = _saved_fields(ConditionalField, fields, version;
+        added=(sampler=ForwardSampler(), season=0, by=:pooled, switch=:carryover))
+    return ConditionalField(Blocks.decode_field(f.structure); lag=f.lag, sampler=f.sampler, season=f.season, by=f.by,
+        switch=f.switch, estimator=f.estimator, threshold=f.threshold, ties=f.ties, resolution=f.resolution, clamp=f.clamp,
+        distances=f.distances)
 end
 
 function SWGC.to_plain(x::ConditionalFieldParams)
@@ -74,9 +76,18 @@ function SWGC.from_plain(::Type{ConditionalFieldParams}, fields::NamedTuple, ver
         converged=f.converged, iterations=Int(f.iterations), npairs=f.npairs, start=Vector{Float64}(f.start))
 end
 
+SWGC.to_plain(x::SeasonalFieldParams) =
+    SWGC.to_plain(x, NamedTuple{_SEASONAL_FIELDS}(map(n -> getfield(x, n), _SEASONAL_FIELDS)))
+
+function SWGC.from_plain(::Type{SeasonalFieldParams}, fields::NamedTuple, version::VersionNumber)
+    f = _saved_fields(SeasonalFieldParams, fields, version, _SEASONAL_FIELDS)
+    return SeasonalFieldParams(f.season, f.by, f.lower, f.upper, f.β, f.distances, f.lag; loglik=f.loglik,
+        converged=f.converged, iterations=f.iterations, days=f.days, npairs=f.npairs, stationary=f.stationary)
+end
+
 function _register_types()
     for T in (GneitingMatern, PairwiseCensored, ForwardSampler, GibbsSampler, ConditionalField, ConditionalFieldParams,
-        MultivariateGneitingMatern, AllPairs, SampledPairs)
+        SeasonalFieldParams, MultivariateGneitingMatern, AllPairs, SampledPairs)
         SWGC.register_type(T)
     end
     Blocks.register_family(GneitingMatern)
