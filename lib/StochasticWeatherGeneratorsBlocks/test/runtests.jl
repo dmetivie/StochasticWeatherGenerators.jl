@@ -25,6 +25,7 @@ using .ToyBlocks
     include("difference.jl")
     include("difference_fit.jl")
     include("product.jl")
+    include("algorithm.jl")
     include("engine.jl")
     include("persistence.jl")
     include("persistence_fit.jl")

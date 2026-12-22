@@ -32,11 +32,13 @@ using LineSearches: BackTracking
     ss = coefs(S6["slices_start"])
     hmm0 = SPSM.SmoothARPeriodicHMM(ss.a, ss.A, ss.B, T)
     solver = LBFGS(linesearch = BackTracking())
-    em = (maxiter = 10_000, tol = 1e-3, robust = true)
-    regs(sp) = Regimes(K = K, init = hmm0, em = em, order_by = :none, emission = sp)
-    sp3 = Spatial(R0 = 100.0, QMC_m = 30, tdist = 0.3, maxiter = 20, maxiters_R = 100, distances = h)
+    bw = BaumWelch(init = hmm0, maxiter = 10_000, tol = 1e-3, robust = true)
+    sp = Spatial(range0 = 100.0, distances = h)
+    regs = Regimes(K = K, order_by = :none, emission = sp)
+    est(pair_fraction) = SpatialEM(; init = bw, QMC_m = 30, pair_fraction, maxiter = 20, maxiters_R = 100)
+    est3 = est(0.3)
     rng3 = SWGC.stream(1, :fit, "regimes/K=2")
-    out3 = B.fit_occurrences(rng3, regs(sp3), sp3, Occurrence(), Y, Ypast, n2t, h, T; solver)
+    out3 = B.fit_occurrences(rng3, regs, est3, Occurrence(), Y, Ypast, n2t, h, T; solver)
 
     @testset "H1: the independent HMM" begin
         ind = out3.independent
@@ -51,14 +53,14 @@ using LineSearches: BackTracking
     @testset "H2: the spatial start" begin
         ref_ind = coefs(S6["independent"])
         ind = SPSM.SmoothARPeriodicHMM(ss.a, ref_ind.A, ref_ind.B, T)
-        start = B._spatial_start(ind, K, T, h, sp3, 1)
+        start = B._spatial_start(ind, K, T, h, sp, est3, 1)
         ref = coefs(S6["spatial_start"])
         c = SPSM.coef(start)
         @test Array{Float64}(c.A) == ref.A && Array{Float64}(c.B) == ref.B && Array{Float64}(c.R) == ref.R
         @test start.stored.a == ref.a && start.stored.h == h && start.stored.QMC_m == 30
         # a range of another degree and another initial range
-        sp = Spatial(R0 = 250.0, season = 2, distances = h)
-        c2 = SPSM.coef(B._spatial_start(ind, K, T, h, sp, 2))
+        sp2 = Spatial(range0 = 250.0, season = 2, distances = h)
+        c2 = SPSM.coef(B._spatial_start(ind, K, T, h, sp2, est3, 2))
         @test Array{Float64}(c2.R) == [log(250.0) 0 0 0 0; log(250.0) 0 0 0 0]
     end
 
@@ -75,24 +77,24 @@ using LineSearches: BackTracking
     viterbi_agreement(model, refpath) =
         mean(B._viterbi(model, Y, Ypast; n2t, rng = Random.Xoshiro(9)) .== Int.(vec(fixarray(refpath))))
 
-    @testset "H3: the spatial EM, with no pair of sites inside the cutoff (tdist = 0.3)" begin
+    @testset "H3: the spatial EM, with no pair of sites inside the cutoff (pair_fraction = 0.3)" begin
         # the range M-step has no pair to fit: the ranges stay at their start, and the rest follows the paper code
         c = SPSM.coef(out3.spatial.model)
         @test Array{Float64}(c.R) == fixarray(S6["spatial_start"]["R"])
         @test Array{Float64}(coefs(S6["spatial"]).R) == Array{Float64}(c.R)
-        d = compare_spatial(out3.spatial.model, out3.spatial.history, S6["spatial"]; label = "tdist = 0.3")
+        d = compare_spatial(out3.spatial.model, out3.spatial.history, S6["spatial"]; label = "pair_fraction = 0.3")
         @test d.dA <= 0.05 && d.dp <= 0.05 && d.dR <= 0.25 && d.dl <= 0.01
         @test viterbi_agreement(out3.spatial.model, S6["viterbi"]) >= 0.95
     end
 
-    @testset "H3: the spatial EM with pairs inside the cutoff (tdist = 0.6)" begin
-        sp6 = Spatial(R0 = 100.0, QMC_m = 30, tdist = 0.6, maxiter = 20, maxiters_R = 100, distances = h)
-        out6 = B.fit_occurrences(SWGC.stream(1, :fit, "regimes/K=2"), regs(sp6), sp6, Occurrence(), Y, Ypast, n2t, h, T; solver)
+    @testset "H3: the spatial EM with pairs inside the cutoff (pair_fraction = 0.6)" begin
+        out6 = B.fit_occurrences(SWGC.stream(1, :fit, "regimes/K=2"), regs, est(0.6), Occurrence(), Y, Ypast, n2t, h, T;
+            solver)
         ref = S6["spatial_tdist06"]
         c = SPSM.coef(out6.spatial.model)
         start = fixarray(S6["spatial_start"]["R"])
         @test maximum(abs, Array{Float64}(c.R) .- start) > 0.3                  # the ranges move: R is fitted
-        d = compare_spatial(out6.spatial.model, out6.spatial.history, ref; label = "tdist = 0.6")
+        d = compare_spatial(out6.spatial.model, out6.spatial.history, ref; label = "pair_fraction = 0.6")
         @test d.dA <= 0.05 && d.dp <= 0.05 && d.dR <= 0.25 && d.dl <= 0.01
         @test viterbi_agreement(out6.spatial.model, S6["viterbi_tdist06"]) >= 0.95
         # the ranges of the regimes are in the order of the truth: larger in the wetter regime
@@ -104,7 +106,7 @@ using LineSearches: BackTracking
         # the independent HMM was started from `init`, so nothing was drawn from the stream before the spatial EM
         ind = SPSM.fit(SPSM.SeasonalFit, hmm0, Y; n2t, past = (; Y = Ypast), solver, maxiter = 10_000, tol = 1e-3, robust = true)
         @test SPSM.coef(ind.model) == SPSM.coef(out3.independent.model)
-        start = B._spatial_start(ind.model, K, T, h, sp3, 1)
+        start = B._spatial_start(ind.model, K, T, h, sp, est3, 1)
         direct = SPSM.fit(SPSM.SeasonalFit, start, Y; n2t, past = (; Y = Ypast), solver, maxiter = 20, tol = 1e-3,
             robust = false, tdist = 0.3, QMC_E = 1, maxiters_R = 100, rng = SWGC.stream(1, :fit, "regimes/K=2"))
         @test SPSM.coef(direct.model) == SPSM.coef(out3.spatial.model)

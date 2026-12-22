@@ -44,22 +44,21 @@ function load_dataset(name)
     throw(ArgumentError("unknown dataset $name"))
 end
 
-margins() = Spliced(Uniform(0.1, 1.0),
-    Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 2000,
-        pooled_maxiters = 1000, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1));
-    at = 1.0, weight = SeasonalProbability(season = 2))
+margins() = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2); at = 1.0, weight = SeasonalProbability(season = 2))
+tail() = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 2000,
+    pooled_maxiters = 1000, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1))
 
-field() = ConditionalField(GneitingMatern; lag = 10, ties = :jitter, resolution = 0.1,
-    estimator = PairwiseCensored(maxdist = 2 // 3, maxlag = 10, maxiters = 20))
+field() = ConditionalField(GneitingMatern; lag = 10, ties = :jitter, resolution = 0.1)
 
+# each model with the algorithm that fits it (`nothing`: its default)
 const MODELS = [
-    "regimehmm" => () -> RegimeHMM(K = 4, RR = Rain(occurrence = Occurrence(memory = 1, season = 1),
-        copula = MultisiteGaussian(by = :regime, estimator = PairwiseRank()))),
-    "wgen" => () -> WGEN(),
-    "paper_reduced" => () -> RegimeHMM(
-        regimes = Regimes(K = 4, starts = 1, emission = Spatial(R0 = 500, QMC_m = 30, tdist = 0.3, maxiter = 3,
-            maxiters_R = 100)),
-        RR = Rain(amount = margins(), copula = field())),
+    "regimehmm" => () -> (RegimeHMM(K = 4, RR = Rain(occurrence = Occurrence(memory = 1, season = 1),
+        copula = MultisiteGaussian(by = :regime))), nothing),
+    "wgen" => () -> (WGEN(), nothing),
+    "paper_reduced" => () -> (RegimeHMM(regimes = Regimes(K = 4, emission = Spatial(range0 = 500)),
+            RR = Rain(amount = margins(), copula = field())),
+        TwoStage(regimes = SpatialEM(QMC_m = 30, pair_fraction = 0.3, maxiter = 3, maxiters_R = 100),
+            RR = (amount = (tail = tail(),), dependence = PairwiseCensored(maxdist = 2 // 3, maxlag = 10, maxiters = 20)))),
 ]
 
 const SOLVER = LBFGS(linesearch = BackTracking())
@@ -79,7 +78,9 @@ for name in DATASETS
     past = obs[obs.DATE .== first(days), :]
     D, N = length(unique(obs.STAID)), length(window)
     for (mname, make) in MODELS
-        t_fit = @elapsed g = fit(make(), obs; window, seed = 1, solver = SOLVER, verbose = false)
+        gen, alg = make()
+        t_fit = @elapsed g = alg === nothing ? fit(gen, obs; window, seed = 1, solver = SOLVER, verbose = false) :
+                             fit(gen, obs, alg; window, seed = 1, solver = SOLVER, verbose = false)
         record!(name, mname, "fit", t_fit, D, N, 1)
         simulate(g, window; nsim = 1, seed = 1, past)
         t_sim = @elapsed simulate(g, window; nsim = NSIM, seed = 1, past)

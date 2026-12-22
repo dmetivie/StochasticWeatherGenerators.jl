@@ -2,7 +2,7 @@
     fd = fixture_data()
     wd, z = fd.wd, fd.z
     ctx = B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS())
-    b = Rain(occurrence = Occurrence(from = :data))
+    b = Rain(occurrence = Occurrence())
     θ = B.fit_block(b, ctx)
     fb = B.FittedBlock(b, θ, 0.0, 0, 0)
     dts = Date(2007, 1, 2):Day(1):Date(2008, 12, 31)
@@ -31,7 +31,7 @@
     end
 
     @testset "the occurrence sampler draws as SPSM does" begin
-        bo = Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing)
+        bo = Rain(occurrence = Occurrence(), amount = nothing, copula = nothing)
         θo = B.fit_block(bo, ctx)
         out = B.simulate_block_noise(bo, θo; dates = dts, z = zs, past, name = :RR)
         rng = SWGC.stream(UInt64(0), 1, "RR")
@@ -41,9 +41,9 @@
     end
 
     @testset "the amount sampler draws correlated normals" begin
-        theta_s = B.fit_block(Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(by = :pooled)), ctx)
+        theta_s = B.fit_block(Rain(occurrence = Occurrence(), copula = MultisiteGaussian(by = :pooled)), ctx)
         L2 = 40_000
-        out = B.simulate_block_noise(Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(by = :pooled)),
+        out = B.simulate_block_noise(Rain(occurrence = Occurrence(), copula = MultisiteGaussian(by = :pooled)),
             theta_s; dates = Date(2000, 1, 1):Day(1):Date(2000, 1, 1) + Day(L2 - 1), z = ones(Int, L2), K = 2, name = :RR,
             stations = 1:3)
         RR = out.values.RR
@@ -54,7 +54,7 @@
     end
 
     @testset "lags before the first day" begin
-        b2 = Rain(occurrence = Occurrence(memory = 2, from = :data), amount = nothing, copula = nothing)
+        b2 = Rain(occurrence = Occurrence(memory = 2), amount = nothing, copula = nothing)
         θ2 = B.fit_block(b2, ctx)
         three = Date(2007, 1, 2):Day(1):Date(2007, 1, 4)
         zz = [1, 2, 1]
@@ -83,7 +83,7 @@
     @testset "heterogeneous mixtures and a single station" begin
         wd1 = WeatherData((RR = Float64.(wd[:RR][1:1, :]),), dates(wd); stations = [7])
         ctx1 = B.FitContext(wd1; name = :RR, z, K = 2, solver = LBFGS())
-        b1 = Rain(occurrence = Occurrence(from = :data), amount = Mixture(Exponential, Gamma))
+        b1 = Rain(occurrence = Occurrence(), amount = Mixture(Exponential, Gamma))
         θ1 = B.fit_block(b1, ctx1)
         @test θ1.expmix === nothing && size(θ1.mixtures) == (2, 366, 1)
         @test θ1.copula.estimated[1] == ones(1, 1)
@@ -108,21 +108,21 @@
     @testset "regime without days (D10)" begin
         ctx0 = B.FitContext(wd; name = :RR, z = ones(Int, length(z)), K = 2, solver = LBFGS())
         θ0 = @test_logs (:warn, r"regime\(s\) 2 have fewer than 2 days") (:warn, r"regime 2 has 0 wet day") match_mode = :any B.fit_block(
-            Rain(occurrence = Occurrence(from = :data)), ctx0)
+            Rain(occurrence = Occurrence()), ctx0)
         @test isapprox(θ0.occurrence.P[2, :, :, :], θ0.occurrence.P[1, :, :, :]; rtol = 1e-8)
         for s in 1:3
             @test SPSM.coef(θ0.amounts[s, 2]) == SPSM.coef(θ0.amounts[s, 1])
         end
         @test θ0.expmix[2][:, :, 2, :] == θ0.expmix[2][:, :, 1, :]
         # the empty regime counts no amount: the observations and the loglikelihood are those of one regime
-        θ1 = B.fit_block(Rain(occurrence = Occurrence(from = :data)),
+        θ1 = B.fit_block(Rain(occurrence = Occurrence()),
             B.FitContext(wd; name = :RR, z = ones(Int, length(z)), K = 1, solver = LBFGS()))
         @test θ0.amount_nobs == θ1.amount_nobs == count(>(0), Float64.(wd[:RR])[:, 2:end])
         @test θ0.amount_loglik ≈ θ1.amount_loglik rtol = 1e-10
     end
 
     @testset "a regime with one day takes the occurrence of all regimes" begin
-        occ = Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing)
+        occ = Rain(occurrence = Occurrence(), amount = nothing, copula = nothing)
         z1 = ones(Int, length(z))
         z1[100] = 2
         θ = @test_logs (:warn, r"regime\(s\) 2 have fewer than 2 days") match_mode = :any B.fit_block(occ,
@@ -132,7 +132,7 @@
     end
 
     @testset "a Rain block reads its observed past under its own name" begin
-        bo = Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing)
+        bo = Rain(occurrence = Occurrence(), amount = nothing, copula = nothing)
         θo = B.fit_block(bo, ctx)
         day = Date(2007, 1, 2):Day(1):Date(2007, 1, 2)
         P = θo.occurrence.P
@@ -156,11 +156,11 @@ end
     ref = readfix("hmm_occurrence.json")
     init = SPSM.SmoothARPeriodicHMM(Float64.(ref["init"]["a"]), nestedarray(ref["init"]["theta_A"]),
         nestedarray(ref["init"]["theta_B"]), 366)
-    em = (maxiter = 1000, tol = 1e-8, robust = true)
+    alg = TwoStage(regimes = BaumWelch(; init, maxiter = 1000, tol = 1e-8, robust = true))
 
     @testset "learned regimes and rain (L1 of the HMM)" begin
-        spec = ProductGenerator(Regimes(K = 2, init = init, em = em); RR = Rain())
-        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
+        spec = ProductGenerator(Regimes(K = 2); RR = Rain())
+        g = SWGC.fit(spec, wd, alg; solver = LBFGS(), seed = 1, verbose = false)
         @test SWGC.nregimes(g) == 2 && SWGC.dates(g) == dts[2:end] && SWGC.nobs(g) == N - 1
         c = B._hmm_coefs(SWGC.regime_model(g))
         @test isapprox(c.A, nestedarray(ref["theta_A"]); rtol = 1e-6, atol = 1e-8)
@@ -179,8 +179,10 @@ end
         @test SWGC.bic(g; by = :regimes) ≈ -2 * R.loglikelihood + R.dof * log(N - 1)
         @test SWGC.dof(g) == R.dof + θ.amount_dof
         @test g[:RR].copula.independent == (2,) && g[:RR].loglik ≈ θ.amount_loglik
-        # the fitted spec refits to the same parameters
-        g2 = SWGC.fit(SWGC.spec(g), wd; solver = LBFGS(), seed = 1, verbose = false)
+        # the fitted spec and algorithm refit to the same parameters
+        fa = SWGC.fitalgorithm(g)
+        @test fa.regimes.init === init && fa.blocks.RR == B.default_estimator(Rain())
+        g2 = SWGC.fit(SWGC.spec(g), wd, fa; solver = LBFGS(), seed = 1, verbose = false)
         @test g2[:RR].expmix == θ.expmix && SWGC.decode(g2).regime == SWGC.decode(g).regime
 
         past = wd[Date(2006, 12, 25):Day(1):Date(2006, 12, 31)]
@@ -191,20 +193,12 @@ end
             threads = false)[:RR] == RRs
     end
 
-    @testset "K selection through the engine" begin
-        spec = ProductGenerator(Regimes(K = 2:3, init = SPSM.SliceEM([0], 1, 0.8), em = (maxiter = 15, tol = 1e-3, robust = true));
-            RR = Rain(amount = nothing, copula = nothing))
-        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
-        sel = SWGC.fitinfo(g).history.selection
-        K = SWGC.spec(g).regimes.K
-        @test K isa Int && K == sel[argmin([s.bic for s in sel])].K && SWGC.nregimes(g) == K && length(sel) == 2
-        @test SWGC.spec(g).blocks.RR.copula === nothing
-    end
-
     @testset "frozen regimes: reuse or refit the occurrence" begin
         hmm = SPSM.SmoothARPeriodicHMM(Float64.(ref["a"]), nestedarray(ref["theta_A"]), nestedarray(ref["theta_B"]), 366)
         rain0 = Rain(amount = nothing, copula = nothing)
-        fit1(frozen, rain = rain0) = SWGC.fit(ProductGenerator(frozen; RR = rain), wd; solver = LBFGS(), seed = 1, verbose = false)
+        fit1(frozen, rain = rain0, alg = TwoStage()) = SWGC.fit(ProductGenerator(frozen; RR = rain), wd, alg; solver = LBFGS(),
+            seed = 1, verbose = false)
+        refit = TwoStage(RR = OccurrenceFit(from = :data))
         P = B._hmm_p(hmm)
         g = fit1(Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"]))
         θ = g[:RO]
@@ -215,19 +209,18 @@ end
         g = fit1(Regimes(hmm, (DATE = dts, z = z); stations = ["3", "1", "2"]))
         @test g[:RO].occurrence.reused && g[:RO].occurrence.P == P[:, [2, 3, 1], :, :]
         # unknown stations, other stations, another memory or season, or from = :data: refit given the path
-        for (frozen, rain) in ((Regimes(hmm, (DATE = dts, z = z)), rain0),
-                               (Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "9"]), rain0),
-                               (Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"]),
-                                Rain(occurrence = Occurrence(memory = 2), amount = nothing, copula = nothing)),
-                               (Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"]),
-                                Rain(occurrence = Occurrence(season = 2), amount = nothing, copula = nothing)),
-                               (Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"]),
-                                Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing)))
-            gr = fit1(frozen, rain)
+        named = Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"])
+        for (frozen, rain, alg) in ((Regimes(hmm, (DATE = dts, z = z)), rain0, TwoStage()),
+                                    (Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "9"]), rain0, TwoStage()),
+                                    (named, Rain(occurrence = Occurrence(memory = 2), amount = nothing, copula = nothing), TwoStage()),
+                                    (named, Rain(occurrence = Occurrence(season = 2), amount = nothing, copula = nothing), TwoStage()),
+                                    (named, rain0, refit))
+            gr = fit1(frozen, rain, alg)
             @test !gr[:RO].occurrence.reused && gr[:RO].occurrence.dof > 0
         end
+        @test SWGC.fitalgorithm(fit1(named, rain0, refit)).blocks.RR.occurrence == OccurrenceFit(from = :data)
         # a refit on the true path reproduces the legacy occurrence curves of the fixture
-        gd = fit1(Regimes(hmm, (DATE = dts, z = z)), Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing))
+        gd = fit1(Regimes(hmm, (DATE = dts, z = z)), rain0, refit)
         @test isapprox(gd[:RO].occurrence.P, fixture_pcurves(); rtol = 1e-6)
     end
 

@@ -5,12 +5,15 @@
     wd = fd.wd
     D, T = 3, 366
     M = [0.0 80 150; 80 0 100; 150 100 0]
-    sp = Spatial(R0 = 100.0, QMC_m = 5, maxiter = 2, maxiters_R = 20, distances = M)
-    em = (maxiter = 30, tol = 1e-3, robust = true)
-    regs = Regimes(K = 2, init = SPSM.SliceEM([0], 1, 0.8), em = em, order_by = :none, emission = sp)
+    sp = Spatial(range0 = 100.0, distances = M)
+    bw = BaumWelch(init = SPSM.SliceEM([0], 1, 0.8), maxiter = 30, tol = 1e-3, robust = true)
+    spem = SpatialEM(init = bw, QMC_m = 5, maxiter = 2, maxiters_R = 20)
+    regs = Regimes(K = 2, order_by = :none, emission = sp)
+    alg = TwoStage(regimes = spem)
     rain0 = Rain(amount = nothing, copula = nothing)
     spec = ProductGenerator(regs; RR = rain0)
-    g = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd; seed = 1, solver = LBFGS(), verbose = false)
+    g = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd, alg; seed = 1, solver = LBFGS(),
+        verbose = false)
     R = SWGC.params(g).regimes
     N = length(dates(wd))
     Y = Matrix{Bool}(Matrix{Float64}(wd[:RR]) .> 0)
@@ -18,6 +21,7 @@
 
     @testset "the fitted regimes" begin
         @test R.hmm isa SPSM.SmoothARPeriodicHMMSpatial && R.K == 2 && R.source == regs
+        @test SWGC.fitalgorithm(g).regimes == spem
         @test size(R.A) == (2, 2, T) && all(isapprox.(sum(R.A; dims = 2), 1))
         @test length(R.path) == N - 1 && all(in(1:2), R.path) && R.pathdates == collect(dates(wd))[2:end]
         h = R.history
@@ -43,7 +47,7 @@
         Yfit, Ypast = Y[:, 2:end], Y[:, 1:1]
         # the calls of SPSM written out: the stream is used by the SliceEM start and then by the spatial EM
         rng2 = SWGC.stream(1, :fit, "regimes/K=2")
-        init = B._regimes_start(rng2, regs, 2, D, T, 1, Occurrence(), Yfit, n2t, Ypast)
+        init = B._regimes_start(rng2, regs, bw, 2, D, T, 1, Occurrence(), Yfit, n2t, Ypast)
         ind = SPSM.fit(SPSM.SeasonalFit, init, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 30, tol = 1e-3,
             robust = true)
         c = B._hmm_coefs(ind.model)
@@ -57,9 +61,8 @@
 
     @testset "the direct fit of the loglikelihood after the EM" begin
         fin = SPSM.DirectLoglikelihood(maxiters = 5)
-        spf = Spatial(R0 = 100.0, QMC_m = 5, maxiter = 2, maxiters_R = 20, distances = M, finish = fin)
-        regsf = Regimes(K = 2, init = SPSM.SliceEM([0], 1, 0.8), em = em, order_by = :none, emission = spf)
-        gf = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regsf; RR = rain0), wd;
+        chain = SWGC.Chain(spem, fin)
+        gf = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd, TwoStage(regimes = chain);
             seed = 1, solver = LBFGS(), verbose = false)
         Rf = SWGC.params(gf).regimes
         hf = Rf.history
@@ -72,18 +75,18 @@
         # the wiring: the direct fit of SPSM after the EM of the same stream
         Yfit, Ypast = Y[:, 2:end], Y[:, 1:1]
         rng2 = SWGC.stream(1, :fit, "regimes/K=2")
-        init = B._regimes_start(rng2, regsf, 2, D, T, 1, Occurrence(), Yfit, n2t, Ypast)
+        init = B._regimes_start(rng2, regs, bw, 2, D, T, 1, Occurrence(), Yfit, n2t, Ypast)
         ind = SPSM.fit(SPSM.SeasonalFit, init, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 30, tol = 1e-3,
             robust = true)
-        start = B._spatial_start(ind.model, 2, T, M, spf, 1)
+        start = B._spatial_start(ind.model, 2, T, M, sp, spem, 1)
         direct = SPSM.fit(SPSM.SeasonalFit, start, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 2, tol = 1e-3,
             robust = false, tdist = 0.3, QMC_E = 1, maxiters_R = 20, rng = rng2, finish = fin)
         @test SPSM.coef(direct.model) == SPSM.coef(Rf.hmm) && direct.history.logtots == hf.logtots
 
         # with `maxiter = 0` the direct fit replaces the EM, here from a spatial `init`
-        sp0 = Spatial(R0 = 100.0, QMC_m = 5, maxiter = 0, maxiters_R = 20, distances = M, finish = fin)
-        g0 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(Regimes(K = 2,
-            init = R.hmm, em = em, order_by = :none, emission = sp0); RR = rain0), wd; seed = 1, solver = LBFGS(), verbose = false)
+        chain0 = SWGC.Chain(SpatialEM(init = R.hmm, QMC_m = 5, maxiter = 0, maxiters_R = 20), fin)
+        g0 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd, TwoStage(regimes = chain0);
+            seed = 1, solver = LBFGS(), verbose = false)
         R0f = SWGC.params(g0).regimes
         @test R0f.history.iterations == 0 && length(R0f.history.logtots) == 1 && R0f.history.independent === nothing
         @test SPSM.coef(R0f.hmm) != SPSM.coef(R.hmm)
@@ -91,35 +94,35 @@
         io = IOBuffer()
         SWGC.save_generator(io, gf)
         g2 = SWGC.load_generator(IOBuffer(String(take!(io))))
-        @test SWGC.spec(g2).regimes.emission.finish == fin
+        @test SWGC.fitalgorithm(g2).regimes == chain
         @test SWGC.params(g2).regimes.history.logtots == hf.logtots && SWGC.params(g2).regimes.path == Rf.path
     end
 
     @testset "another seed gives another fit" begin
-        g3 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd; seed = 2, solver = LBFGS(), verbose = false)
+        g3 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd, alg; seed = 2, solver = LBFGS(),
+            verbose = false)
         @test SPSM.coef(SWGC.params(g3).regimes.hmm) != SPSM.coef(R.hmm)
     end
 
     @testset "a spatial init skips the independent fit" begin
         m = R.hmm
-        regs1 = Regimes(K = 2, init = m, em = em, order_by = :none, emission = Spatial(R0 = 100.0, QMC_m = 5, maxiter = 1,
-            maxiters_R = 20, distances = M))
-        g1 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regs1; RR = rain0), wd;
-            seed = 1, solver = LBFGS(), verbose = false)
+        alg1 = TwoStage(regimes = SpatialEM(init = m, QMC_m = 5, maxiter = 1, maxiters_R = 20))
+        g1 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd, alg1; seed = 1, solver = LBFGS(),
+            verbose = false)
         R1 = SWGC.params(g1).regimes
         @test R1.history.independent === nothing && R1.history.iterations <= 1
-        # the HMM is rebuilt with the distances and the budget of the spec
+        # the HMM is rebuilt with the distances of the spec and the budget of the estimator
         @test R1.hmm.stored.QMC_m == 5 && R1.hmm.stored.h == M
         # a spatial init of another size is refused
         bad = SPSM.SmoothARPeriodicHMMSpatial(fill(1 / 3, 3), zeros(3, 2, 3), zeros(3, D, 2, 3), zeros(3, 3), T, M; QMC_m = 5)
-        err = try SWGC.fit(ProductGenerator(Regimes(K = 2, init = bad, emission = sp); RR = rain0), wd; seed = 1, solver = LBFGS(),
+        err = try SWGC.fit(spec, wd, TwoStage(regimes = SpatialEM(init = bad)); seed = 1, solver = LBFGS(),
             verbose = false) catch e e end
         @test err isa ArgumentError && occursin("init has 3 regimes", err.msg)
     end
 
     @testset "relabelling by wetness keeps the model" begin
-        regsw = Regimes(K = 2, init = SPSM.SliceEM([0], 1, 0.8), em = em, order_by = :wetness, emission = sp)
-        gw = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regsw; RR = rain0), wd;
+        regsw = Regimes(K = 2, order_by = :wetness, emission = sp)
+        gw = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regsw; RR = rain0), wd, alg;
             seed = 1, solver = LBFGS(), verbose = false)
         Rw = SWGC.params(gw).regimes
         wetness(m) = [mean(SPSM.curve(m, :p)[k, :, 1, :]) for k in 1:2]
@@ -167,26 +170,26 @@
     end
 
     @testset "learned spatial regimes with amounts" begin
-        rain = Rain(amount = Mixture(Exponential, 2; em = (maxiter = 30, tol = 1e-3, robust = true)))
-        ga = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regs; RR = rain), wd; seed = 1,
-            solver = LBFGS(), verbose = false)
+        rain = Rain(amount = Mixture(Exponential, 2))
+        alga = TwoStage(regimes = spem, RR = MixtureEM(maxiter = 30, tol = 1e-3, robust = true))
+        ga = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regs; RR = rain), wd, alga;
+            seed = 1, solver = LBFGS(), verbose = false)
         θ = ga[:RR]
         @test θ.occurrence.delegate && θ.occurrence.reused && SWGC.params(ga).regimes.owns_occurrence
         @test SPSM.coef(SWGC.params(ga).regimes.hmm) == SPSM.coef(R.hmm)
         sa = SWGC.simulate(ga, Date(2007, 1, 1):Day(1):Date(2007, 3, 1); nsim = 2, seed = 3)
         @test size(sa[:RR]) == (3, 60, 2) && all(>=(0), sa[:RR]) && any(>(0), sa[:RR])
         # with `from = :data` the occurrence is refitted given the regimes, with independent stations
-        gd = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regs;
-            RR = Rain(occurrence = Occurrence(from = :data), amount = nothing, copula = nothing)), wd; seed = 1, solver = LBFGS(),
-            verbose = false)
+        gd = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd,
+            TwoStage(regimes = spem, RR = OccurrenceFit(from = :data)); seed = 1, solver = LBFGS(), verbose = false)
         @test !gd[:RO].occurrence.delegate && !SWGC.params(gd).regimes.owns_occurrence
         @test SPSM.coef(SWGC.params(gd).regimes.hmm) == SPSM.coef(R.hmm)
     end
 
-    @testset "resolve checks the distances" begin
+    @testset "resolve checks the distances and the estimator" begin
         # no coordinates in the data and no distances in the spec
-        err = try SWGC.fit(ProductGenerator(Regimes(K = 2, emission = Spatial(maxiter = 1)); RR = rain0), wd; seed = 1,
-            solver = LBFGS(), verbose = false) catch e e end
+        err = try SWGC.fit(ProductGenerator(Regimes(K = 2, emission = Spatial()); RR = rain0), wd,
+            TwoStage(regimes = SpatialEM(maxiter = 1)); seed = 1, solver = LBFGS(), verbose = false) catch e e end
         @test err isa ArgumentError && occursin("LAT", err.msg) && occursin("distances", err.msg)
         # distances of the wrong size
         err = try SWGC.fit(ProductGenerator(Regimes(K = 2, emission = Spatial(distances = [0.0 1.0; 1.0 0.0])); RR = rain0), wd;
@@ -200,7 +203,12 @@
         @test err isa ArgumentError && occursin("at least two stations", err.msg)
         # a monthly occurrence is not learned by regimes
         @test_throws ArgumentError SWGC.fit(ProductGenerator(regs; RR = Rain(occurrence = Occurrence(season = Monthly()),
-            amount = nothing, copula = nothing)), wd; seed = 1, solver = LBFGS(), verbose = false)
+            amount = nothing, copula = nothing)), wd, alg; seed = 1, solver = LBFGS(), verbose = false)
+        # the estimator of the regimes fits their emission
+        for bad in (BaumWelch(), SpatialEM(maxiter = 0))
+            err = try SWGC.fit(spec, wd, TwoStage(regimes = bad); seed = 1, solver = LBFGS(), verbose = false) catch e e end
+            @test err isa ArgumentError
+        end
         # the spec resolves when the distances are right
         @test SWGC.resolve(spec, wd) === spec
     end

@@ -19,43 +19,54 @@ readfix(name) = JSON.parsefile(joinpath(FIX, name))
 legacy_h(state) = (p = length(state); 1 + sum(state[p-i+1] * 2^(p - i) for i in 1:p))
 
 # a fitted generator assembled by hand, for tests of the read-outs: each block has log-likelihood -10 with 2 parameters
-# and 100 observations
-function manual_fit(spec, blocks::NamedTuple; K = 1, history = (;), nobs = 1000, source = nothing, path = nothing)
+# and 100 observations; `alg` is the estimator tree whose penalties flag the terms
+function manual_fit(spec, blocks::NamedTuple; K = 1, history = (;), nobs = 1000, source = nothing, path = nothing,
+        alg = B.TwoStage(nothing, Viterbi(), map(_ -> nothing, blocks)))
     wd = fixture_data().wd
     src = source === nothing ? B.NoRegimes() : source
     hmm = K > 1 ? SPSM.SmoothARPeriodicHMM(K, length(stations(wd)), 366; memory = 1, season = (A = 1, B = 1)) : nothing
     pth = path === nothing ? ones(Int, 5) : path
     dts = collect(dates(wd))[1:length(pth)]
     R = B.FittedRegimes(src, hmm, K, fill(1 / K, K, K, 366), pth, dts, pth, dts, fill(1 / K, K, 366), fill(1 / K, K),
-        nothing, 0, nothing, false)
+        nothing, 0, false)
     fb = map(b -> B.FittedBlock(b, (marker = 1,), -10.0, 2, 100), blocks)
     params = B.ProductParams(R, fb, collect(keys(blocks)), 1, nothing)
-    info = SWGC.FitInfo(wd; likelihood = B._likelihood_terms(spec, R, fb), nobs, history)
+    info = SWGC.FitInfo(wd; likelihood = B._likelihood_terms(spec, R, fb, alg), nobs, history)
     return SWGC.FittedGenerator(spec, params, info)
 end
 
-# spec objects of every type, for the printing and persistence round trips
+# spec and estimator objects of every type, for the printing and persistence round trips
 function spec_examples()
     return Any[
-        Occurrence(), Occurrence(memory = 2, season = 3, from = :data, counting = :legacy),
-        Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 100))),
+        Occurrence(), Occurrence(memory = 2, season = 3),
+        Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :month)),
         Mixture(Exponential, 2), Mixture(Gamma, 3; season = 2), Mixture(Exponential, Gamma; season = 2),
-        Mixture(Weibull, LogNormal, Exponential; em = (maxiter = 50, tol = 1e-3, robust = false)),
+        Mixture(Weibull, LogNormal, Exponential),
         Rain(), Rain(amount = nothing, copula = nothing), Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 2)),
-        Rain(copula = MultisiteGaussian(by = :month, estimator = PairwiseRank(), independent = (1, 3))),
+        Rain(copula = MultisiteGaussian(by = :month, independent = (1, 3))),
         Temperature(), Temperature(season = 2), Temperature(season = (μ = 2, ρ = 1, σ = 1)),
         Temperature(season = (μ = 2, ρ = 0, σ = 1)), Temperature(season = 0), Occurrence(memory = 0, season = 0),
         Regimes(season = 0), Difference(:TX; season = 0, coupling_season = 0), Mixture(Exponential, 2; season = 0),
         Temperature(copula = nothing), Variable(Normal; clip = 0.0), Variable(Normal; clip = 0.0, season = 3),
         Difference(:TX), Difference(:TN, Gamma; season = 2, coupling_season = 2),
         Difference(:TX; season = (α = 1, θ = 2)),
-        MultisiteGaussian(), MultisiteGaussian(by = :month), MultisiteGaussian(by = :pooled, estimator = PearsonResiduals()),
+        MultisiteGaussian(), MultisiteGaussian(by = :month), MultisiteGaussian(by = :pooled),
         MultisiteGaussian(independent = :last), MultisiteGaussian(independent = (2, 4)),
         PairwiseRank(), PearsonResiduals(), MomentMatching(), MomentMatching(nsim = 50, maxiter = 10, bracket = (-0.9, 0.9)),
-        Monthly(), AR1(), NoRegimes(), TwoStage(), B.Unstructured(), B.Viterbi(), B.BIC(), B.BaumWelch(),
-        Regimes(), Regimes(K = 2), Regimes(K = 2:6), Regimes(K = 3, season = 2, order_by = :none, ref_station = 2),
-        Regimes(em = (maxiter = 100, tol = 1e-4, robust = false)),
-        Regimes(init = SPSM.SliceEM([0], 2, 0.5)),
+        Monthly(), AR1(), NoRegimes(), TwoStage(), B.Unstructured(), Viterbi(),
+        Regimes(), Regimes(K = 2), Regimes(K = 3, season = 2, order_by = :none, ref_station = 2),
+        Regimes(emission = Spatial(range0 = 300.0, season = 2)),
+        BaumWelch(), BaumWelch(maxiter = 100, tol = 1e-4, robust = false), BaumWelch(init = SPSM.SliceEM([0], 2, 0.5), starts = 3),
+        BaumWelch(additional_loss = SPSM.RidgePenalty(0.1)),
+        SpatialEM(), SpatialEM(init = BaumWelch(starts = 2), QMC_m = 10, pair_fraction = 0.5, maxiter = 5),
+        OccurrenceFit(), OccurrenceFit(from = :data, counting = :legacy, dependence = MomentMatching(nsim = 100)),
+        MixtureEM(), MixtureEM(maxiter = 50, tol = 1e-3, robust = false), AR1Fit(), AR1Fit(additional_loss = SPSM.RidgePenalty(1.0)),
+        MaximumLikelihood(), MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), maxiters = 50, pooled_maxiters = 20,
+            shrinkage = 0.5, harmonic_shrinkage = (ξ = 2.0,), additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)),
+        LogitLeastSquares(),
+        TwoStage(regimes = BaumWelch(starts = 2), RR = (amount = MixtureEM(maxiter = 10),)),
+        TwoStage(RR = (occurrence = OccurrenceFit(from = :data), amount = (tail = MaximumLikelihood(maxiters = 10),
+            weight = LogitLeastSquares()), dependence = PairwiseRank()), TX = (dynamics = AR1Fit(),)),
         ProductGenerator(), ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature()),
         ProductGenerator(Regimes(K = 3); RR = Rain(), TX = Temperature(season = 2), TN = Difference(:TX)),
         NearestSites(), NearestSites(min_values = 20, dry_fraction = 0.5, maxdist = 150.0),
@@ -130,10 +141,11 @@ function codepaper_data()
         h = fixarray(meta["sites"]["h"]), meta = meta)
 end
 
-# the margins of the paper (§2 of the plan) with the settings of the fixtures: degree 2, 2000 iterations, 1000 pooled
-function codepaper_margins(; maxiters = 2000, pooled_maxiters = 1000,
-        weight = SeasonalProbability(season = 2, estimator = LogitLeastSquares()), shrinkage = 0.0, harmonic_shrinkage = (;))
-    return Spliced(Uniform(0.1, 1.0),
-        Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters, pooled_maxiters,
-            shrinkage, harmonic_shrinkage, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)); at = 1.0, weight)
-end
+# the margins of the paper (§2 of the plan): degree 2
+codepaper_margins() = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2); at = 1.0, weight = SeasonalProbability(season = 2))
+
+# their estimator with the settings of the fixtures: 2000 iterations, 1000 pooled
+codepaper_estimator(; maxiters = 2000, pooled_maxiters = 1000, weight = LogitLeastSquares(), shrinkage = 0.0,
+        harmonic_shrinkage = (;)) =
+    (tail = MaximumLikelihood(; init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters, pooled_maxiters,
+        shrinkage, harmonic_shrinkage, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)), weight)

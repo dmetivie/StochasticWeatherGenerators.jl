@@ -26,7 +26,8 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test SWGC.regime_source(p) == Regimes(K = 2) && SWGC.regime_source(ProductGenerator()) isa NoRegimes
         @test SWGC.requested_variables(ProductGenerator(; TN = Difference(:TX), RR = Rain())) == [:TN, :RR, :TX]
         @test B.likelihood_objective(Rain()) === :conditional && B.likelihood_objective(BareBlock()) === :conditional
-        @test B.reports_likelihood(p) && !B.is_penalized(Rain()) && !B.is_penalized(BareBlock())
+        @test B.reports_likelihood(p) && !B.is_penalized(Rain(), B.default_estimator(Rain())) &&
+              !B.is_penalized(BareBlock(), nothing)
     end
 
     @testset "dependency order" begin
@@ -75,7 +76,6 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test last_group(ProductGenerator(Regimes(K = 3); RR = Rain()), :RR) == (3,)
         @test last_group(ProductGenerator(frozen; RR = Rain()), :RR) == (2,)
         @test last_group(ProductGenerator(NoRegimes(); RR = Rain()), :RR) == ()
-        @test last_group(ProductGenerator(Regimes(K = 2:4); RR = Rain()), :RR) === :last
         @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(copula = MultisiteGaussian(independent = (1,)))), :RR) == (1,)
         @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature(copula = MultisiteGaussian(independent = :last))), :TX) == (4,)
         @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature()), :TX) == ()
@@ -89,13 +89,11 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test r.blocks.RR.occurrence.memory == 2 && r.blocks.RR.amount == Mixture(Gamma, 2)
     end
 
-    @testset "additional_loss and the occurrence copula at resolve" begin
-        err = try resolve(ProductGenerator(Regimes(K = 2:3, additional_loss = identity); RR = Rain())); nothing catch e; e end
-        @test err isa ArgumentError && occursin("additional_loss", err.msg)
-        @test resolve(ProductGenerator(Regimes(K = 3, additional_loss = identity); RR = Rain())) isa ProductGenerator
-        @test resolve(ProductGenerator(Regimes(K = 2:3); RR = Rain())) isa ProductGenerator
+    @testset "the occurrence copula at resolve" begin
+        err = try Regimes(K = 2:3); nothing catch e; e end
+        @test err isa ArgumentError && occursin("fitting each one", err.msg)
 
-        mm = MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 100))
+        mm = MultisiteGaussian(by = :month)
         wgen_rain = Rain(occurrence = Occurrence(season = Monthly(), copula = mm), amount = nothing, copula = nothing)
         @test resolve(ProductGenerator(NoRegimes(); RR = wgen_rain)) isa ProductGenerator
         @test_throws ArgumentError resolve(ProductGenerator(Regimes(K = 2); RR = wgen_rain))
@@ -142,8 +140,9 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
     end
 
     @testset "information criteria are refused on penalized terms" begin
-        spec = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(additional_loss = identity)), TX = Temperature())
-        g = manual_fit(spec, spec.blocks)
+        spec = ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())
+        alg = TwoStage(RR = (occurrence = OccurrenceFit(additional_loss = identity),), TX = nothing)
+        g = manual_fit(spec, spec.blocks; alg)
         @test SWGC.fitinfo(g).likelihood.RR.penalized && !SWGC.fitinfo(g).likelihood.TX.penalized
         for f in (SWGC.bic, SWGC.aic, SWGC.aicc, g -> SWGC.bic(g; by = :components), g -> SWGC.aic(g; by = :RR))
             err = try f(g); nothing catch e; e end
@@ -152,14 +151,20 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test SWGC.loglikelihood(g) == -20.0 && SWGC.bic(g; by = :TX) ≈ 20.0 + 2 * log(100)
 
         # a shrinkage, a harmonic shrinkage or a pooled tail is a penalty too
-        @test B.is_penalized(Seasonal(Gamma; pooled_maxiters = 10, shrinkage = 0.5))
-        @test B.is_penalized(Seasonal(Gamma; pooled_maxiters = 10, harmonic_shrinkage = (α = 1.0,)))
-        @test !B.is_penalized(Seasonal(Gamma; pooled_maxiters = 10, harmonic_shrinkage = (α = 0.0,)))
-        @test !B.is_penalized(Seasonal(Gamma)) && B.is_penalized(SeasonalProbability(shrinkage = 0.1))
+        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = 0.5))
+        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, harmonic_shrinkage = (α = 1.0,)))
+        @test !B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, harmonic_shrinkage = (α = 0.0,)))
+        @test !B.is_penalized(MaximumLikelihood()) && !B.is_penalized(LogitLeastSquares())
+        @test B.is_penalized(BaumWelch(additional_loss = identity)) && !B.is_penalized(BaumWelch())
+        @test B.is_penalized(SpatialEM(init = BaumWelch(additional_loss = identity)))
         tail = Seasonal(EGPD)
-        @test B.is_penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites())))
-        @test !B.is_penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)))
-        @test B.is_penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0,
-            weight = SeasonalProbability(shrinkage = 0.1))))
+        nm = MaximumLikelihood(solver = NelderMead())
+        penalized(r, weight = MaximumLikelihood()) =
+            B.is_penalized(r, B._resolve_estimator(r, (amount = (tail = nm, weight),), "RR"))
+        @test penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites())))
+        @test !penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)))
+        @test penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)), MaximumLikelihood(shrinkage = 0.1))
+        @test !penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)), LogitLeastSquares())
+        @test B.is_penalized(Rain(), B._resolve_estimator(Rain(), MixtureEM(additional_loss = identity), "RR"))
     end
 end

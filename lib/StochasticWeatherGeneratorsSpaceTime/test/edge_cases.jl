@@ -213,7 +213,7 @@
         @test occursin("sites 1 and 2", message(() -> ConditionalField(truth; distances = h0)))
         @test_throws ArgumentError ConditionalField(ST.GneitingMatern(1.0, 100.0, 0.8, 0.0, 0.7, 0.5, 0.6))
         @test occursin("unit variance", message(() -> ConditionalField(ST.GneitingMatern(2.0, 100.0, 0.8, 0.9, 0.7, 0.5, 0.6))))
-        @test occursin("unit variance", message(() -> ConditionalField(GneitingMatern; estimator = PairwiseCensored(σ² = 2.0))))
+        @test occursin("unit variance", message(() -> Blocks.check_estimator(ConditionalField(), PairwiseCensored(σ² = 2.0))))
         # equal specs that differ by the sign of a zero have equal hashes
         a = PairwiseCensored(lower = [200.0, 0.1, 0.0, 0.0, 0.0, 0.1])
         b = PairwiseCensored(lower = [200.0, 0.1, -0.0, 0.0, 0.0, 0.1])
@@ -264,9 +264,9 @@
     end
     amount_data(d; pdry = d.pdry, R = d.R, Y = d.Y, days = d.days, n2t = d.n2t) = Blocks.AmountFitData(R, BitMatrix(Y), days, pdry,
         ones(Int, size(R, 2)), n2t, 1, 366, nothing, nothing, (laws = fill(Gamma(2.0, 3.0), 1, 366, size(R, 1)), expmix = nothing, mixtures = nothing))
-    quick = ConditionalField(GneitingMatern; estimator = PairwiseCensored(solver = LBFGS(), maxiters = 4,
-        start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]))
-    fitfield(d; kw...) = Blocks.fit_amount_dependence(quick, d.ctx, amount_data(d; kw...))
+    quick = ConditionalField(GneitingMatern)
+    quick_est = PairwiseCensored(solver = LBFGS(), maxiters = 4, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5])
+    fitfield(d; kw...) = Blocks.fit_amount_dependence(quick, quick_est, d.ctx, amount_data(d; kw...))
 
     @testset "the field on a few days, one site, a site never wet" begin
         for (D, N) in ((4, 5), (4, 1), (1, 30), (1, 5))
@@ -292,7 +292,7 @@
         # the days outside the window do not enter, as when they are cut out
         θ = fitfield(d)
         dcut = amount_data(d; R = d.R[:, 11:50], Y = d.Y[:, 11:50], pdry = d.pdry[:, 11:50], days = 1:40, n2t = d.n2t[11:50])
-        @test θ.structure == Blocks.fit_amount_dependence(quick, d.ctx, dcut).structure
+        @test θ.structure == Blocks.fit_amount_dependence(quick, quick_est, d.ctx, dcut).structure
     end
 
     @testset "dry probabilities of 0 and 1" begin
@@ -321,14 +321,13 @@
         cp = codepaper_field()
         D, N = size(cp.Y)
         start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]
-        quick(; kw...) = ConditionalField(GneitingMatern; estimator = PairwiseCensored(solver = LBFGS(), maxiters = 5, start = start), kw...)
+        quick(; kw...) = ConditionalField(GneitingMatern; kw...)
+        quick_alg = TwoStage(RR = (dependence = PairwiseCensored(solver = LBFGS(), maxiters = 5, start = start),))
         rain(field; occurrence = Occurrence(), amount = Mixture(Exponential, 2)) =
             ProductGenerator(NoRegimes(); RR = Rain(; occurrence, amount, copula = field))
-        lite_margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
-            maxiters = 40, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
 
         @testset "Monthly occurrence and one regime" begin
-            g = SWGC.fit(rain(quick(); occurrence = Occurrence(season = Monthly())), cp.wd; seed = 1)
+            g = SWGC.fit(rain(quick(); occurrence = Occurrence(season = Monthly())), cp.wd, quick_alg; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
             @test θ.occurrence.monthly && θ.copula isa ST.ConditionalFieldParams && isfinite(θ.copula.loglik)
             sims = SWGC.simulate(g, 2005; nsim = 2, seed = 2)
@@ -340,7 +339,7 @@
 
         @testset "one site" begin
             wd1 = SWGC.WeatherData((RR = cp.R[1:1, :],), cp.dates; stations = [1], coords = (LAT = [47.0], LON = [2.0]))
-            g = SWGC.fit(rain(quick()), wd1; seed = 1)
+            g = SWGC.fit(rain(quick()), wd1, quick_alg; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
             @test θ.copula.distances == zeros(1, 1) && θ.copula.npairs == (0, 1) && isfinite(θ.copula.loglik)
             R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
@@ -352,7 +351,7 @@
             wd = SWGC.WeatherData((RR = cp.R[:, 1:n],), cp.dates[1:n]; stations = collect(1:D),
                 coords = (LAT = Float64.(cp.meta["sites"]["LAT"]), LON = Float64.(cp.meta["sites"]["LON"])),
                 calendar = SWGC.NoLeap365())
-            g = SWGC.fit(rain(quick()), wd; seed = 1)
+            g = SWGC.fit(rain(quick()), wd, quick_alg; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
             @test isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
             R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
@@ -369,8 +368,9 @@
             wd = SWGC.WeatherData((RR = R,), cp.dates; stations = collect(1:D), coords = (LAT = Float64.(cp.meta["sites"]["LAT"]),
                 LON = Float64.(cp.meta["sites"]["LON"])))
             alg = ProductGenerator(Regimes(hmm, (cp.dates, cp.z); stations = 1:D);
-                RR = Rain(amount = lite_margins, copula = quick(ties = :jitter)))
-            g = @test_logs (:warn, r"regime 2 has 0 wet day") match_mode = :any SWGC.fit(alg, wd; seed = 1, solver = LBFGS())
+                RR = Rain(amount = field_margins(), copula = quick(ties = :jitter)))
+            est = TwoStage(RR = (amount = field_margins_estimator(maxiters = 40), dependence = quick_alg.blocks.RR.dependence))
+            g = @test_logs (:warn, r"regime 2 has 0 wet day") match_mode = :any SWGC.fit(alg, wd, est; seed = 1, solver = LBFGS())
             θ = SWGC.params(g).blocks.RR.θ
             @test (2, 1) in θ.amounts.fallback && isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
             @test θ.amounts.laws[2, 100, 1] == θ.amounts.laws[1, 100, 1]

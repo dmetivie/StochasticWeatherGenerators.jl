@@ -49,7 +49,7 @@
         mask[1:2, 1:100] .= true
         mask[[1, 3], 101:200] .= true
         mask[2:3, 201:300] .= true
-        dep = MultisiteGaussian(estimator = PairwiseRank())
+        dep = MultisiteGaussian()
         mats = B.fit_dependence(dep, PairwiseRank(), X, mask, [1:n, 1:n])
         @test all(C -> minimum(eigvals(Symmetric(C))) > -1e-8 && all(diag(C) .≈ 1), mats)
         for ind in ((), (2,))
@@ -65,22 +65,23 @@
     @testset "duplicated stations (|ρ| = 1)" begin
         RR = Float64.(wd[:RR])
         w2 = WeatherData((RR = vcat(RR[1:1, :], RR[1:1, :]),), dts; stations = [1, 2])
-        ctx = B.FitContext(w2; name = :RR, z, K = 2, solver = LBFGS())
-        θ = B.fit_block(Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(by = :pooled)), ctx)
+        rp = Rain(copula = MultisiteGaussian(by = :pooled))
+        ctx = B.FitContext(w2; name = :RR, z, K = 2, solver = LBFGS(),
+            estimator = B._resolve_estimator(rp, OccurrenceFit(from = :data), "RR"))
+        θ = B.fit_block(rp, ctx)
         C = only(θ.copula.used)
         @test C[1, 2] > 1 - 1e-6
         F = B.factor(θ.copula, 1)
         @test isapprox(F * transpose(F), C; atol = 1e-8)
-        out = B.simulate_block_noise(Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(by = :pooled)), θ;
+        out = B.simulate_block_noise(rp, θ;
             dates = Date(2007, 1, 1):Day(1):Date(2007, 3, 1), z = ones(Int, 60), K = 2, name = :RR, stations = 1:2)
         wet = out.derived[:occurrence]
         @test size(wet) == (2, 60) && all(isfinite, out.values.RR)
     end
 
     @testset "simulations do not depend on threads or members" begin
-        spec = ProductGenerator(frozen; RR = Rain(amount = Mixture(Exponential, 2; em = (maxiter = 50, tol = 2e-4, robust = true))),
-            TX = Temperature(copula = nothing))
-        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 5, verbose = false)
+        spec = ProductGenerator(frozen; RR = Rain(amount = Mixture(Exponential, 2)), TX = Temperature(copula = nothing))
+        g = SWGC.fit(spec, wd, TwoStage(RR = MixtureEM(maxiter = 50)); solver = LBFGS(), seed = 5, verbose = false)
         days = Date(2007, 1, 1):Day(1):Date(2007, 6, 30)
         past = wd[dts[end]:Day(1):dts[end]]
         full = SWGC.simulate(g, days; nsim = 6, seed = 31, past)
@@ -141,9 +142,9 @@
         @test size(θd.u) == (1, 2, 3) && all(θd.shape[:, t, :] == θd.shape[:, 1, :] for t in 1:366)
 
         # memory 0: the occurrence does not depend on the previous day
-        r0 = Rain(occurrence = Occurrence(from = :data, memory = 0, season = 0), amount = Mixture(Exponential, 2; season = 0,
-            em = (maxiter = 30, tol = 2e-4, robust = true)), copula = nothing)
-        θr = B.fit_block(r0, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()))
+        r0 = Rain(occurrence = Occurrence(memory = 0, season = 0), amount = Mixture(Exponential, 2; season = 0), copula = nothing)
+        est0 = B._resolve_estimator(r0, (occurrence = OccurrenceFit(from = :data), amount = MixtureEM(maxiter = 30)), "RR")
+        θr = B.fit_block(r0, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS(), estimator = est0))
         @test size(θr.occurrence.P) == (2, 3, 1, 366) && all(θr.occurrence.P[:, :, 1, t] == θr.occurrence.P[:, :, 1, 1] for t in 1:366)
         @test θr.occurrence.nobs == 3 * length(z) && size(θr.expmix[1]) == (2, 366, 2, 3)
         o = B.simulate_block_noise(r0, θr; dates = Date(2007, 1, 1):Day(1):Date(2007, 1, 30), z = ones(Int, 30), K = 2, name = :RR)
@@ -151,9 +152,8 @@
 
         # a generator with constant parts survives JSON
         spec = ProductGenerator(NoRegimes(); TX = Temperature(season = (μ = 2, ρ = 0, σ = 1), copula = nothing),
-            RR = Rain(occurrence = Occurrence(memory = 0, season = 0), amount = Mixture(Exponential, 2; season = 0,
-                em = (maxiter = 30, tol = 2e-4, robust = true)), copula = nothing))
-        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
+            RR = Rain(occurrence = Occurrence(memory = 0, season = 0), amount = Mixture(Exponential, 2; season = 0), copula = nothing))
+        g = SWGC.fit(spec, wd, TwoStage(RR = MixtureEM(maxiter = 30)); solver = LBFGS(), seed = 1, verbose = false)
         io = IOBuffer()
         SWGC.save_generator(io, g)
         g2 = SWGC.load_generator(IOBuffer(take!(io)))

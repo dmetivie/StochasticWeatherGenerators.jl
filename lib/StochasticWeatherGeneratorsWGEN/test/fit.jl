@@ -41,11 +41,12 @@
 
     @testset "the lowered product generator gives the same tables" begin
         spec = WGEN(order = 1, copula = nothing, counting = :calendar)
-        lowered = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(memory = 1, season = Monthly(), from = :data),
+        lowered = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(memory = 1, season = Monthly()),
             amount = nothing, copula = nothing))
         a = fit(spec, wd; seed = 1, verbose = false)
-        b = fit(lowered, wd; seed = 1, verbose = false)
+        b = fit(lowered, wd, TwoStage(RR = (occurrence = OccurrenceFit(from = :data),)); seed = 1, verbose = false)
         @test a[:RO].occurrence.P == b[:RO].occurrence.P
+        @test SWGC.fitalgorithm(a) == SWGC.fitalgorithm(b)
         @test SWGC.simulated_variables(a) == SWGC.simulated_variables(b) == [:RO]
         @test_throws ArgumentError loglikelihood(a)                    # a WGEN fit reports no likelihood
     end

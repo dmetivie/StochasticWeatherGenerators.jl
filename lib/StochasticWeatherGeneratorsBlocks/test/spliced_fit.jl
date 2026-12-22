@@ -46,12 +46,12 @@ end
         ref = paper_fit_egpd(y, t, θ0, T; maxiters = 5000)
         u = B.fit_egpd(y, t, θ0, T; maxiters = 5000, solver = NelderMead())
         @test u == ref.u
-        spec = Seasonal(EGPD; season = 0, solver = NelderMead(), maxiters = 5000,
-            additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1))
-        coef, info = B._fit_tail(spec, y, t, θ0, T; maxiters = 5000, solver = nothing)
+        m0 = Seasonal(EGPD; season = 0)
+        est = MaximumLikelihood(solver = NelderMead(), maxiters = 5000, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1))
+        coef, info = B._fit_tail(m0, est, y, t, θ0, T; maxiters = 5000, solver = nothing)
         @test coef == ref.u && info.iterations == ref.stats.iterations && info.converged
         @test info.iterations < 5000
-        # the shrinkage toward a reference, a number or one weight per coefficient, and through the tail of a spec
+        # the shrinkage toward a reference, a number or one weight per coefficient, and through the estimator of a tail
         θ1 = [0.0, 0.1, 0.0, log(5.0), 0.0, 0.0, B.logit(0.8), 0.0, 0.0]
         refθ = [0.1, 0.0, 0.0, log(4.0), 0.0, 0.0, B.logit(0.3), 0.0, 0.0]
         wts = [fill(1.0, 7); fill(11.0, 2)]
@@ -60,47 +60,51 @@ end
             @test pref.stats.iterations < 5000
             @test B.fit_egpd(y, t, θ1, T; maxiters = 5000, solver = NelderMead(), reference = refθ, shrinkage = λ) == pref.u
         end
-        spec1 = Seasonal(EGPD; season = 1, solver = NelderMead(), maxiters = 5000, pooled_maxiters = 100, shrinkage = 1.0,
+        m1 = Seasonal(EGPD; season = 1)
+        est1 = MaximumLikelihood(solver = NelderMead(), maxiters = 5000, pooled_maxiters = 100, shrinkage = 1.0,
             harmonic_shrinkage = (ξ = 10.0,), additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1))
-        @test B._shrinkage_weights(spec1) == wts
-        @test first(B._fit_tail(spec1, y, t, θ1, T; maxiters = 5000, solver = nothing, shrink = B._Shrinkage(wts, refθ))) ==
+        @test B._shrinkage_weights(m1, est1) == wts
+        @test first(B._fit_tail(m1, est1, y, t, θ1, T; maxiters = 5000, solver = nothing, shrink = B._Shrinkage(wts, refθ))) ==
               paper_fit_egpd(y, t, θ1, T; maxiters = 5000, reference = refθ, shrinkage = wts).u
         # the objective of the SmoothDistribution is the average, so the tolerance of the stop rule follows the scale
-        mean_scale = B._fit_tail(Seasonal(EGPD; season = 0, solver = NelderMead(), tolerance_scale = :mean,
+        mean_scale = B._fit_tail(m0, MaximumLikelihood(solver = NelderMead(), tolerance_scale = :mean,
             additional_loss = CurveTarget(:κ)), y, t, θ0, T; maxiters = 5000, solver = nothing)
         @test mean_scale[2].iterations <= info.iterations
         @test isapprox(mean_scale[1], coef; rtol = 0.05, atol = 0.05)
         # an explicit g_abstol is rescaled the same way
-        looser = B._fit_tail(Seasonal(EGPD; season = 0, solver = NelderMead(), solve_kwargs = (g_abstol = 1e-4,),
+        looser = B._fit_tail(m0, MaximumLikelihood(solver = NelderMead(), solve_kwargs = (g_abstol = 1e-4,),
             additional_loss = CurveTarget(:κ)), y, t, θ0, T; maxiters = 5000, solver = nothing)
         @test looser[2].iterations < info.iterations
     end
 
     @testset "the tail fit: starts, empty and tiny samples, refusals" begin
-        m = Seasonal(EGPD; solver = NelderMead(), maxiters = 300, init = (κ = 1.0, σ = 5.0, ξ = 0.8))
-        θ0 = B._init_coefficients(m)
+        m = Seasonal(EGPD)
+        ml = MaximumLikelihood(solver = NelderMead(), maxiters = 300, init = (κ = 1.0, σ = 5.0, ξ = 0.8))
+        θ0 = B._init_coefficients(m, ml)
         @test θ0 == [0.0, 0.0, 0.0, log(5.0), 0.0, 0.0, B.logit(0.8), 0.0, 0.0]
         # no excess: the start is kept; one excess is fitted; none of this throws
-        c0, i0 = B._fit_tail(m, Float64[], Int[], θ0, T; maxiters = 300, solver = nothing)
+        c0, i0 = B._fit_tail(m, ml, Float64[], Int[], θ0, T; maxiters = 300, solver = nothing)
         @test c0 == θ0 && c0 !== θ0 && i0 == (converged = true, iterations = 0)
-        c1, _ = B._fit_tail(m, [2.5], [100], θ0, T; maxiters = 300, solver = nothing)
+        c1, _ = B._fit_tail(m, ml, [2.5], [100], θ0, T; maxiters = 300, solver = nothing)
         @test length(c1) == 9 && all(isfinite, c1)
         # an explicit start, the zeros, other degrees per parameter
-        @test B._init_coefficients(Seasonal(EGPD; init = collect(1.0:9.0))) == collect(1.0:9.0)
-        @test B._init_coefficients(Seasonal(EGPD; season = 0)) == zeros(3)
-        @test B._init_coefficients(Seasonal(EGPD; season = (κ = 0, σ = 1, ξ = 2), init = (κ = 2.0, σ = 3.0, ξ = 0.5))) ==
-              [log(2.0), log(3.0), 0, 0, B.logit(0.5), 0, 0, 0, 0]
-        @test_throws ArgumentError B._init_coefficients(Seasonal(EGPD; init = [1.0, 2.0]))
+        @test B._init_coefficients(m, MaximumLikelihood(init = collect(1.0:9.0))) == collect(1.0:9.0)
+        @test B._init_coefficients(Seasonal(EGPD; season = 0), MaximumLikelihood()) == zeros(3)
+        @test B._init_coefficients(Seasonal(EGPD; season = (κ = 0, σ = 1, ξ = 2)),
+            MaximumLikelihood(init = (κ = 2.0, σ = 3.0, ξ = 0.5))) == [log(2.0), log(3.0), 0, 0, B.logit(0.5), 0, 0, 0, 0]
+        @test_throws ArgumentError B._init_coefficients(m, MaximumLikelihood(init = [1.0, 2.0]))
         # a derivative-free family needs a solver of its own
-        err = try B._fit_tail(Seasonal(EGPD; season = 0), [2.5, 3.0], [1, 2], zeros(3), T; maxiters = 5, solver = LBFGS()) catch e e end
+        m00 = Seasonal(EGPD; season = 0)
+        err = try B._fit_tail(m00, MaximumLikelihood(), [2.5, 3.0], [1, 2], zeros(3), T; maxiters = 5, solver = LBFGS()) catch e e end
         @test err isa ArgumentError && occursin("derivative-free", err.msg)
-        err = try B._fit_tail(Seasonal(EGPD; season = 0, solver = B.Unsaved("NelderMead()")), [2.5, 3.0], [1, 2], zeros(3), T;
+        err = try B._fit_tail(m00, MaximumLikelihood(solver = B.Unsaved("NelderMead()")), [2.5, 3.0], [1, 2], zeros(3), T;
             maxiters = 5, solver = LBFGS()) catch e e end
         @test err isa ArgumentError && occursin("not saved", err.msg) && occursin("NelderMead()", err.msg)
         # a family with a derivative takes the solver of the fit
-        g = Seasonal(Gamma; season = 0, init = (α = 1.0, θ = 2.0), maxiters = 200)
+        g, eg = Seasonal(Gamma; season = 0), MaximumLikelihood(init = (α = 1.0, θ = 2.0), maxiters = 200)
         yg = rand(Random.Xoshiro(3), Gamma(2.0, 3.0), 300)
-        cg, ig = B._fit_tail(g, yg, rand(Random.Xoshiro(4), 1:T, 300), B._init_coefficients(g), T; maxiters = 200, solver = LBFGS())
+        cg, ig = B._fit_tail(g, eg, yg, rand(Random.Xoshiro(4), 1:T, 300), B._init_coefficients(g, eg), T; maxiters = 200,
+            solver = LBFGS())
         @test ig.converged && isapprox(exp(cg[1]), 2.0; rtol = 0.3) && isapprox(exp(cg[2]), 3.0; rtol = 0.3)
     end
 

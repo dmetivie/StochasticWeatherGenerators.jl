@@ -36,7 +36,8 @@ probability `weight`, and above `at` it follows `tail`, a [`Seasonal`](@ref) law
 `tail` can be a distribution family, as in `Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)`. `weight = nothing` is a
 [`SeasonalProbability`](@ref) of the degree of the tail. `pool = NearestSites(…)` fits the weight and the tail of a dry
 (regime, station) cell on its amounts of at least `a` and those of its nearest stations on the same days
-([`NearestSites`](@ref)); the loglikelihood counts the station's own amounts only.
+([`NearestSites`](@ref)); the loglikelihood counts the station's own amounts only. Its estimator is the NamedTuple
+`(tail = MaximumLikelihood(…), weight = MaximumLikelihood() or LogitLeastSquares())`.
 """
 struct Spliced{B,T,W} <: AbstractPart
     body::B
@@ -61,8 +62,7 @@ function Spliced(body::ContinuousUnivariateDistribution, tail; at::Real, weight 
     return Spliced(body, tail, Float64(at), weight, _check_pool(pool, "Spliced"))
 end
 
-has_additional_loss(m::Spliced) = has_additional_loss(m.tail)
-is_penalized(m::Spliced) = is_penalized(m.tail) || (m.weight !== nothing && is_penalized(m.weight)) || m.pool !== nothing
+_pooled(m::Spliced) = m.pool !== nothing
 
 """
     SplicedParams
@@ -107,12 +107,13 @@ end
 
 # fit of the amount part: the probability of the body and the tail of each station and regime on the wet days of `F`,
 # and the cached laws
-function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange)
+function _fit_amounts(m::Spliced, est::NamedTuple, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange)
     D, K, T = size(RR, 1), ctx.K, ctx.T
     solver = _solver(ctx)
     a, at, tail, nw, n2t = Float64(minimum(m.body)), m.at, m.tail, _nweight(m), ctx.n2t
-    init = _init_coefficients(tail)
-    _tail_solver(tail, solver)        # a missing or unsaved solver is refused before the threads start
+    te, we = est.tail, est.weight
+    init = _init_coefficients(tail, te)
+    _tail_solver(tail, te, solver)    # a missing or unsaved solver is refused before the threads start
     ntail = length(init)
     stations = SWGC.stations(ctx.data)
     wet = [Int[n for n in F if RR[s, n] >= a && RR[s, n] > 0] for s in 1:D]
@@ -127,18 +128,18 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
     end
     # the tail fitted to the excesses over `at` of the amounts `r` seen at `t`, those with `above`
     fit_tail(r, t, above, start, maxiters; shrink = nothing) =
-        first(_fit_tail(tail, r[above] .- at, t[above], start, T; maxiters, solver, shrink))
+        first(_fit_tail(tail, te, r[above] .- at, t[above], start, T; maxiters, solver, shrink))
     # the fits of each station over all its regimes: the probability of the body by maximum likelihood, and the tail
     # with `pooled_maxiters`; each regime starts from them, and is pulled toward them by the shrinkage
-    wpooled = m.weight.estimator isa MaximumLikelihood ? Vector{Vector{Float64}}(undef, D) : nothing
-    pooled = tail.pooled_maxiters === nothing ? nothing : Matrix{Float64}(undef, D, ntail)
+    wpooled = we isa MaximumLikelihood ? Vector{Vector{Float64}}(undef, D) : nothing
+    pooled = te.pooled_maxiters === nothing ? nothing : Matrix{Float64}(undef, D, ntail)
     Threads.@threads for s in 1:D
         r, t = RR[s, wet[s]], n2t[wet[s]]
-        wpooled === nothing || (wpooled[s] = _fit_weight(m.weight.estimator, r, t, T, m.weight.season; at))
-        pooled === nothing || (pooled[s, :] = fit_tail(r, t, r .> at, init, tail.pooled_maxiters))
+        wpooled === nothing || (wpooled[s] = _fit_weight(we, r, t, T, m.weight.season; at))
+        pooled === nothing || (pooled[s, :] = fit_tail(r, t, r .> at, init, te.pooled_maxiters))
     end
     start(s) = pooled === nothing ? init : pooled[s, :]
-    sw = _shrinkage_weights(tail)
+    sw = _shrinkage_weights(tail, te)
     shrink(s) = sw === nothing ? nothing : _Shrinkage(sw, pooled[s, :])
     cells = [Int[n for n in wet[s] if ctx.z[n] == k] for k in 1:K, s in 1:D]
     # the amounts of each cell and their days, with those of the nearest stations for a dry cell when `m.pool` is given
@@ -159,8 +160,8 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
         r, from = amounts[k, s]
         length(r) < 2 && continue
         t = n2t[from]
-        weight[k, s, :] = _fit_body(m.weight, r, t, T, at, wpooled === nothing ? nothing : wpooled[s])
-        tailcoef[k, s, :] = fit_tail(r, t, r .> at, start(s), tail.maxiters; shrink = shrink(s))
+        weight[k, s, :] = _fit_body(m.weight, we, r, t, T, at, wpooled === nothing ? nothing : wpooled[s])
+        tailcoef[k, s, :] = fit_tail(r, t, r .> at, start(s), te.maxiters; shrink = shrink(s))
     end
     # a cell with fewer than two wet amounts takes the fit of its station over all regimes (D10)
     fallback = Tuple{Int,Int}[(k, s) for s in 1:D for k in 1:K if length(first(amounts[k, s])) < 2]
@@ -171,8 +172,8 @@ function _fit_amounts(m::Spliced, ctx::FitContext, RR::Matrix{Float64}, F::Abstr
         if !haskey(allfit, s)
             length(wet[s]) >= 2 || throw(too_few(s))
             r, t = RR[s, wet[s]], n2t[wet[s]]
-            allfit[s] = (wpooled === nothing ? _fit_weight(m.weight.estimator, r, t, T, m.weight.season; at) : wpooled[s],
-                pooled === nothing ? fit_tail(r, t, r .> at, init, tail.maxiters) : pooled[s, :])
+            allfit[s] = (wpooled === nothing ? _fit_weight(we, r, t, T, m.weight.season; at) : wpooled[s],
+                pooled === nothing ? fit_tail(r, t, r .> at, init, te.maxiters) : pooled[s, :])
         end
         weight[k, s, :], tailcoef[k, s, :] = allfit[s]
     end

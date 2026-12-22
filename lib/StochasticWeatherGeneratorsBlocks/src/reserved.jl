@@ -131,6 +131,6 @@ _same_solver(a, b) = a === b || (a !== nothing && b !== nothing && typeof(a) ===
 # the solver `s` of a part, or the error of a solver that was not saved
 function _check_saved_solver(s, what)
     s isa Unsaved && throw(ArgumentError(
-        "the solver of $what was not saved with the generator ($(s.code)); pass it again, e.g. `Seasonal(…; solver = $(s.code))`"))
+        "the solver of $what was not saved with the generator ($(s.code)); pass it again, e.g. `$what(solver = $(s.code))`"))
     return s
 end

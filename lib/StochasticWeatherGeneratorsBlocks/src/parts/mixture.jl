@@ -4,41 +4,36 @@
 const MIXTURE_FAMILIES = (Exponential, Gamma, Weibull, LogNormal)
 
 """
-    Mixture(D::Type{<:Distribution}, n; season = 1, em = (...), additional_loss = nothing, pool = nothing)
-    Mixture(Ds::Type{<:Distribution}...; season = 1, em = (...), additional_loss = nothing, pool = nothing)
+    Mixture(D::Type{<:Distribution}, n; season = 1, pool = nothing)
+    Mixture(Ds::Type{<:Distribution}...; season = 1, pool = nothing)
 
 The amount part of a [`Rain`](@ref): a mixture of `n` components of family `D`, or one component per family of `Ds`,
-with seasonal weights and parameters of degree `season`, fitted by EM.
+with seasonal weights and parameters of degree `season`, fitted by [`MixtureEM`](@ref).
 
 `pool = NearestSites(…)` fits a dry (regime, station) cell on its wet amounts and those of its nearest stations on the
 same days ([`NearestSites`](@ref)); the loglikelihood counts the station's own amounts only.
 """
-struct Mixture{F<:Tuple,E,P} <: AbstractPart
+struct Mixture{F<:Tuple} <: AbstractPart
     families::F
     season::Int
-    em::E
-    additional_loss::P
     pool::Union{Nothing,NearestSites}
 end
-
-const _MIXTURE_EM = (maxiter = 5000, tol = 2e-4, robust = true)
 
 function Mixture(D::Type{<:Distribution}, n::Integer; kw...)
     n >= 2 || throw(ArgumentError("the number of components must be at least 2, got $n"))
     return Mixture(ntuple(_ -> D, n)...; kw...)
 end
 
-function Mixture(Ds::Type{<:Distribution}...; season = 1, em = _MIXTURE_EM, additional_loss = nothing, pool = nothing)
+function Mixture(Ds::Type{<:Distribution}...; season = 1, pool = nothing)
     length(Ds) >= 2 || throw(ArgumentError("a Mixture needs at least two component families, got $(length(Ds))"))
     for D in Ds
         any(F -> D <: F, MIXTURE_FAMILIES) ||
             not_available("Mixture with the family $(nameof(D)) (available: Exponential, Gamma, Weibull, LogNormal)")
     end
-    return Mixture(Ds, _check_season(season, "Mixture"), _check_em(em, _MIXTURE_EM), additional_loss,
-        _check_pool(pool, "Mixture"))
+    return Mixture(Ds, _check_season(season, "Mixture"), _check_pool(pool, "Mixture"))
 end
 
-has_additional_loss(m::Mixture) = m.additional_loss !== nothing
+_pooled(m::Mixture) = m.pool !== nothing
 
 # quantile of an amount law at probability `u`, with `u` kept inside (0, 1)
 _quantile(d::UnivariateDistribution, u::Real) = quantile(d, clamp(u, nextfloat(0.0), prevfloat(1.0)))
@@ -82,13 +77,13 @@ end
 
 # fit of the amount part: the mixture of each station and regime on the wet days of `F`, with those of the nearest
 # stations for a dry cell when `m.pool` is given, and the cached laws
-function _fit_amounts(m::Mixture, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange)
+function _fit_amounts(m::Mixture, est::MixtureEM, ctx::FitContext, RR::Matrix{Float64}, F::AbstractUnitRange)
     D, K, T = size(RR, 1), ctx.K, ctx.T
     solver = _solver(ctx)
     mix0 = _mixture_start(m, T)
     C = length(m.families)
-    fit1(v, from) = _fit_mixture(mix0, v; n2t = ctx.n2t[from], maxiter = m.em.maxiter, tol = m.em.tol,
-        robust = m.em.robust, solver, additional_loss = m.additional_loss)
+    fit1(v, from) = _fit_mixture(mix0, v; n2t = ctx.n2t[from], maxiter = est.maxiter, tol = est.tol,
+        robust = est.robust, solver, additional_loss = est.additional_loss)
     # the loglikelihood of the amounts on the days `idx` of station `s` under the mixture `mk`
     function ownll(mk, s, idx)
         isempty(idx) && return 0.0

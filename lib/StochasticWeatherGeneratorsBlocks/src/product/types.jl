@@ -118,14 +118,13 @@ struct FittedRegimes{S,H}
     freq::Vector{Float64}
     loglikelihood::Union{Nothing,Float64}
     dof::Int
-    selection::Any           # Vector of NamedTuples or nothing
     owns_occurrence::Bool    # Stage-1 emission reused as the rain occurrence
     history::Any             # (converged, iterations, loglikelihood) of the Baum-Welch fit, or nothing
 end
 
-FittedRegimes(source, hmm, K, A, path, pathdates, fullpath, fulldates, clim, freq, loglikelihood, dof, selection,
+FittedRegimes(source, hmm, K, A, path, pathdates, fullpath, fulldates, clim, freq, loglikelihood, dof,
     owns_occurrence) = FittedRegimes(source, hmm, K, A, path, pathdates, fullpath, fulldates, clim, freq,
-    loglikelihood, dof, selection, owns_occurrence, nothing)
+    loglikelihood, dof, owns_occurrence, nothing)
 
 """
     ProductParams

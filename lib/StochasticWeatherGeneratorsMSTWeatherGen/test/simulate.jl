@@ -175,7 +175,7 @@ lagcov(Z, u) = (N = size(Z, 2); Z[:, u+1:N] * transpose(Z[:, 1:N-u]) / (N - u))
         clim[2, 153:244] .= 0
         clim[1, 153:244] .= 1
         R2 = Blocks.FittedRegimes(R.source, nothing, 2, A, R.path, R.pathdates, R.fullpath, R.fulldates, clim, R.freq,
-            R.loglikelihood, R.dof, nothing, false)
+            R.loglikelihood, R.dof, false)
         reach = MST.visited_labels(R2)
         @test !any(reach[2, 153:244]) && reach[2, 152] && reach[2, 245] && all(reach[1, :])
         covs = MST.CovarianceFit(FOUR, cov.lower, cov.upper, repeat(cov.β; inner = (4, 1)), zeros(2), (0, 0), Any[nothing, nothing])

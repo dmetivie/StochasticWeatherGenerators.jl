@@ -86,19 +86,31 @@ Return what `block` offers to its children besides its values, such as `:innovat
 derived_quantities(b::AbstractBlock) = (:innovations,)
 
 """
-    has_additional_loss(block)
+    is_penalized(estimator)
+    is_penalized(block, estimator)
 
-Return `true` when `block` or one of its parts is fitted with an `additional_loss`.
+Return `true` when the fit maximises more than the log-likelihood: an `additional_loss`, a shrinkage, or data pooled
+from other stations. An estimator is not penalized by default, and a block is as penalized as its estimator.
 """
-has_additional_loss(b::AbstractBlock) = false
+is_penalized(est) = false
+is_penalized(b::AbstractBlock, est) = is_penalized(est)
 
 """
-    is_penalized(x)
+    default_estimator(x)
 
-Return `true` when the fit of the block or part `x` maximises more than its own log-likelihood: an
-`additional_loss`, a shrinkage or data pooled from other stations. The default is [`has_additional_loss`](@ref).
+Return the estimator of the block or part `x` when the algorithm gives none: a NamedTuple of the estimators of its
+parts, a single estimator, or `nothing` for a block fitted without one.
 """
-is_penalized(x) = has_additional_loss(x)
+default_estimator(x) = nothing
+
+"""
+    accepts_estimator(x, est)
+
+Return `true` when the block or part `x` can be fitted by the estimator `est`; the default accepts its
+[`default_estimator`](@ref) type only.
+"""
+accepts_estimator(x, est) = est === nothing ? default_estimator(x) === nothing :
+    Base.typename(typeof(est)) === Base.typename(typeof(default_estimator(x)))
 
 """
     fit_block(block, ctx::FitContext)
@@ -145,10 +157,10 @@ latent_past(b::AbstractBlock, past) = nothing
 # ---------------------------------------------------------------- fit context
 
 """
-    FitContext(data::WeatherData; name, z, K, past, maxmemory, parents, regimes, solver, rng, verbose, additional_loss)
+    FitContext(data::WeatherData; name, z, K, past, maxmemory, parents, regimes, solver, rng, verbose, estimator)
 
 What a block sees when it fits: the complete window `data`, the hard regime path `z` in `1:K`, the days `past` before
-the window and the outputs of its `parents`.
+the window and the outputs of its `parents`. `estimator` is the estimator of the block in the algorithm of the fit.
 
 The accessors are `hard_regimes`, `weights`, `observations`, `past_observations` and `parent_output`.
 `past` is a NamedTuple of D×M matrices or a `WeatherData`, of which the last complete days are kept.
@@ -168,7 +180,7 @@ struct FitContext{D<:WeatherData,W<:AbstractMatrix,R,S,G<:AbstractRNG}
     solver::S
     rng::G
     verbose::Bool
-    additional_loss::Any
+    estimator::Any
 end
 
 # the trailing run of days complete in every station, at most `m` of them, as a Matrix{Float64}
@@ -190,7 +202,7 @@ end
 
 function FitContext(data::WeatherData; name::Symbol, z::AbstractVector{<:Integer} = ones(Int, length(dates(data))),
         K::Integer = maximum(z), past = nothing, maxmemory = nothing, parents::NamedTuple = (;), regimes = nothing,
-        solver = nothing, rng::AbstractRNG = Random.Xoshiro(0), verbose::Bool = false, additional_loss = nothing,
+        solver = nothing, rng::AbstractRNG = Random.Xoshiro(0), verbose::Bool = false, estimator = nothing,
         weights = nothing)
     weights === nothing || not_available("soft regime weights in FitContext")
     length(z) == length(dates(data)) || throw(DimensionMismatch(
@@ -200,7 +212,7 @@ function FitContext(data::WeatherData; name::Symbol, z::AbstractVector{<:Integer
     cal = SWGC.calendar(data)
     n2t = Int[SWGC.period_index(cal, d) for d in dates(data)]
     return FitContext(name, data, _past_namedtuple(past, maxmemory), W, zi, Int(K), n2t, SWGC.period(cal), cal,
-        parents, regimes, solver, rng, verbose, additional_loss)
+        parents, regimes, solver, rng, verbose, estimator)
 end
 
 """

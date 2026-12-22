@@ -10,19 +10,18 @@ module StochasticWeatherGeneratorsWGEN
 import StochasticWeatherGeneratorsBlocks as Blocks
 import StochasticWeatherGeneratorsCore as SWGC
 using StochasticWeatherGeneratorsBlocks: Monthly, MultisiteGaussian, MomentMatching, ProductGenerator, NoRegimes, Rain,
-    Occurrence
+    Occurrence, OccurrenceFit, TwoStage
 
 export WGEN
 
 """
-    WGEN(; order = 1, season = Monthly(), amount = nothing, copula = MultisiteGaussian(by = :month, estimator = MomentMatching()),
-         counting = :calendar)
+    WGEN(; order = 1, season = Monthly(), amount = nothing, copula = MultisiteGaussian(by = :month), counting = :calendar)
 
 The WGEN generator class: a Markov chain of order `order` per station and month, with a Gaussian copula between stations.
 
 `amount = Mixture(...)` adds wet-day amounts (independent between stations); `copula = nothing` simulates the stations
 independently. `counting = :legacy` reproduces the legacy transition counts, which treat the days of a month as one
-sequence across years.
+sequence across years. Its default algorithm fits the copula by `MomentMatching(nsim = 2000)`.
 
 `fit(WGEN(), data)` needs an `RR` column and simulates the occurrence as the variable `RO` (0.0 or 1.0), or `RR` with an `amount`.
 """
@@ -42,9 +41,8 @@ struct WGEN{S,A,C} <: Blocks.AbstractProductClass
         if copula !== nothing
             copula isa MultisiteGaussian || throw(ArgumentError(
                 "copula must be a MultisiteGaussian or nothing, got a $(typeof(copula))"))
-            (copula.by === :month && copula.estimator isa MomentMatching && isempty(copula.independent)) ||
-                throw(ArgumentError("the WGEN copula must be MultisiteGaussian(by = :month, estimator = MomentMatching(…)), " *
-                                    "got $(repr(copula))"))
+            (copula.by === :month && isempty(copula.independent)) ||
+                throw(ArgumentError("the WGEN copula must be MultisiteGaussian(by = :month), got $(repr(copula))"))
         end
         counting in (:calendar, :legacy) ||
             throw(ArgumentError("counting must be :calendar or :legacy, got $(repr(counting))"))
@@ -52,15 +50,17 @@ struct WGEN{S,A,C} <: Blocks.AbstractProductClass
     end
 end
 
-function WGEN(; order = 1, season = Monthly(), amount = nothing,
-        copula = MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 2000)), counting = :calendar)
+function WGEN(; order = 1, season = Monthly(), amount = nothing, copula = MultisiteGaussian(by = :month),
+        counting = :calendar)
     return WGEN(order, season, amount, copula, counting)
 end
 
 Blocks.product(w::WGEN) = ProductGenerator(NoRegimes();
-    RR = Rain(occurrence = Occurrence(memory = w.order, season = w.season, from = :data, copula = w.copula,
-                  counting = w.counting),
-        amount = w.amount, copula = nothing))
+    RR = Rain(occurrence = Occurrence(memory = w.order, season = w.season, copula = w.copula), amount = w.amount,
+        copula = nothing))
+
+SWGC.default_algorithm(w::WGEN) = TwoStage(RR = (occurrence = OccurrenceFit(from = :data, counting = w.counting,
+    dependence = w.copula === nothing ? nothing : MomentMatching(nsim = 2000)),))
 
 SWGC.requested_variables(::WGEN) = [:RR]
 Blocks.reports_likelihood(::WGEN) = false

@@ -24,7 +24,7 @@ const OTHERS = (:auto, :ignore)
 
 The regime-switching generator: regimes from a rain-occurrence HMM, and one block per variable.
 
-`K` (an integer, or a range selected by BIC) or `regimes` (`NoRegimes()`, `Regimes(...)`, `Regimes(pretrained(...))`)
+`K` or `regimes` (`NoRegimes()`, `Regimes(...)`, `Regimes(pretrained(...))`)
 sets the regimes; the default is `Regimes(K = 4)`. Blocks are given by variable, as in `RR = Rain()`; a variable
 without a block gets the block of its kind: `Rain()` for rain, `Temperature()` for temperature, `Difference(:TX)`
 for a lower temperature when exactly one temperature exists, and a clipped `Variable(Normal)` for the positive kinds.

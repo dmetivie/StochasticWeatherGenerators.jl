@@ -4,7 +4,6 @@ struct OtherStructure <: B.AbstractStructure end
     fd = fixture_data()
 
     @testset "unimplemented slot values raise not_available" begin
-        mm = MultisiteGaussian(by = :month, estimator = MomentMatching())
         slots = Pair{String,Any}[
             "Variable(Gamma)" => () -> Variable(Gamma),
             "Variable(Exponential; clip)" => () -> Variable(Exponential; clip = 0.0),
@@ -13,15 +12,13 @@ struct OtherStructure <: B.AbstractStructure end
             "LatentAR1" => () -> B.LatentAR1(),
             "LatentAR1(1)" => () -> B.LatentAR1(1),
             "clip = (0, 1)" => () -> Temperature(clip = (0.0, 1.0)),
-            "PairwiseRank copula of a Variable" => () -> Temperature(copula = MultisiteGaussian(estimator = PairwiseRank())),
+            "PairwiseRank copula of a Variable" => () -> B._resolve_estimator(Temperature(), (dependence = PairwiseRank(),), "TX"),
             "Difference(coupling = :innovation)" => () -> Difference(:TX; coupling = :innovation),
             "Difference(copula = ...)" => () -> Difference(:TX; copula = MultisiteGaussian()),
             "Difference(:TX, Normal)" => () -> Difference(:TX, Normal),
             "Difference(:TX, Exponential)" => () -> Difference(:TX, Exponential),
             "Monthly for a Difference" => () -> Difference(:TX; season = Monthly()),
             "TwoStage(decode = Posterior())" => () -> TwoStage(decode = B.Posterior()),
-            "Regimes(criterion = ICL())" => () -> Regimes(criterion = B.ICL()),
-            "Regimes(estimator = ...)" => () -> Regimes(estimator = B.Viterbi()),
             "MultisiteGaussian(by = (:regime, :season_node))" => () -> MultisiteGaussian(by = (:regime, :season_node)),
             "MultisiteGaussian(structure = ...)" => () -> MultisiteGaussian(structure = OtherStructure()),
             "draw!(lower)" => () -> B.draw!(Random.Xoshiro(1), zeros(2), B.GaussianDependenceParams(:pooled, [Matrix(1.0I, 2, 2)]), 1; lower = 0.0),
@@ -29,7 +26,9 @@ struct OtherStructure <: B.AbstractStructure end
             "cov!(lag)" => () -> B.cov!(zeros(2, 2), B.Unstructured(), Matrix(1.0I, 2, 2), nothing; lag = 1),
             "pit" => () -> B.pit(),
             "soft weights in FitContext" => () -> B.FitContext(fd.wd; name = :RR, weights = ones(length(fd.z), 2)),
-            "Monthly() with additional_loss" => () -> Occurrence(season = Monthly(), additional_loss = identity),
+            "Monthly() with additional_loss" => () -> B.check_estimator(Occurrence(season = Monthly()), OccurrenceFit(additional_loss = identity)),
+            "Occurrence copula by PairwiseRank" => () -> B.check_estimator(Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :month)),
+                OccurrenceFit(dependence = PairwiseRank())),
             "Occurrence copula" => () -> Occurrence(copula = MultisiteGaussian()),
             "clip is not a Real" => () -> Temperature(clip = "zero"),
             "Seasons" => () -> Temperature(season = B.Seasons(A = 1:6, B = 7:12)),
@@ -52,7 +51,21 @@ struct OtherStructure <: B.AbstractStructure end
         @test_throws ArgumentError MultisiteGaussian(by = :week)
         @test_throws ArgumentError MultisiteGaussian(by = (:a, :b))
         @test_throws ArgumentError MultisiteGaussian(structure = :exponential)
-        @test_throws ArgumentError MultisiteGaussian(estimator = :rank)
+        # the estimators check their options
+        hmm = SPSM.SmoothARPeriodicHMM(2, 3, 366; memory = 1, season = (A = 1, B = 1))
+        for f in (() -> BaumWelch(starts = 0), () -> BaumWelch(init = 2), () -> BaumWelch(init = hmm, starts = 2),
+                  () -> BaumWelch(tol = 0.0), () -> BaumWelch(robust = 1), () -> SpatialEM(init = hmm),
+                  () -> SpatialEM(pair_fraction = 0.0), () -> SpatialEM(pair_fraction = 1.5), () -> SpatialEM(maxiter = -1),
+                  () -> OccurrenceFit(from = :file), () -> OccurrenceFit(counting = :week), () -> OccurrenceFit(dependence = :mm),
+                  () -> MixtureEM(maxiter = 0), () -> MaximumLikelihood(init = "x"), () -> MaximumLikelihood(init = (κ = "1",)),
+                  () -> MaximumLikelihood(shrinkage = -0.1), () -> MaximumLikelihood(shrinkage = Inf),
+                  () -> MaximumLikelihood(harmonic_shrinkage = 1.0), () -> MaximumLikelihood(harmonic_shrinkage = (ξ = -1.0,)),
+                  () -> MaximumLikelihood(tolerance_scale = :max), () -> MaximumLikelihood(pooled_maxiters = 0),
+                  () -> TwoStage(decode = 1), () -> Regimes(K = 2:4), () -> Regimes(K = 1))
+            @test_throws ArgumentError f()
+        end
+        @test SpatialEM(maxiter = 0).maxiter == 0 && SpatialEM(pair_fraction = 1).pair_fraction === 1.0
+        @test MaximumLikelihood(init = [1, 2]).init == [1.0, 2.0] && MaximumLikelihood(harmonic_shrinkage = (ξ = 1,)).harmonic_shrinkage === (ξ = 1.0,)
         for bad in (0, -1, 1.5, true, "x", (1, 0), (2.5,), :first)
             @test_throws ArgumentError MultisiteGaussian(independent = bad)
         end

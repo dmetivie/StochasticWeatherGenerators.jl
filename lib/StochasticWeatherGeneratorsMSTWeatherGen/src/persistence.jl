@@ -135,7 +135,7 @@ function _decode_regimes(f)
     path, dts = Vector{Int}(f.path), Vector{Date}(f.dates)
     clim, freq = Blocks._climatology(path, dts, K, 366)
     return Blocks.FittedRegimes(f.source, nothing, K, Array{Float64,3}(f.A), path, dts, copy(path), copy(dts), clim,
-        freq, f.loglikelihood, Int(f.dof), nothing, false)
+        freq, f.loglikelihood, Int(f.dof), false)
 end
 
 SWGC.to_plain(x::MSTParams) = SWGC.to_plain(x, (regimes = _encode_regimes(x.regimes), margins = x.margins,

@@ -19,9 +19,9 @@ struct MyFamilyForTest end
 
     @testset "additional_loss helpers" begin
         for h in helpers
-            for s in (Temperature(additional_loss = h), Difference(:TX; additional_loss = h), Regimes(additional_loss = h),
-                      Occurrence(additional_loss = h), Mixture(Exponential, 2; additional_loss = h),
-                      ProductGenerator(Regimes(K = 2, additional_loss = h); RR = Rain(occurrence = Occurrence(additional_loss = h))))
+            for s in (AR1Fit(additional_loss = h), MaximumLikelihood(additional_loss = h), BaumWelch(additional_loss = h),
+                      SpatialEM(additional_loss = h), OccurrenceFit(additional_loss = h), MixtureEM(additional_loss = h),
+                      TwoStage(regimes = BaumWelch(additional_loss = h), RR = (occurrence = OccurrenceFit(additional_loss = h),)))
                 @test plain_roundtrip(s) == s
             end
         end
@@ -35,8 +35,8 @@ struct MyFamilyForTest end
 
     @testset "a user additional_loss function cannot be saved" begin
         f(phi, θ, p) = 0.0
-        for s in (Temperature(additional_loss = f), Regimes(additional_loss = f),
-                  ProductGenerator(; RR = Rain(occurrence = Occurrence(additional_loss = f))))
+        for s in (AR1Fit(additional_loss = f), BaumWelch(additional_loss = f),
+                  TwoStage(RR = (occurrence = OccurrenceFit(additional_loss = f),)))
             err = try SWGC.to_plain(s); nothing catch e; e end
             @test err isa ArgumentError && occursin("user additional_loss function cannot be saved", err.msg)
         end

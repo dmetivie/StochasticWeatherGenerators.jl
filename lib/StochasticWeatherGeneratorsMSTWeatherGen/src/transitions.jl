@@ -150,7 +150,7 @@ function fitted_regimes(spec, lab::Labels; solver = nothing)
     A = K == 1 ? ones(1, 1, 366) : fit_transitions(spec, lab; solver)
     clim, freq = Blocks._climatology(lab.z, lab.dates, K, 366)
     return Blocks.FittedRegimes(WeatherTypes(spec, K), nothing, K, A, copy(lab.z), copy(lab.dates), copy(lab.z),
-        copy(lab.dates), clim, freq, _path_loglikelihood(A, lab), _transition_dof(spec, K), nothing, false)
+        copy(lab.dates), clim, freq, _path_loglikelihood(A, lab), _transition_dof(spec, K), false)
 end
 
 # the loglikelihood of the label path under the transitions

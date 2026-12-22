@@ -193,8 +193,8 @@ GibbsSampler(; sweeps=3) = GibbsSampler(sweeps)
 
 """
     ConditionalField(structure = GneitingMatern; lag = 10, sampler = ForwardSampler(), season = 0, by = :pooled,
-                     switch = :carryover, estimator = PairwiseCensored(), threshold = :pdry, ties = :none, resolution = 0.1,
-                     clamp = 1e-6, distances = nothing)
+                     switch = :carryover, threshold = :pdry, ties = :none, resolution = 0.1, clamp = 1e-6,
+                     distances = nothing)
 
 The dependence of the amounts of a [`Rain`](@ref Blocks.Rain) block through a latent Gaussian field conditioned on the occurrence.
 
@@ -202,8 +202,8 @@ A site is wet on a day when its latent value is above `Φ⁻¹(pdry)`, `pdry` th
 previous days, and its amount is the quantile of its margin at the level the value has above that threshold. The field has
 the covariance `structure` between sites and days. The `sampler` draws it: [`ForwardSampler()`](@ref ForwardSampler) draws
 a day given its `lag` previous days, and [`GibbsSampler(sweeps = 3)`](@ref GibbsSampler) then redraws each day given its
-`lag` previous and `lag` next days. The `estimator` fits `structure = GneitingMatern` from the amounts; a `GneitingMatern`
-instance is used as it is, with `estimator = nothing`. `ties = :jitter` breaks the ties of rounded small amounts of a
+`lag` previous and `lag` next days. `structure = GneitingMatern` is fitted from the amounts by the estimator
+[`PairwiseCensored`](@ref) of the algorithm; a `GneitingMatern` instance is used as it is and takes no estimator. `ties = :jitter` breaks the ties of rounded small amounts of a
 [`Spliced`](@ref Blocks.Spliced) body with a jitter of step `resolution`, `clamp` bounds the level of an amount in
 `[clamp, 1 - clamp]`, and `distances` is the D×D matrix of distances in km in the order of the stations, by default from
 their coordinates.
@@ -214,14 +214,13 @@ on the link onto the bounds of the estimator. A pair of days is fitted with the 
 drawn with its own (see [`SeasonalFieldParams`](@ref)). `switch` is what the sampler does at a change of regime: `:carryover`
 keeps the previous days, and `:transport` moves them by the optimal transport map between the laws of the two regimes.
 """
-struct ConditionalField{S,E} <: Blocks.AbstractDependence
+struct ConditionalField{S} <: Blocks.AbstractDependence
     structure::S
     lag::Int
     sampler::Union{ForwardSampler,GibbsSampler}
     season::Int
     by::Symbol
     switch::Symbol
-    estimator::E
     threshold::Symbol
     ties::Symbol
     resolution::Float64
@@ -230,8 +229,7 @@ struct ConditionalField{S,E} <: Blocks.AbstractDependence
 end
 
 function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampler(), season=0, by=:pooled,
-    switch=:carryover, estimator=structure isa Type ? PairwiseCensored() : nothing, threshold=:pdry, ties=:none,
-    resolution=0.1, clamp=1e-6, distances=nothing)
+    switch=:carryover, threshold=:pdry, ties=:none, resolution=0.1, clamp=1e-6, distances=nothing)
     season = _check_count("season", season, 0)
     by in (:pooled, :regime) || throw(ArgumentError("by must be :pooled or :regime, got $(repr(by))"))
     switch in (:carryover, :transport) || throw(ArgumentError("switch must be :carryover or :transport, got $(repr(switch))"))
@@ -240,15 +238,10 @@ function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampl
     if structure isa Type
         structure === GneitingMatern ||
             throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
-        estimator isa PairwiseCensored || throw(ArgumentError(
-            "a ConditionalField that fits its structure needs estimator = PairwiseCensored(…), got $(repr(estimator))"))
-        _check_estimator(estimator)
     else
         structure isa GneitingMatern ||
             throw(ArgumentError("the structure must be GneitingMatern or an instance of it, got $(repr(structure))"))
         _check_structure(structure)
-        estimator === nothing || throw(ArgumentError(
-            "a ConditionalField with a given structure is not fitted: its estimator must be nothing, got $(repr(estimator))"))
         season == 0 && by === :pooled || throw(ArgumentError(
             "a given structure is one stationary covariance: it needs season = 0 and by = :pooled, got season = $season, " *
             "by = $(repr(by))"))
@@ -260,12 +253,16 @@ function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampl
     (clamp isa Real && !(clamp isa Bool) && 0 < clamp < 0.5) ||
         throw(ArgumentError("clamp must be in (0, 0.5), got $(repr(clamp))"))
     distances === nothing || (distances = _check_distances(distances))
-    return ConditionalField(structure, _check_count("lag", lag, 0), sampler, season, by, switch, estimator, threshold, ties,
+    return ConditionalField(structure, _check_count("lag", lag, 0), sampler, season, by, switch, threshold, ties,
         _check_positive("resolution", resolution), Float64(clamp), distances)
 end
 
 # whether the covariance of a field changes with the regime or the season
 _varying(c::ConditionalField) = c.season > 0 || c.by === :regime
+
+Blocks.default_estimator(c::ConditionalField) = c.structure isa Type ? PairwiseCensored() : nothing
+Blocks.accepts_estimator(c::ConditionalField, est) = c.structure isa Type && est isa PairwiseCensored
+Blocks.check_estimator(::ConditionalField, est::PairwiseCensored) = _check_estimator(est)
 
 # the estimator of a ConditionalField: the likelihood given the occurrence, on all the pairs within a distance, and the
 # start and bounds of a GneitingMatern
@@ -382,9 +379,9 @@ function _latent_values(U, wet, pdry, clamp)
     return X, pdry
 end
 
-function Blocks.fit_amount_dependence(c::ConditionalField, ctx::Blocks.FitContext, a::Blocks.AmountFitData)
+function Blocks.fit_amount_dependence(c::ConditionalField, given, ctx::Blocks.FitContext, a::Blocks.AmountFitData)
     h = _field_distances(c, ctx.data, size(a.RR, 1))
-    est = something(c.estimator, PairwiseCensored())
+    est = something(given, PairwiseCensored())
     days = a.days
     U = Blocks.pit(a; ties=c.ties, rng=ctx.rng, resolution=c.resolution)[:, days]
     X, pdry = _latent_values(U, a.wet[:, days], a.pdry[:, days], c.clamp)
@@ -393,7 +390,7 @@ function Blocks.fit_amount_dependence(c::ConditionalField, ctx::Blocks.FitContex
     pairs_u0, pairs_u = _near_pairs(h, maxdist)
     npairs = (length(pairs_u0), length(pairs_u))
     bivariate_cdf = something(est.bivariate_cdf, :tsay_ke)
-    if c.estimator === nothing
+    if c.structure isa GneitingMatern
         m = c.structure
         loglik = pairwise_loglikelihood(m, X, clamp.(threshold, -est.threshold_clamp, est.threshold_clamp), h;
             maxdist, maxlag=est.maxlag, nchunks=est.nchunks, bivariate_cdf)

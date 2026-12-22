@@ -11,14 +11,19 @@
     @testset "the resolved class and the regimes" begin
         s = SWGC.spec(g)
         @test s isa RegimeHMM && keys(s.blocks) == (:RR, :TX, :TN, :QQ, :ETPP)
-        @test s.blocks.RR == Rain(occurrence = Occurrence(from = :data))
+        @test s.blocks.RR == Rain()
         @test s.blocks.TX == Temperature() && s.blocks.TN == Difference(:TX)
         @test s.blocks.QQ == Variable(Normal; clip = 0.0) && s.blocks.ETPP == Variable(Normal; clip = 0.0)
         @test SWGC.nregimes(g) == 2 && SWGC.nobs(g) == N && SWGC.dates(g) == dts
         @test SWGC.decode(g).regime == z
         @test SWGC.transitions(g) == SPSM.curve(fixture_hmm(), :A)
         @test SWGC.simulated_variables(g) == [:RR, :TX, :TN, :QQ, :ETPP]
-        @test SWGC.fitalgorithm(g) == TwoStage() && SWGC.capabilities(g) == (regimes = true,)
+        @test SWGC.capabilities(g) == (regimes = true,)
+        # the resolved algorithm: frozen regimes take no estimator, the other parts their defaults
+        a = SWGC.fitalgorithm(g)
+        @test a isa TwoStage && a.regimes === nothing && a.decode == Viterbi()
+        @test a.blocks.RR.occurrence == OccurrenceFit(from = :data) && a.blocks.RR.dependence == PairwiseRank()
+        @test a.blocks.TX == (dynamics = AR1Fit(), dependence = PearsonResiduals()) && a.blocks.TN isa MaximumLikelihood
     end
 
     @testset "rain occurrence" begin
@@ -140,9 +145,9 @@
 
     @testset "the learned regimes through RegimeHMM" begin
         ref = readfix("hmm_occurrence.json")
-        spec = RegimeHMM(regimes = Regimes(K = 2, init = fixture_hmm("init"), em = (maxiter = 1000, tol = 1e-8, robust = true)),
-            RR = Rain(amount = nothing, copula = nothing), others = :ignore)
-        gl = fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
+        spec = RegimeHMM(K = 2, RR = Rain(amount = nothing, copula = nothing), others = :ignore)
+        alg = TwoStage(regimes = BaumWelch(init = fixture_hmm("init"), maxiter = 1000, tol = 1e-8, robust = true))
+        gl = fit(spec, wd, alg; solver = LBFGS(), seed = 1, verbose = false)
         c = B._hmm_coefs(SWGC.regime_model(gl))
         @test isapprox(c.A, nestedarray(ref["theta_A"]); rtol = 1e-6, atol = 1e-8)
         @test isapprox(c.B, nestedarray(ref["theta_B"]); rtol = 1e-6, atol = 1e-8)

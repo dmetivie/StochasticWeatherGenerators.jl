@@ -83,11 +83,12 @@ Return the D×D correlation between the stations of the fitted dependence `θ` a
 dependence_correlation(θ; kw...) = not_available("the correlation of $(nameof(typeof(θ)))")
 
 """
-    fit_amount_dependence(dep, ctx::FitContext, a::AmountFitData)
+    fit_amount_dependence(dep, estimator, ctx::FitContext, a::AmountFitData)
 
-Return the fitted parameters of the dependence `dep` of the amounts.
+Return the parameters of the dependence `dep` of the amounts fitted by `estimator`, its
+[`default_estimator`](@ref) unless the algorithm gives another one.
 """
-fit_amount_dependence(dep, ctx, a) = throw(ArgumentError(
+fit_amount_dependence(dep, est, ctx, a) = throw(ArgumentError(
     "no `fit_amount_dependence` method for the dependence $(nameof(typeof(dep)))"))
 
 """
@@ -107,8 +108,7 @@ fit_solver(ctx::FitContext) = _solver(ctx)
 
 # ---------------------------------------------------------------- the Gaussian dependence and independent amounts
 
-function fit_amount_dependence(dep::MultisiteGaussian, ctx::FitContext, a::AmountFitData)
-    est = _estimator(dep, PairwiseRank())
+function fit_amount_dependence(dep::MultisiteGaussian, est::PairwiseRank, ctx::FitContext, a::AmountFitData)
     groups = _dependence_groups(dep.by, a.z, a.n2t, a.K)
     return _gaussian_params(dep, fit_dependence(dep, est, a.RR, a.RR .> 0, groups; rng = ctx.rng), a.K)
 end

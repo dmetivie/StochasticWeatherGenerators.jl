@@ -42,10 +42,6 @@
                 @test Core.eval(ShowEval, Meta.parse(repr(x))) == x
                 @test SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(x)))) == x
             end
-            # a file written before `pool` loads without pooling
-            tree = SWGC.to_plain(mp)
-            delete!(tree["fields"], "pool")
-            @test SWGC.from_plain(JSON.parse(JSON.json(tree))) == m0
         end
         @test repr(Mixture(Gamma, 2; pool = NearestSites())) == "Mixture(Gamma, 2; pool = NearestSites())"
         @test repr(spliced(pool = NearestSites(min_values = 10))) ==

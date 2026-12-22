@@ -48,7 +48,7 @@
 
     @testset "ConditionalField" begin
         c = ConditionalField()
-        @test c.structure === GneitingMatern && c.lag == 10 && c.estimator == PairwiseCensored() && c.threshold === :pdry
+        @test c.structure === GneitingMatern && c.lag == 10 && Blocks.default_estimator(c) == PairwiseCensored() && c.threshold === :pdry
         @test c.ties === :none && c.resolution == 0.1 && c.clamp == 1e-6 && c.distances === nothing
         @test c.sampler === ForwardSampler() && ConditionalField(truth).sampler === ForwardSampler()
         @test ConditionalField(sampler = GibbsSampler()).sampler === GibbsSampler(sweeps = 3)
@@ -56,11 +56,11 @@
         @test ConditionalField(lag = 0).lag == 0 && ConditionalField(ties = :jitter).ties === :jitter
         # a given structure is not fitted
         f = ConditionalField(truth)
-        @test f.structure === truth && f.estimator === nothing
+        @test f.structure === truth && Blocks.default_estimator(f) === nothing
         @test ConditionalField(truth; distances = h).distances == h && ConditionalField(distances = h).distances == h
         @test ConditionalField(distances = Float32.(h)).distances isa Matrix{Float64}
         for kw in (:lag => -1, :lag => 2.5, :ties => :rank, :threshold => :pwet, :resolution => 0, :resolution => NaN,
-            :clamp => 0, :clamp => 0.5, :clamp => -1e-6, :estimator => nothing, :estimator => LBFGS(), :distances => [1.0 2.0],
+            :clamp => 0, :clamp => 0.5, :clamp => -1e-6, :distances => [1.0 2.0],
             :distances => [0.0 1.0; 2.0 0.0], :distances => [1.0 0.0; 0.0 0.0], :distances => [0.0 NaN; NaN 0.0],
             :distances => [0.0 -1.0; -1.0 0.0], :distances => "far", :sampler => :gibbs, :sampler => GibbsSampler,
             :sampler => nothing, :sampler => 3)
@@ -68,7 +68,17 @@
         end
         @test_throws ArgumentError ConditionalField(Float64)
         @test_throws ArgumentError ConditionalField("matern")
-        @test_throws ArgumentError ConditionalField(truth; estimator = PairwiseCensored())
+        # its estimator in the tree of the Rain: PairwiseCensored for the GneitingMatern type, none for an instance
+        rain(c) = Rain(amount = Mixture(Exponential, 2), copula = c)
+        @test Blocks._resolve_estimator(rain(c), nothing, "RR").dependence == PairwiseCensored()
+        @test Blocks._resolve_estimator(rain(f), nothing, "RR").dependence === nothing
+        e = PairwiseCensored(maxiters = 5)
+        @test Blocks._resolve_estimator(rain(c), (dependence = e,), "RR").dependence === e
+        @test Blocks._resolve_estimator(rain(c), e, "RR").dependence === e
+        for (field, est) in ((f, PairwiseCensored()), (c, LBFGS()), (c, (maxiters = 5,)), (c, PairwiseRank()),
+            (c, PairwiseCensored(σ² = 2.0)))
+            @test_throws ArgumentError Blocks._resolve_estimator(rain(field), (dependence = est,), "RR")
+        end
         # GneitingMatern(σ², c, a, α, β, δ, ν)
         for (name, bad) in (:c => ST.GneitingMatern(1.0, -1.0, 0.8, 0.9, 0.7, 0.5, 0.6), :a => ST.GneitingMatern(1.0, 100.0, 0.0, 0.9, 0.7, 0.5, 0.6),
             :α => ST.GneitingMatern(1.0, 100.0, 0.8, 1.2, 0.7, 0.5, 0.6), :β => ST.GneitingMatern(1.0, 100.0, 0.8, 0.9, -0.1, 0.5, 0.6),
@@ -79,8 +89,8 @@
     end
 
     @testset "equality, hashing and printing" begin
-        a = ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS()))
-        b = ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS()))
+        a = ConditionalField(GneitingMatern; ties = :jitter, lag = 4)
+        b = ConditionalField(GneitingMatern; ties = :jitter, lag = 4)
         @test a == b && hash(a) == hash(b) && a != ConditionalField() && a != ConditionalField(ties = :jitter)
         @test PairwiseCensored(maxdist = 1 // 2) != PairwiseCensored() && PairwiseCensored() == PairwiseCensored()
         @test hash(PairwiseCensored(maxdist = 1 // 2)) != hash(PairwiseCensored())
@@ -89,7 +99,7 @@
         @test PairwiseCensored(solver = NelderMead()) != PairwiseCensored(solver = LBFGS())
         # the printed form is runnable and lists the keywords that differ from the defaults
         @test sprint(show, ConditionalField()) == "ConditionalField(GneitingMatern)"
-        @test sprint(show, a) == "ConditionalField(GneitingMatern; ties = :jitter, estimator = PairwiseCensored(solver = LBFGS()))"
+        @test sprint(show, a) == "ConditionalField(GneitingMatern; lag = 4, ties = :jitter)"
         @test sprint(show, PairwiseCensored()) == "PairwiseCensored()"
         @test sprint(show, PairwiseCensored(maxdist = 0.5, maxiters = 5, solver = LBFGS())) ==
               "PairwiseCensored(maxdist = 0.5, maxiters = 5, solver = LBFGS())"
@@ -112,9 +122,10 @@
         for x in (ConditionalField(), a, ConditionalField(lag = 3, resolution = 0.5, clamp = 1e-3, ties = :jitter),
             ConditionalField(truth), ConditionalField(truth; distances = h, lag = 2), g, ForwardSampler(), GibbsSampler(sweeps = 7),
             ConditionalField(truth; sampler = GibbsSampler(sweeps = 1), ties = :jitter),
-            ConditionalField(distances = h, estimator = PairwiseCensored(maxdist = 0.4, maxlag = 5, start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8],
-                lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1], upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], threshold_clamp = 5.0,
-                maxiters = 7, nchunks = 4, solver = NelderMead()), threshold = :pdry), PairwiseCensored(maxdist = 3 // 5, σ² = 2.0),
+            ConditionalField(distances = h, threshold = :pdry), PairwiseCensored(maxdist = 0.4, maxlag = 5,
+                start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8], lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1],
+                upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], threshold_clamp = 5.0, maxiters = 7, nchunks = 4, solver = NelderMead()),
+            PairwiseCensored(maxdist = 3 // 5, σ² = 2.0),
             PairwiseCensored(reltol = nothing), PairwiseCensored(reltol = 1e-8))
             @test eval(Meta.parse(repr(x))) == x
         end
@@ -129,7 +140,7 @@
         @test Blocks.amount_dependence(c) && Blocks.needs_pdry(c) && Blocks.memory(c) == 10 && Blocks.memory(ConditionalField(lag = 3)) == 3
         @test Blocks.dependence_objective(c) === :composite && Blocks.dependence_objective(f) === :conditional
         @test Blocks.dependence_capabilities(c) == (sequential_only = true, approximate_conditional = true)
-        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; solver = NelderMead(), init = (κ = 1.0, σ = 5.0, ξ = 0.8)); at = 1.0)
+        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD); at = 1.0)
         r = Rain(amount = margins, copula = c)
         @test Blocks.likelihood_objective(r) === :composite && Blocks.likelihood_objective(Rain(amount = margins, copula = f)) === :conditional
         @test SWGC.capabilities(r) == (sequential_only = true, approximate_conditional = true)
@@ -251,13 +262,14 @@
     end
 
     @testset "a Rain block with the field: fit and simulation" begin
-        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
-            maxiters = 60, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
+        margins = field_margins()
         est = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5])
-        field = ConditionalField(GneitingMatern; ties = :jitter, distances = h, estimator = est)
-        b = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = field)
-        ctx(; rng = Xoshiro(7)) = Blocks.FitContext(cp.wd; name = :RR, z, K = 2, past = cp.past, solver = LBFGS(), rng)
-        θ = Blocks.fit_block(b, ctx())
+        field = ConditionalField(GneitingMatern; ties = :jitter, distances = h)
+        b = Rain(amount = margins, copula = field)
+        ctx(b; rng = Xoshiro(7)) = Blocks.FitContext(cp.wd; name = :RR, z, K = 2, past = cp.past, solver = LBFGS(), rng,
+            estimator = rain_estimator(b; amount = field_margins_estimator(maxiters = 60),
+                dependence = b.copula.structure isa Type ? est : nothing))
+        θ = Blocks.fit_block(b, ctx(b))
         @test θ.copula isa ST.ConditionalFieldParams && θ.amounts isa Blocks.SplicedParams
         # the dry probabilities of the occurrence, the jittered amounts and the rebuilt field, by hand
         O = hcat(cp.Ypast, Y) |> Matrix{Bool}
@@ -271,9 +283,8 @@
         @test θ.copula.npairs == (9, 24) && θ.copula.start == est.start && θ.copula.loglik isa Float64 && isfinite(θ.copula.loglik)
         @test θ.copula.iterations > 0
         # without the jitter the rounded amounts are used as they are, and the rng is not read
-        bn = Rain(occurrence = Occurrence(from = :data), amount = margins,
-            copula = ConditionalField(GneitingMatern; distances = h, estimator = est))
-        θn = Blocks.fit_block(bn, ctx(rng = Xoshiro(8)))
+        bn = Rain(amount = margins, copula = ConditionalField(GneitingMatern; distances = h))
+        θn = Blocks.fit_block(bn, ctx(bn; rng = Xoshiro(8)))
         Xn = ST.latent_field(cp.R, Y, z, n2t, pd, laws)
         @test θn.copula.structure == ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower,
             upper = est.upper, maxiters = 3, solver = LBFGS()) && θn.copula.structure != θ.copula.structure
@@ -281,8 +292,8 @@
         @test SWGC.loglikelihood(b, θ) == θ.occurrence.loglik + θ.amount_loglik && Blocks.nparams(b, θ) == θ.occurrence.dof + θ.amount_dof
 
         @testset "a given structure" begin
-            bf = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = ConditionalField(truth; ties = :jitter, distances = h))
-            θf = Blocks.fit_block(bf, ctx())
+            bf = Rain(amount = margins, copula = ConditionalField(truth; ties = :jitter, distances = h))
+            θf = Blocks.fit_block(bf, ctx(bf))
             @test θf.copula.structure === truth && θf.copula.converged && θf.copula.iterations == 0 && θf.copula.npairs == (9, 24)
             c = clamp.(quantile.(Normal(), pd), -6, 6)
             @test θf.copula.loglik == ST.pairwise_loglikelihood(truth, X, c, h)
@@ -313,8 +324,8 @@
             @test all(isfinite, o3.values.RR) && size(o3.derived[:pdry]) == (D, 60) && all(0 .≤ o3.derived[:pdry] .≤ 1)
             @test all(o3.values.RR[.!o3.derived[:occurrence]] .== 0) && all(o3.values.RR[o3.derived[:occurrence]] .> 0)
             # the Gibbs sampler: the fitted field is the same, the spec chooses how it is drawn
-            bg = Rain(occurrence = Occurrence(from = :data), amount = margins,
-                copula = ConditionalField(GneitingMatern; ties = :jitter, distances = h, estimator = est, sampler = GibbsSampler(sweeps = 1)))
+            bg = Rain(amount = margins, copula = ConditionalField(GneitingMatern; ties = :jitter, distances = h,
+                sampler = GibbsSampler(sweeps = 1)))
             outg = Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2,
                 noise = (occurrence = Y[:, w], amount = Xoshiro(11)))
             Xgg = ST.simulate_latent_field_gibbs(Xoshiro(11), θ.copula.structure, h, Y[:, w], pw; lag = 10, sweeps = 1)

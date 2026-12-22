@@ -20,7 +20,10 @@ end
     T = 366
     pd = pool_data()
     ctx(d) = B.FitContext(d.wd; name = :RR, z = d.z, K = 2, solver = LBFGS())
-    fit_amounts(m, d) = B._fit_amounts(m, ctx(d), d.RR, 1:d.N)
+    # the tail of a Spliced: a Gamma of constant parameters
+    tailfit = (tail = MaximumLikelihood(init = (α = 1.0, θ = 2.0), maxiters = 300),)
+    fit_amounts(m, d, est = m isa Spliced ? tailfit : nothing) =
+        B._fit_amounts(m, B._resolve_estimator(m, est, "RR.amount"), ctx(d), d.RR, 1:d.N)
     n2t = ctx(pd).n2t
     owndays = pd.two[pd.RR[1, pd.two] .> 0]
     pooled = B.pooled_values(NearestSites(), pd.RR, 1, pd.two, >(0.0), pd.dist)
@@ -28,9 +31,10 @@ end
 
     @testset "Mixture" begin
         em = (maxiter = 300, tol = 2e-4, robust = true)
-        m0, mp = Mixture(Exponential, 2; em), Mixture(Exponential, 2; em, pool = NearestSites())
-        f0, ll0, n0, dof0 = fit_amounts(m0, pd)
-        fp, llp, np, dofp = fit_amounts(mp, pd)
+        mem = MixtureEM(; em...)
+        m0, mp = Mixture(Exponential, 2), Mixture(Exponential, 2; pool = NearestSites())
+        f0, ll0, n0, dof0 = fit_amounts(m0, pd, mem)
+        fp, llp, np, dofp = fit_amounts(mp, pd, mem)
         # the other cells are fitted as without pooling, bit for bit
         @test all(B._coef(fp[s, k]) == B._coef(f0[s, k]) for s in 1:3, k in 1:2 if (s, k) != (1, 2))
         # the dry cell is fitted on its values and those of station 2 on the days of regime 2, at their period indices
@@ -43,20 +47,20 @@ end
         mix = B._mixtures(fp[1, 2])
         @test llp ≈ ll0 - B._loglik_history(hown) + sum(logpdf(mix[n2t[n]], pd.RR[1, n]) for n in owndays)
         # pool = nothing is the default, and a pool whose rule no cell meets changes nothing
-        @test Mixture(Exponential, 2; em, pool = nothing) == m0
-        strict = fit_amounts(Mixture(Exponential, 2; em, pool = NearestSites(min_values = 3)), pd)
+        @test Mixture(Exponential, 2; pool = nothing) == m0
+        strict = fit_amounts(Mixture(Exponential, 2; pool = NearestSites(min_values = 3)), pd, mem)
         @test all(B._coef(strict[1][j]) == B._coef(f0[j]) for j in eachindex(f0)) && strict[2:4] == (ll0, n0, dof0)
         # the number of stations each (regime, station) cell was fitted on: the dry cell reads 2, without pooling nothing
-        @test fit_amounts(mp, pd)[5] == [1 1 1; 2 1 1] && fit_amounts(m0, pd)[5] === nothing && strict[5] == ones(Int, 2, 3)
+        @test fit_amounts(mp, pd, mem)[5] == [1 1 1; 2 1 1] && fit_amounts(m0, pd, mem)[5] === nothing && strict[5] == ones(Int, 2, 3)
     end
 
     @testset "Mixture: a dry cell is stable with pooling" begin
         # one of the 3 values ten times larger: the mean of the cell's law follows it alone, barely with its neighbours
-        em = (maxiter = 300, tol = 2e-4, robust = true)
+        mem = MixtureEM(maxiter = 300, tol = 2e-4, robust = true)
         pd2 = pool_data(own = [0.3, 1.6, 20.0])
-        cellmean(m, d) = mean(B._mixtures(fit_amounts(m, d)[1][1, 2])[100])
-        for (m, small) in ((Mixture(Exponential, 2; season = 0, em), false),
-                (Mixture(Exponential, 2; season = 0, em, pool = NearestSites()), true))
+        cellmean(m, d) = mean(B._mixtures(fit_amounts(m, d, mem)[1][1, 2])[100])
+        for (m, small) in ((Mixture(Exponential, 2; season = 0), false),
+                (Mixture(Exponential, 2; season = 0, pool = NearestSites()), true))
             μ, μ2 = cellmean(m, pd), cellmean(m, pd2)
             change = abs(μ2 - μ) / μ
             @test small ? change < 0.4 : change > 3
@@ -66,7 +70,7 @@ end
     end
 
     @testset "Spliced" begin
-        tail = Seasonal(Gamma; season = 0, init = (α = 1.0, θ = 2.0), maxiters = 300)
+        tail = Seasonal(Gamma; season = 0)
         s0 = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)
         sp = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites())
         p0, ll0, n0, dof0 = fit_amounts(s0, pd)
@@ -104,8 +108,8 @@ end
         @test_throws ArgumentError fit_amounts(s0, dz)
         pz, _, _, _, nz = fit_amounts(sp, dz)
         @test nz == [2 1 1; 2 1 1] && isempty(pz.fallback) && all(isfinite, pz.weight) && all(isfinite, pz.tailcoef)
-        mixz = Mixture(Exponential, 2; em = (maxiter = 300, tol = 2e-4, robust = true), pool = NearestSites())
-        @test fit_amounts(mixz, dz)[5] == nz
+        mixz = Mixture(Exponential, 2; pool = NearestSites())
+        @test fit_amounts(mixz, dz, MixtureEM(maxiter = 300, tol = 2e-4, robust = true))[5] == nz
         # a cell that cannot pool falls back to its station, which then needs two amounts of its own
         err = try Test.collect_test_logs(() -> fit_amounts(far, dz)); nothing catch e; e end
         @test err isa ArgumentError && occursin("station 1 has 0 wet day", err.msg)
@@ -118,10 +122,13 @@ end
         @test err isa ArgumentError && occursin("LAT and LON", err.msg)
         @test fit_amounts(Mixture(Exponential, 2; season = 0, pool = NearestSites(min_values = 3)), nocoords)[3] > 0
         # the wet probabilities of the occurrence are the station's own
-        rain(a) = B.fit_block(Rain(occurrence = Occurrence(from = :data), amount = a, copula = nothing), ctx(pd))
-        em = (maxiter = 50, tol = 2e-4, robust = true)
-        θ0 = rain(Mixture(Exponential, 2; season = 0, em))
-        θp = rain(Mixture(Exponential, 2; season = 0, em, pool = NearestSites()))
+        function rain(a)
+            b = Rain(amount = a, copula = nothing)
+            est = B._resolve_estimator(b, (amount = MixtureEM(maxiter = 50, tol = 2e-4, robust = true),), "RR")
+            return B.fit_block(b, B.FitContext(pd.wd; name = :RR, z = pd.z, K = 2, solver = LBFGS(), estimator = est))
+        end
+        θ0 = rain(Mixture(Exponential, 2; season = 0))
+        θp = rain(Mixture(Exponential, 2; season = 0, pool = NearestSites()))
         @test θp.occurrence.P == θ0.occurrence.P && θp.occurrence.loglik == θ0.occurrence.loglik
         @test θp.amount_nobs == θ0.amount_nobs && θp.expmix[2][:, :, 2, 1] != θ0.expmix[2][:, :, 2, 1]
         @test θp.expmix[2][:, :, :, 2:3] == θ0.expmix[2][:, :, :, 2:3]

@@ -19,12 +19,13 @@
         model = RegimeHMM(
             regimes = frozen,
             RR = Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Exponential, Gamma),
-                copula = MultisiteGaussian(by = :regime, estimator = PairwiseRank())),
+                copula = MultisiteGaussian(by = :regime)),
             TX = Temperature(season = (μ = 2, ρ = 0, σ = 1)),
             TN = Difference(:TX, Gamma; season = 1),
             QQ = Variable(Normal; dynamics = AR1(), clip = 0.0),
             ETPP = Variable(Normal; dynamics = AR1(), clip = 0.0, copula = nothing))
-        swg = fit(model, wd; solver = LBFGS(), seed = 1, verbose = false)
+        alg = TwoStage(RR = (amount = MixtureEM(maxiter = 2000), dependence = PairwiseRank()))
+        swg = fit(model, wd, alg; solver = LBFGS(), seed = 1, verbose = false)
         s = SWGC.spec(swg)
         @test s isa RegimeHMM && keys(s.blocks) == (:RR, :TX, :TN, :QQ, :ETPP)
         @test s.blocks.RR.occurrence.memory == 2 && s.blocks.TX == model.blocks.TX
@@ -52,8 +53,10 @@
         @test by.TX ≈ -2 * swg[:TX].loglik + swg[:TX].dof * log(swg[:TX].nobs)
         @test SWGC.aic(swg; by = :TN) ≈ -2 * swg[:TN].loglik + 2 * swg[:TN].dof
 
-        # the fitted spec refits to the same parameters
-        swg2 = fit(s, wd; solver = LBFGS(), seed = 1, verbose = false)
+        # the fitted spec and algorithm refit to the same parameters
+        a = SWGC.fitalgorithm(swg)
+        @test a.blocks.RR.amount == MixtureEM(maxiter = 2000) && a.blocks.TN == MaximumLikelihood()
+        swg2 = fit(s, wd, a; solver = LBFGS(), seed = 1, verbose = false)
         @test swg2[:TX].μ == swg[:TX].μ && swg2[:RR].expmix === swg[:RR].expmix === nothing || swg2[:RR].mixtures == swg[:RR].mixtures
         @test swg2[:TN].shape == swg[:TN].shape && swg2[:QQ].copula.estimated == swg[:QQ].copula.estimated
         @test SWGC.fitinfo(swg2).likelihood == info.likelihood && SWGC.spec(swg2) == s
@@ -64,7 +67,7 @@
             dts; stations = [4])
         wd4 = merge(wd, extra)
         @test stations(wd4) == [1, 2, 3, 4]
-        swg4 = fit(s, wd4; solver = LBFGS(), seed = 1, verbose = false)
+        swg4 = fit(s, wd4, a; solver = LBFGS(), seed = 1, verbose = false)
         @test size(swg4[:TX].μ) == (2, 366, 4) && isapprox(swg4[:TX].μ[:, :, 1:3], swg[:TX].μ; rtol = 1e-6)
         @test isapprox(swg4[:TN].shape[:, :, 1:3], swg[:TN].shape; rtol = 1e-6)
         @test size(SWGC.correlation(swg4, :TX; regime = 1)) == (4, 4)

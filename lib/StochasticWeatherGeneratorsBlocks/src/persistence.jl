@@ -95,7 +95,8 @@ decode_field(x) = _decode(x)
 
 # spec types written field by field
 const _PLAIN_SPECS = Union{Occurrence,Mixture,Rain,Variable,Difference,MultisiteGaussian,MomentMatching,Regimes,
-    TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,Spatial}
+    TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,Spatial,BaumWelch,SpatialEM,OccurrenceFit,MixtureEM,
+    MaximumLikelihood,AR1Fit}
 
 function _encode_fields(x)
     names = fieldnames(typeof(x))
@@ -118,21 +119,6 @@ end
 SWGC.from_plain(::Type{T}, fields::NamedTuple, version::VersionNumber) where {T<:_PLAIN_SPECS} =
     _spec_from_fields(T, fields, version)
 
-# the fields added since a spec was first saved, with the values that give the behaviour of the files without them:
-# independent stations and one start for the regimes, no shrinkage and no pooling for the amounts
-SWGC.from_plain(::Type{Regimes}, fields::NamedTuple, version::VersionNumber) =
-    _spec_from_fields(Regimes, merge((emission = nothing, starts = 1), fields), version)
-SWGC.from_plain(::Type{Seasonal}, fields::NamedTuple, version::VersionNumber) =
-    _spec_from_fields(Seasonal, merge((shrinkage = 0.0, harmonic_shrinkage = (;)), fields), version)
-SWGC.from_plain(::Type{SeasonalProbability}, fields::NamedTuple, version::VersionNumber) =
-    _spec_from_fields(SeasonalProbability, merge((shrinkage = 0.0,), fields), version)
-SWGC.from_plain(::Type{Mixture}, fields::NamedTuple, version::VersionNumber) =
-    _spec_from_fields(Mixture, merge((pool = nothing,), fields), version)
-SWGC.from_plain(::Type{Spatial}, fields::NamedTuple, version::VersionNumber) =
-    _spec_from_fields(Spatial, merge((finish = nothing,), fields), version)
-SWGC.from_plain(::Type{Spliced}, fields::NamedTuple, version::VersionNumber) =
-    _spec_from_fields(Spliced, merge((pool = nothing,), fields), version)
-
 # ---------------------------------------------------------------- fitted parameters
 
 _hmm_plain(m) = m === nothing ? nothing : _encode(m)
@@ -150,7 +136,7 @@ SWGC.from_plain(::Type{FrozenRegimes}, f::NamedTuple, v::VersionNumber) = Frozen
 function SWGC.to_plain(R::FittedRegimes)
     return SWGC.to_plain(R, (source = R.source, hmm = _hmm_plain(R.hmm), K = R.K, path = R.path, pathdates = R.pathdates,
         fullpath = R.fullpath, fulldates = R.fulldates, loglikelihood = R.loglikelihood, dof = R.dof,
-        selection = R.selection, owns_occurrence = R.owns_occurrence, history = R.history))
+        owns_occurrence = R.owns_occurrence, history = R.history))
 end
 function SWGC.from_plain(::Type{FittedRegimes}, f::NamedTuple, v::VersionNumber)
     hmm = _hmm_unplain(f.hmm)
@@ -160,7 +146,7 @@ function SWGC.from_plain(::Type{FittedRegimes}, f::NamedTuple, v::VersionNumber)
     clim, freq = K == 1 || isempty(fulldates) ? (ones(K, 366) ./ K, fill(1.0 / K, K)) :
                  _climatology(fullpath, fulldates, K, 366)
     return FittedRegimes(f.source, hmm, K, A, Vector{Int}(f.path), Vector{Date}(f.pathdates), fullpath, fulldates, clim, freq,
-        f.loglikelihood, Int(f.dof), f.selection, f.owns_occurrence, f.history)
+        f.loglikelihood, Int(f.dof), f.owns_occurrence, f.history)
 end
 
 SWGC.to_plain(p::ProductParams) = SWGC.to_plain(p, (regimes = p.regimes, blocks = p.blocks, order = p.order,
@@ -298,16 +284,16 @@ function _register_types()
         register_family(D)
     end
     for T in (Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, Spatial, SplicedParams, Unsaved,
-            Seasons, NearestSites)
+            Seasons, NearestSites, SpatialEM, OccurrenceFit, MixtureEM, AR1Fit, Posterior)
         SWGC.register_type(T)
     end
     for T in (Occurrence, Mixture, Rain, Variable, Difference, MultisiteGaussian, Monthly, AR1, Unstructured,
-            PairwiseRank, PearsonResiduals, MomentMatching, NoRegimes, Regimes, FrozenRegimes, TwoStage, Viterbi, BIC,
+            PairwiseRank, PearsonResiduals, MomentMatching, NoRegimes, Regimes, FrozenRegimes, TwoStage, Viterbi,
             BaumWelch, ProductGenerator, ProductParams, FittedBlock, FittedRegimes, OccurrenceParams, RainParams,
             AR1Params, DifferenceParams, GaussianDependenceParams)
         SWGC.register_type(T)
     end
-    # the finish of `Spatial`
+    # the direct fit that ends a Chain of the regimes
     SWGC.register_type(SPSM.DirectLoglikelihood)
     SWGC.register_type(SPSM.FixedQMC)
     return nothing

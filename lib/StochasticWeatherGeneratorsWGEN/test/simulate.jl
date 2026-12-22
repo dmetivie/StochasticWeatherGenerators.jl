@@ -8,7 +8,7 @@ function manual_wgen(P, Ω; order = round(Int, log2(size(P, 3))), spec = WGEN(or
     occ = B.OccurrenceParams(nothing, P, quantile.(Normal(), P), cop, fill(0.4, D), false, false, true, 0.0, 0, 0)
     θ = B.RainParams(occ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
     fb = B.FittedBlock(B.product(spec).blocks.RR, θ, nothing, 0, 0)
-    R, _ = B.fit_regimes(B.NoRegimes(), wd, (;), nothing)
+    R, _ = B.fit_regimes(B.NoRegimes(), nothing, wd, (;), nothing)
     params = B.ProductParams(R, (RR = fb,), [:RR], order, nothing)
     return SWGC.FittedGenerator(spec, params, SWGC.FitInfo(wd; history = (;)))
 end

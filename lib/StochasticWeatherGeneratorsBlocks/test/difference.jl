@@ -2,11 +2,18 @@
     @testset "Difference" begin
         d = Difference(:TX)
         @test d.parent === :TX && d.marginal === Gamma && d.season == 1 && d.coupling === :raw
-        @test d.coupling_season == 1 && d.copula === nothing && d.additional_loss === nothing
+        @test d.coupling_season == 1 && d.copula === nothing
         @test Difference(:TX, Gamma; season = (α = 1, θ = 2), coupling_season = 3).coupling_season == 3
         @test Difference(:TX; season = (θ = 2, α = 1)) == Difference(:TX; season = (α = 1, θ = 2))
         @test B.inputs(d) == (:TX => :innovations,)
-        @test B.has_additional_loss(Difference(:TX; additional_loss = identity)) && !B.has_additional_loss(d)
+        @test B.default_estimator(d) == MaximumLikelihood()
+        @test !B.is_penalized(d, MaximumLikelihood()) && B.is_penalized(d, MaximumLikelihood(additional_loss = identity))
+        # a Difference uses the solver and the additional_loss of MaximumLikelihood only
+        @test B._resolve_estimator(d, MaximumLikelihood(solver = NelderMead()), "TN").solver isa NelderMead
+        @test_throws ArgumentError B._resolve_estimator(d, MaximumLikelihood(shrinkage = 0.5), "TN")
+        @test_throws ArgumentError B._resolve_estimator(d, MaximumLikelihood(maxiters = 10), "TN")
+        @test_throws ArgumentError B._resolve_estimator(d, (tail = MaximumLikelihood(),), "TN")
+        @test_throws ArgumentError B._resolve_estimator(d, MixtureEM(), "TN")
 
         @test_throws ArgumentError Difference(:TX; season = -1)
         @test_throws ArgumentError Difference(:TX; season = (α = 1,))

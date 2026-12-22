@@ -1,47 +1,36 @@
 # Occurrence: the wet/dry part of a Rain block, a seasonal Bernoulli chain of memory `memory` given the regimes.
 
 """
-    Occurrence(; memory = 1, season = 1, from = :regimes, copula = nothing, counting = :calendar, additional_loss = nothing)
+    Occurrence(; memory = 1, season = 1, copula = nothing)
 
 The occurrence part of a [`Rain`](@ref): wet days follow a Bernoulli chain on the previous `memory` days, with a
 trigonometric seasonal curve of degree `season` or monthly tables (`Monthly()`).
 
-`from = :regimes` reuses the regime emission when it covers these stations, `:data` always refits.
-`copula` and `counting` apply to `Monthly()` tables only.
+`copula`, a `MultisiteGaussian(by = :month)`, applies to `Monthly()` tables only. It is fitted by [`OccurrenceFit`](@ref).
 
 In the simulation, the previous days of the first day come from `past`; when `past` holds fewer than `memory` days, the
 earlier ones are drawn at the wet frequency of each station.
 """
-struct Occurrence{S,C,P} <: AbstractPart
+struct Occurrence{S,C} <: AbstractPart
     memory::Int
     season::S
-    from::Symbol
     copula::C
-    counting::Symbol
-    additional_loss::P
 end
 
-function Occurrence(; memory = 1, season = 1, from = :regimes, copula = nothing, counting = :calendar,
-        additional_loss = nothing)
+function Occurrence(; memory = 1, season = 1, copula = nothing)
     (memory isa Integer && !(memory isa Bool) && memory >= 0) ||
         throw(ArgumentError("memory must be an integer of at least 0, got $(repr(memory))"))
     season = _check_season(season, "Occurrence"; monthly = true)
-    from in (:regimes, :data) || throw(ArgumentError("from must be :regimes or :data, got $(repr(from))"))
-    counting in (:calendar, :legacy) ||
-        throw(ArgumentError("counting must be :calendar or :legacy, got $(repr(counting))"))
     if copula !== nothing
         copula isa MultisiteGaussian || throw(ArgumentError(
             "the occurrence copula must be a MultisiteGaussian or nothing, got a $(typeof(copula))"))
-        (season isa Monthly && copula.by === :month && copula.estimator isa MomentMatching && isempty(copula.independent)) ||
-            not_available("an Occurrence copula other than MultisiteGaussian(by = :month, estimator = MomentMatching()) " *
-                          "with season = Monthly()")
+        (season isa Monthly && copula.by === :month && isempty(copula.independent)) ||
+            not_available("an Occurrence copula other than MultisiteGaussian(by = :month) with season = Monthly()")
     end
-    season isa Monthly && additional_loss !== nothing && not_available("additional_loss with Monthly() tables")
-    return Occurrence(Int(memory), season, from, copula, counting, additional_loss)
+    return Occurrence(Int(memory), season, copula)
 end
 
 memory(o::Occurrence) = o.memory
-has_additional_loss(o::Occurrence) = o.additional_loss !== nothing
 
 """
     OccurrenceParams
@@ -87,13 +76,13 @@ function _occurrence_loglik(P::AbstractArray{<:Real,4}, Y::AbstractMatrix{Bool},
 end
 
 # the HMM of the regimes when it can serve as the occurrence model: (model, delegate) or `nothing`
-function _reusable_model(R, ctx::FitContext, occ::Occurrence)
+function _reusable_model(R, ctx::FitContext, occ::Occurrence, est::OccurrenceFit)
     (R === nothing || R.hmm === nothing) && return nothing
     src = R.source
     if src isa Regimes
         return R.owns_occurrence ? (R.hmm, !_is_trig_hmm(R.hmm)) : nothing
     elseif src isa FrozenRegimes
-        occ.from === :regimes || return nothing
+        est.from === :regimes || return nothing
         ids = String[string(s) for s in SWGC.stations(ctx.data)]
         src.stations === nothing && return nothing
         (length(src.stations) == length(ids) && Set(src.stations) == Set(ids)) || return nothing
@@ -121,7 +110,7 @@ end
 _noise_part(noise, key::Symbol) = noise === nothing ? nothing : get(noise, key, nothing)
 
 # fit of the occurrence part given the regimes in `ctx`; returns (parameters, days used as an index range)
-function _fit_occurrence(occ::Occurrence, ctx::FitContext)
+function _fit_occurrence(occ::Occurrence, est::OccurrenceFit, ctx::FitContext)
     name = ctx.name
     N, K, T, M = length(ctx.z), ctx.K, ctx.T, occ.memory
     Y = Matrix{Bool}(observations(ctx, name) .> 0)
@@ -130,10 +119,10 @@ function _fit_occurrence(occ::Occurrence, ctx::FitContext)
     Yf, zf, tf = Y[:, F], ctx.z[F], ctx.n2t[F]
     pwet = vec(mean(Yf; dims = 2))
     if occ.season isa Monthly
-        return _fit_occurrence_monthly(occ, ctx, Yf, Ypast, zf, tf, pwet), F
+        return _fit_occurrence_monthly(occ, est, ctx, Yf, Ypast, zf, tf, pwet), F
     end
-    reuse = occ.from === :regimes ? _reusable_model(ctx.regimes, ctx, occ) : nothing
-    if reuse === nothing && occ.from === :regimes && ctx.regimes !== nothing && ctx.regimes.source isa FrozenRegimes
+    reuse = est.from === :regimes ? _reusable_model(ctx.regimes, ctx, occ, est) : nothing
+    if reuse === nothing && est.from === :regimes && ctx.regimes !== nothing && ctx.regimes.source isa FrozenRegimes
         ctx.verbose && @info "The occurrence of $name is refitted given the regimes: the regime HMM does not cover " *
                              "these stations, memory and season"
     end
@@ -147,14 +136,14 @@ function _fit_occurrence(occ::Occurrence, ctx::FitContext)
     Rsea = ctx.regimes !== nothing && ctx.regimes.source isa Regimes ? ctx.regimes.source.season : 1
     m0 = _new_hmm(K, D, T; memory = M, season = (A = Rsea, B = occ.season))
     model = _fit_hmm_given(m0, Yf, zf, K; n2t = tf, past = (; Y = Ypast), solver = _solver(ctx),
-        additional_loss = occ.additional_loss)
+        additional_loss = est.additional_loss)
     absent = [k for k in 1:K if count(==(k), zf) < 2]
     if !isempty(absent)
         @warn "Occurrence of $name: regime(s) $(join(absent, ", ")) have fewer than 2 days in the window; " *
               "the occurrence of all regimes is used for them"
         pooled = _fit_hmm_given(_new_hmm(1, D, T; memory = M, season = (A = Rsea, B = occ.season)), Yf,
             ones(Int, length(zf)), 1; n2t = tf, past = (; Y = Ypast), solver = _solver(ctx),
-            additional_loss = occ.additional_loss)
+            additional_loss = est.additional_loss)
         c = _hmm_coefs(model)
         Bc = copy(c.B)
         for k in absent
@@ -230,13 +219,13 @@ function _initial_lags!(rng::AbstractRNG, O::Matrix{Bool}, M::Int, pm, pwet::Abs
 end
 
 # monthly tables (WP-W) and, with a copula, the latent Gaussian correlations by month
-function _fit_occurrence_monthly(occ::Occurrence, ctx::FitContext, Yf, Ypast, zf, tf, pwet)
+function _fit_occurrence_monthly(occ::Occurrence, est::OccurrenceFit, ctx::FitContext, Yf, Ypast, zf, tf, pwet)
     K = ctx.K
-    P, total = _fit_monthly_table(Yf, Ypast, zf, K, tf, occ.memory, occ.counting)
+    P, total = _fit_monthly_table(Yf, Ypast, zf, K, tf, occ.memory, est.counting)
     cop = thresholds = nothing
     if occ.copula !== nothing
-        Ω = fit_dependence(occ.copula, _estimator(occ.copula, MomentMatching()), Yf, P, month_of_index.(tf), occ.memory;
-            rng = ctx.rng)
+        Ω = fit_dependence(occ.copula, something(est.dependence, MomentMatching()), Yf, P, month_of_index.(tf),
+            occ.memory; rng = ctx.rng)
         cop = GaussianDependenceParams(:month, Ω, ())
         thresholds = quantile.(Normal(), P)
     end

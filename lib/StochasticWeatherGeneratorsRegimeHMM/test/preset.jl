@@ -30,7 +30,6 @@ B.dependence_objective(::FakeField) = :composite
         @test a.preset === :legacy
 
         @test RegimeHMM(K = 3).regimes == Regimes(K = 3)
-        @test RegimeHMM(K = 2:5).regimes == Regimes(K = 2:5)
         @test RegimeHMM(regimes = NoRegimes()).regimes == NoRegimes()
         @test RegimeHMM(regimes = Regimes(K = 2, season = 2)).regimes.season == 2
 
@@ -94,7 +93,6 @@ B.dependence_objective(::FakeField) = :composite
         c = RegimeHMM(base; regimes = NoRegimes())
         @test c.regimes == NoRegimes() && c.blocks == base.blocks
         @test_throws ArgumentError RegimeHMM(base; K = 2, regimes = NoRegimes())
-        @test RegimeHMM(base; K = 2:4).regimes == Regimes(K = 2:4)
 
         # blocks merge by name: replaced in place, new ones appended
         c = RegimeHMM(base; TX = Temperature(season = 2), TN = Difference(:TX))
@@ -264,16 +262,6 @@ B.dependence_objective(::FakeField) = :composite
         err = try SWGC.resolve(RegimeHMM(K = 3), toy_data(:RR, :R2; kinds = (R2 = :rain,))) catch e e end
         @test err isa ArgumentError && occursin("exactly one Rain", err.msg)
         @test_throws ArgumentError SWGC.resolve(RegimeHMM(regimes = Regimes(ref_station = 3)), wd)
-        # a K range cannot be combined with an additional loss
-        loss(phi, θ, p) = 0.0
-        a = RegimeHMM(regimes = Regimes(K = 2:3, additional_loss = loss))
-        err = try SWGC.resolve(a, wd) catch e e end
-        @test err isa ArgumentError && occursin("additional_loss", err.msg) && occursin("BIC", err.msg)
-        @test SWGC.resolve(RegimeHMM(regimes = Regimes(K = 2, additional_loss = loss)), wd) isa RegimeHMM
-        if isdefined(SPSM, :RidgePenalty)
-            a = RegimeHMM(regimes = Regimes(K = 2:3, additional_loss = SPSM.RidgePenalty(1.0)))
-            @test_throws ArgumentError SWGC.resolve(a, wd)
-        end
         # the default Occurrence copula needs one regime, so a rain copula by regime resolves with K regimes
         r = SWGC.resolve(RegimeHMM(K = 3), wd)
         @test r.blocks.RR == Rain()
@@ -291,7 +279,7 @@ B.dependence_objective(::FakeField) = :composite
         # a K range with frozen regimes is a mistake
         @test_throws ArgumentError RegimeHMM(K = 2:3, regimes = frozen)
         @test_throws ArgumentError RegimeHMM(a; K = 2:3, regimes = frozen)
-        @test RegimeHMM(a; K = 2:3).regimes == Regimes(K = 2:3)
+        @test RegimeHMM(a; K = 3).regimes == Regimes(K = 3)
         # the frozen regimes of a copy are the same object
         @test RegimeHMM(a; RR = Rain()).regimes === frozen
     end
@@ -300,7 +288,6 @@ B.dependence_objective(::FakeField) = :composite
         @test repr(RegimeHMM()) == "RegimeHMM()"
         @test sprint(show, MIME"text/plain"(), RegimeHMM()) == "RegimeHMM()  # blocks chosen from your columns at fit time"
         @test repr(RegimeHMM(K = 3)) == "RegimeHMM(regimes = Regimes(K = 3))"
-        @test repr(RegimeHMM(K = 2:5)) == "RegimeHMM(regimes = Regimes(K = 2:5))"
         @test repr(RegimeHMM(regimes = NoRegimes())) == "RegimeHMM(regimes = NoRegimes())"
         @test repr(RegimeHMM(kinds = (WIND = :positive,))) == "RegimeHMM(kinds = (WIND = :positive,))"
         @test repr(RegimeHMM(RR = Rain(), others = :ignore)) == "RegimeHMM(regimes = Regimes(), others = :ignore, RR = Rain())"
@@ -317,10 +304,10 @@ B.dependence_objective(::FakeField) = :composite
 
     @testset "show round trip" begin
         wd = toy_data(:RR, :TX, :TN, :QQ, :ETPP)
-        specs = Any[RegimeHMM(), RegimeHMM(K = 3), RegimeHMM(K = 2:5), RegimeHMM(regimes = NoRegimes()),
-            RegimeHMM(regimes = Regimes(K = 3, season = 2, em = (maxiter = 100, tol = 1e-4, robust = false))),
+        specs = Any[RegimeHMM(), RegimeHMM(K = 3), RegimeHMM(regimes = NoRegimes()),
+            RegimeHMM(regimes = Regimes(K = 3, season = 2, order_by = :none, ref_station = 2)),
             RegimeHMM(kinds = (WIND = :positive, X = :custom)), RegimeHMM(RR = Rain(), TX = Temperature(), others = :ignore),
-            RegimeHMM(K = 2, RR = Rain(occurrence = Occurrence(memory = 2, from = :data), amount = Mixture(Gamma, 3)),
+            RegimeHMM(K = 2, RR = Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 3)),
                 TX = Temperature(season = 2), TN = Difference(:TX; season = 2), QQ = Variable(Normal; clip = 0.0, season = 3)),
             RegimeHMM(RR = Rain(amount = nothing, copula = nothing), TX = Temperature(copula = nothing)),
             RegimeHMM(RegimeHMM(K = 3, RR = Rain()); TX = Temperature(), K = 4),
@@ -344,7 +331,7 @@ B.dependence_objective(::FakeField) = :composite
 
     @testset "persistence of the spec" begin
         wd = toy_data(:RR, :TX, :TN)
-        specs = Any[RegimeHMM(), RegimeHMM(K = 2:5, kinds = (WIND = :positive,)),
+        specs = Any[RegimeHMM(), RegimeHMM(K = 5, kinds = (WIND = :positive,)),
             RegimeHMM(regimes = NoRegimes(), RR = Rain(), TX = Temperature(season = 2), others = :ignore),
             RegimeHMM(K = 3, RR = Rain(amount = Mixture(Exponential, Gamma)), TN = Difference(:TX)),
             SWGC.resolve(RegimeHMM(K = 3), wd)]
@@ -363,10 +350,10 @@ B.dependence_objective(::FakeField) = :composite
         back = SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(a))))
         @test back isa RegimeHMM && back.blocks == a.blocks
         @test back.regimes.path == frozen.path && back.regimes.dates == frozen.dates
-        # a user additional_loss function cannot be written, before anything is
+        # an algorithm with a user additional_loss function cannot be written, before anything is
         loss(phi, θ, p) = 0.0
-        @test_throws ArgumentError SWGC.to_plain(RegimeHMM(regimes = Regimes(additional_loss = loss)))
-        @test_throws ArgumentError SWGC.to_plain(RegimeHMM(TX = Temperature(additional_loss = loss)))
+        @test_throws ArgumentError SWGC.to_plain(TwoStage(regimes = BaumWelch(additional_loss = loss)))
+        @test_throws ArgumentError SWGC.to_plain(TwoStage(TX = (dynamics = AR1Fit(additional_loss = loss),)))
         # a saved file that lacks a field
         tree = SWGC.to_plain(RegimeHMM(RR = Rain()))
         delete!(tree["fields"], "preset")

@@ -50,6 +50,8 @@ const EXPECTED_EXPORTS = Set([
     :ProductGenerator, :expand, :curve,
     :Spliced, :Seasonal, :SeasonalProbability, :LogitLeastSquares, :MaximumLikelihood, :CurveTarget, :EGPD, :Spatial,
     :NearestSites,
+    # estimators
+    :BaumWelch, :SpatialEM, :Viterbi, :OccurrenceFit, :MixtureEM, :AR1Fit,
     # classes
     :RegimeHMM, :WGEN,
     # data
@@ -58,7 +60,7 @@ const EXPECTED_EXPORTS = Set([
     :Normal, :Gamma, :Exponential, :Weibull, :LogNormal, :Uniform,
     # penalties
     :RidgePenalty, :DifferencePenalty, :CurvePenalty,
-    # the finish of Spatial
+    # the direct fit that ends a Chain of the regimes
     :DirectLoglikelihood,
     # plots
     :errorline, :errorline!, :errorscatter, :errorscatter!, :errorlinehist, :errorlinehist!,

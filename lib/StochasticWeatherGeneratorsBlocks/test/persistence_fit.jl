@@ -11,13 +11,18 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
     spec = ProductGenerator(frozen; RR = Rain(), TX = Temperature(), TN = Difference(:TX))
     g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 7, verbose = false)
     # the same generator with learned regimes
-    gl = SWGC.fit(ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
-        RR = Rain(amount = nothing, copula = nothing)), wd; solver = LBFGS(), seed = 1, verbose = false)
+    gl = SWGC.fit(ProductGenerator(Regimes(K = 2); RR = Rain(amount = nothing, copula = nothing)), wd,
+        TwoStage(regimes = BaumWelch(init = hmm, maxiter = 8, tol = 1e-3, robust = true)); solver = LBFGS(), seed = 1,
+        verbose = false)
     prm = SWGC.params(g)
     @test prm.order == [:RR, :TX, :TN] && SWGC.nregimes(g) == 2
-    # the default algorithm, given or not, gives the same fit
-    gl0 = SWGC.fit(SWGC.spec(gl), wd, SWGC.default_algorithm(SWGC.spec(gl)); solver = LBFGS(), seed = 1, verbose = false)
-    @test SWGC.fitalgorithm(gl0) == SWGC.fitalgorithm(gl) == TwoStage()
+    # the resolved algorithm has every default filled in, and refits to the same generator
+    @test SWGC.fitalgorithm(g) == TwoStage(RR = (occurrence = OccurrenceFit(), amount = MixtureEM(), dependence = PairwiseRank()),
+        TX = (dynamics = AR1Fit(), dependence = PearsonResiduals()), TN = MaximumLikelihood())
+    @test SWGC.fitalgorithm(gl) == TwoStage(regimes = BaumWelch(init = hmm, maxiter = 8),
+        RR = (occurrence = OccurrenceFit(), amount = nothing, dependence = nothing))
+    gl0 = SWGC.fit(SWGC.spec(gl), wd, SWGC.fitalgorithm(gl); solver = LBFGS(), seed = 1, verbose = false)
+    @test SWGC.fitalgorithm(gl0) == SWGC.fitalgorithm(gl)
     @test SWGC.fitinfo(gl0).likelihood == SWGC.fitinfo(gl).likelihood && SWGC.decode(gl0).regime == SWGC.decode(gl).regime
     @test SWGC.transitions(gl0) == SWGC.transitions(gl)
     @test SWGC.simulated_variables(g) == [:RR, :TX, :TN]
@@ -115,6 +120,7 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         g2 = SWGC.load_generator(IOBuffer(saved))
         p2 = SWGC.params(g2)
         @test SWGC.spec(g2) == SWGC.spec(g) && SWGC.nregimes(g2) == 2 && p2.training === nothing
+        @test SWGC.fitalgorithm(g2) == SWGC.fitalgorithm(g)
         @test p2.order == prm.order && p2.maxmemory == prm.maxmemory && SWGC.fitinfo(g2).likelihood == SWGC.fitinfo(g).likelihood
         @test SWGC.loglikelihood(g2) == SWGC.loglikelihood(g) && SWGC.dof(g2) == SWGC.dof(g) && SWGC.fitinfo(g2).seed == 7
         @test p2.regimes.path == prm.regimes.path && p2.regimes.A == prm.regimes.A && p2.regimes.clim == prm.regimes.clim

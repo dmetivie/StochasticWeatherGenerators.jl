@@ -12,7 +12,7 @@ struct _PdryDep <: B.AbstractDependence end
 const _SEEN = Ref{Any}(nothing)
 B.amount_dependence(::_PdryDep) = true
 B.needs_pdry(::_PdryDep) = true
-B.fit_amount_dependence(::_PdryDep, ctx, a) = (data = a, ctx = ctx)
+B.fit_amount_dependence(::_PdryDep, est, ctx, a) = (data = a, ctx = ctx)
 function B.simulate_amount_levels!(rng, U, ::_PdryDep, θ, s)
     _SEEN[] = s
     for n in axes(U, 2), i in axes(U, 1)
@@ -47,7 +47,7 @@ end
         @test B.dependence_objective(nothing) === :conditional && B.dependence_objective(MultisiteGaussian()) === :conditional
         @test B.dependence_capabilities(nothing) == (;) && B.dependence_capabilities(MultisiteGaussian()) == (;)
         @test B.check_amount_dependence(MultisiteGaussian(), Rain(), nothing) === nothing
-        err = try B.fit_amount_dependence(_FlatDep(), nothing, nothing) catch e e end
+        err = try B.fit_amount_dependence(_FlatDep(), nothing, nothing, nothing) catch e e end
         @test err isa ArgumentError && occursin("_FlatDep", err.msg)
         err = try B.simulate_amount_levels!(Random.Xoshiro(1), zeros(1, 1), _FlatDep(), nothing, nothing) catch e e end
         @test err isa ArgumentError && occursin("_FlatDep", err.msg)
@@ -63,7 +63,9 @@ end
         @test r.copula isa _FlatDep
         @test_throws ArgumentError Rain(copula = _NoDep())
         @test_throws ArgumentError Rain(copula = LogitLeastSquares())
-        @test_throws ArgumentError Rain(copula = MultisiteGaussian(estimator = PearsonResiduals()))
+        @test_throws ArgumentError B._resolve_estimator(Rain(), (dependence = PearsonResiduals(),), "RR")
+        # a user dependence without a default estimator is fitted with `nothing`
+        @test B._resolve_estimator(r, nothing, "RR").dependence === nothing
         # the objective and the capabilities of the block come from its dependence
         @test B.likelihood_objective(Rain()) === :conditional && B.likelihood_objective(r) === :conditional
         @test SWGC.capabilities(Rain()) == (;)
@@ -116,7 +118,7 @@ end
         wd, z = fd.wd, fd.z
         N = length(z)
         for M in (1, 2)
-            b = Rain(occurrence = Occurrence(memory = M, from = :data), copula = _PdryDep())
+            b = Rain(occurrence = Occurrence(memory = M), copula = _PdryDep())
             ctx = B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS())
             θ = B.fit_block(b, ctx)
             a = θ.copula.data
@@ -135,7 +137,7 @@ end
         # the first days are the lags when there is no past, and the past gives the lags otherwise
         past = (RR = Float64.(wd[:RR][:, 1:2]),)
         wd2 = WeatherData((RR = Matrix{Float64}(wd[:RR][:, 3:end]),), dates(wd)[3:end]; stations = stations(wd))
-        b2 = Rain(occurrence = Occurrence(memory = 2, from = :data), copula = _PdryDep())
+        b2 = Rain(occurrence = Occurrence(memory = 2), copula = _PdryDep())
         θ2 = B.fit_block(b2, B.FitContext(wd2; name = :RR, z = z[3:end], K = 2, past, solver = LBFGS()))
         a2 = θ2.copula.data
         @test a2.days == 1:(N-2) && !any(isnan, a2.pdry)
@@ -145,7 +147,7 @@ end
             @test a2.pdry[s, n] == 1 - P2[z[n+2], s, h, a2.n2t[n]]
         end
         # monthly tables are indexed by the month
-        bm = Rain(occurrence = Occurrence(season = Monthly(), from = :data), copula = _PdryDep())
+        bm = Rain(occurrence = Occurrence(season = Monthly()), copula = _PdryDep())
         ctx1 = B.FitContext(wd; name = :RR, z = ones(Int, N), K = 1, solver = LBFGS())
         θm = B.fit_block(bm, ctx1)
         am = θm.copula.data
@@ -159,7 +161,7 @@ end
     @testset "the simulation computes the dry probabilities and gives them to its dependence" begin
         fd = fixture_data()
         wd, z = fd.wd, fd.z
-        b = Rain(occurrence = Occurrence(memory = 2, from = :data), copula = _PdryDep())
+        b = Rain(occurrence = Occurrence(memory = 2), copula = _PdryDep())
         θ = B.fit_block(b, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()))
         dts = Date(2007, 1, 1):Day(1):Date(2007, 3, 31)
         L = length(dts)
@@ -185,15 +187,15 @@ end
         end
         @test all(out.values.RR[.!O] .== 0)
         # a block without a dependence that needs them leaves them out
-        @test !haskey(B.simulate_block_noise(Rain(occurrence = Occurrence(memory = 2, from = :data)), B.fit_block(
-            Rain(occurrence = Occurrence(memory = 2, from = :data)), B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()));
+        @test !haskey(B.simulate_block_noise(Rain(occurrence = Occurrence(memory = 2)), B.fit_block(
+            Rain(occurrence = Occurrence(memory = 2)), B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()));
             dates = dts, z = zs, past, name = :RR).derived, :pdry)
     end
 
     @testset "a Bool occurrence is the occurrence" begin
         fd = fixture_data()
         wd, z = fd.wd, fd.z
-        b = Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(independent = :last))
+        b = Rain(copula = MultisiteGaussian(independent = :last))
         θ = B.fit_block(b, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()))
         dts = Date(2007, 1, 2):Day(1):Date(2007, 2, 20)
         L = length(dts)

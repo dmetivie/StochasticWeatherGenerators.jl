@@ -2,7 +2,7 @@
     w = WGEN()
     @testset "defaults" begin
         @test w.order == 1 && w.season == Monthly() && w.amount === nothing && w.counting === :calendar
-        @test w.copula == MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 2000))
+        @test w.copula == MultisiteGaussian(by = :month)
         @test WGEN(order = 4) == WGEN(order = 4) && WGEN(order = 4) != WGEN(order = 3)
         @test hash(WGEN(order = 4)) == hash(WGEN(order = 4)) && hash(WGEN(order = 4)) != hash(WGEN(order = 3))
         @test WGEN(copula = nothing) != WGEN()
@@ -14,8 +14,7 @@
         @test repr(WGEN(order = 4)) == "WGEN(order = 4)"
         @test repr(WGEN(order = 2, counting = :legacy)) == "WGEN(order = 2, counting = :legacy)"
         specs = [WGEN(), WGEN(order = 4), WGEN(copula = nothing), WGEN(counting = :legacy, order = 3),
-            WGEN(amount = Mixture(Exponential, 2)), WGEN(amount = Mixture(Gamma, 2; season = 2), order = 2),
-            WGEN(copula = MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 100, maxiter = 20)))]
+            WGEN(amount = Mixture(Exponential, 2)), WGEN(amount = Mixture(Gamma, 2; season = 2), order = 2)]
         m = Module(:ShowRoundTrip)
         Core.eval(m, :(using StochasticWeatherGeneratorsBlocks, StochasticWeatherGeneratorsWGEN, Distributions))
         for s in specs
@@ -35,10 +34,11 @@
         @test_throws ArgumentError WGEN(amount = 1.0)
         @test_throws ArgumentError WGEN(copula = 3)
         @test_throws ArgumentError WGEN(copula = MultisiteGaussian())                         # by = :regime
-        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :pooled, estimator = MomentMatching()))
-        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :month, estimator = PairwiseRank()))
-        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :month))              # no estimator
-        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :month, estimator = MomentMatching(), independent = (1,)))
+        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :pooled))
+        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :month, independent = (1,)))
+        # the estimator of the copula belongs to the algorithm
+        @test_throws ArgumentError fit(WGEN(), rr_data(), TwoStage(RR = (occurrence = OccurrenceFit(from = :data,
+            dependence = PairwiseRank()),)))
         @test_throws ArgumentError WGEN(counting = :other)
         @test_throws ArgumentError WGEN(counting = "calendar")
         # the positional constructor validates as well
@@ -46,13 +46,15 @@
     end
 
     @testset "lowering to the product engine" begin
-        copula = MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 2000))
+        copula = MultisiteGaussian(by = :month)
         for (spec, memory, counting, amount) in ((WGEN(order = 4), 4, :calendar, nothing),
             (WGEN(order = 2, counting = :legacy), 2, :legacy, nothing),
             (WGEN(amount = Mixture(Exponential, 2)), 1, :calendar, Mixture(Exponential, 2)))
             expected = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(memory = memory, season = Monthly(),
-                    from = :data, copula = copula, counting = counting), amount = amount, copula = nothing))
+                    copula = copula), amount = amount, copula = nothing))
             @test B.product(spec) == expected
+            @test SWGC.default_algorithm(spec) == TwoStage(RR = (occurrence = OccurrenceFit(from = :data, counting = counting,
+                dependence = MomentMatching(nsim = 2000)),))
             @test expand(spec) == expected
             @test Core.eval(Module(:Lower), quote
                 using StochasticWeatherGeneratorsBlocks, Distributions
@@ -63,12 +65,13 @@
         @test p.blocks.RR.occurrence.copula === nothing && p.regimes isa NoRegimes
         @test B.memory(p.blocks.RR) == 1
         @test B.outputs(p.blocks.RR, :RR) == (:RO,)
+        @test SWGC.default_algorithm(WGEN(copula = nothing)) == TwoStage(RR = (occurrence = OccurrenceFit(from = :data),))
         @test B.outputs(B.product(WGEN(amount = Mixture(Exponential, 2))).blocks.RR, :RR) == (:RR,)
     end
 
     @testset "traits" begin
         @test SWGC.requested_variables(w) == [:RR]
-        @test !B.reports_likelihood(w) && SWGC.default_algorithm(w) == B.TwoStage()
+        @test !B.reports_likelihood(w) && SWGC.default_algorithm(w) isa B.TwoStage
         @test !SWGC.capabilities(w).regimes
         @test SWGC.regime_source(w) isa NoRegimes
         @test w isa B.AbstractProductClass && w isa SWGC.AbstractGenerator
@@ -76,8 +79,7 @@
 
     @testset "spec round trip through JSON" begin
         for s in (WGEN(), WGEN(order = 4, counting = :legacy), WGEN(copula = nothing),
-            WGEN(amount = Mixture(Exponential, 2), order = 3),
-            WGEN(copula = MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 100))))
+            WGEN(amount = Mixture(Exponential, 2), order = 3))
             back = SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(s))))
             @test back == s && typeof(back) == typeof(s)
         end

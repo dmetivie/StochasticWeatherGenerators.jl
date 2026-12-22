@@ -77,14 +77,13 @@ end
 
 function _with_independent(dep::MultisiteGaussian, K)
     dep.independent === :last || return dep
-    return MultisiteGaussian(dep.by, dep.structure, dep.estimator, _last_group(K))
+    return MultisiteGaussian(dep.by, dep.structure, _last_group(K))
 end
 _with_independent(dep, K) = dep
 _with_independent(::Nothing, K) = nothing
 _with_independent(b::AbstractBlock, K) = b
 _with_independent(b::Rain, K) = Rain(b.occurrence, b.amount, _with_independent(b.copula, K))
-_with_independent(b::Variable, K) =
-    Variable(b.marginal, b.dynamics, b.season, _with_independent(b.copula, K), b.clip, b.additional_loss)
+_with_independent(b::Variable, K) = Variable(b.marginal, b.dynamics, b.season, _with_independent(b.copula, K), b.clip)
 
 """
     _resolve_product(p::ProductGenerator, data)
@@ -123,15 +122,11 @@ function _resolve_product(p::ProductGenerator, data)
                     "Regimes(emission = Spatial()) with Occurrence(season = Monthly())")
             end
         end
-        if K === nothing && p.regimes.additional_loss !== nothing
-            throw(ArgumentError("a range of K is selected by BIC, which is not available with " *
-                                "Regimes(additional_loss = …); give one K"))
-        end
     end
     for name in rains
         occ = p.blocks[name].occurrence
         occ.copula === nothing || K == 1 ||
-            not_available("the Occurrence copula of block $name with regimes (K = $(something(K, "a range")))")
+            not_available("the Occurrence copula of block $name with regimes (K = $K)")
     end
     for name in rains
         b = p.blocks[name]

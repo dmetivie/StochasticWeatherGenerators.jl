@@ -184,7 +184,7 @@
 
     @testset "MomentMatching" begin
         mm = MomentMatching(nsim = 4000)
-        dep = MultisiteGaussian(by = :month, estimator = mm)
+        dep = MultisiteGaussian(by = :month)
 
         @testset "correlation of counts" begin
             a, b = rand(Xoshiro(2), Bool, 500), rand(Xoshiro(3), Bool, 500)
@@ -290,9 +290,9 @@
             Ω = fit2(rand(Xoshiro(8), Bool, 5, 480), fill(0.4, 1, 5, 2, 12), months)
             @test all(C -> size(C) == (5, 5) && issymmetric(C) && isposdef(C) && all(diag(C) .== 1), Ω)
             # input checks
-            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :pooled, estimator = mm), mm, Yr, P1, months, 1;
+            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :pooled), mm, Yr, P1, months, 1;
                 rng = Xoshiro(1))
-            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :month, estimator = mm, independent = (1,)), mm, Yr, P1,
+            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :month, independent = (1,)), mm, Yr, P1,
                 months, 1; rng = Xoshiro(1))
             @test_throws ArgumentError B.fit_dependence(dep, mm, Yr, P1, months, 1; rng = Xoshiro(1), weights = ones(480))
             @test_throws DimensionMismatch fit2(Yr, P1, months, 2)

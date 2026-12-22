@@ -8,145 +8,63 @@ The regime source of a generator without regimes (one regime).
 struct NoRegimes <: SWGC.AbstractRegimeSource end
 
 """
-    BIC()
-
-The criterion that selects the number of regimes among a range of `K`.
-"""
-struct BIC end
-
-"""
-    ICL()
-
-Reserved: the integrated completed likelihood criterion.
-"""
-struct ICL end
-
-"""
-    BaumWelch()
-
-The estimator of the regime HMM by the Baum-Welch algorithm.
-"""
-struct BaumWelch end
-
-"""
-    Viterbi()
-
-Decode the regimes by the most likely path.
-"""
-struct Viterbi end
-
-"""
-    Posterior()
-
-Reserved: decode the regimes by their posterior probabilities.
-"""
-struct Posterior end
-
-"""
-    TwoStage(; decode = Viterbi())
+    TwoStage(; regimes = nothing, decode = Viterbi(), blocks...)
 
 The algorithm of the product generators: it fits the regimes first, decodes their path, then fits each block given
 the path.
+
+`regimes` is the estimator of the regimes ([`BaumWelch`](@ref), [`SpatialEM`](@ref) or a `Chain` of them), and each
+block is given by name, as in `RR = (amount = MixtureEM(maxiter = 100),)`: an estimator or a NamedTuple of the
+estimators of its parts (`occurrence`, `amount` and `dependence` for a `Rain`; `tail` and `weight` for a `Spliced`
+amount; `dynamics` and `dependence` for a `Variable`). What is not given takes its default when the fit starts.
 """
-struct TwoStage{D} <: SWGC.AbstractFitAlgorithm
+struct TwoStage{R,D,B<:NamedTuple} <: SWGC.AbstractFitAlgorithm
+    regimes::R
     decode::D
+    blocks::B
 end
-function TwoStage(; decode = Viterbi())
+function TwoStage(; regimes = nothing, decode = Viterbi(), blocks...)
     decode isa Posterior && not_available("TwoStage(decode = Posterior())")
     decode isa Viterbi || throw(ArgumentError("decode must be Viterbi(), got $(repr(decode))"))
-    return TwoStage(decode)
+    return TwoStage(regimes, decode, NamedTuple(blocks))
 end
 
 # ---------------------------------------------------------------- learned regimes
 
 """
-    Regimes(; K = 4, season = 1, init = SliceEM(...), em = (...), order_by = :wetness, criterion = BIC(),
-            estimator = BaumWelch(), ref_station = 1, additional_loss = nothing, emission = nothing, starts = 1)
+    Regimes(; K = 4, season = 1, order_by = :wetness, ref_station = 1, emission = nothing)
     Regimes(hmm, path; stations = nothing)
     Regimes(frozen::FrozenRegimes)
     Regimes(g::FittedGenerator)
 
-Regime source learned from the rain occurrence by a periodic HMM with `K` regimes, or a range of `K` selected by `criterion`.
+Regime source learned from the rain occurrence by a periodic HMM with `K` regimes, whose transitions have
+trigonometric degree `season`.
 
-`Regimes(hmm, path)` freezes the SmoothPeriodicStatsModels HMM `hmm` and its regime path (a table with a date and a
-`z` column, or `(dates, z)`); `Regimes(g)` freezes the regimes of a fitted generator.
-`init` is a `SliceEM`, a `SmoothARPeriodicHMM` or, with `emission = Spatial()`, a `SmoothARPeriodicHMMSpatial`, with
-the sizes and seasons of the fit; `em`
-holds `maxiter`, `tol` and `robust`. `emission = nothing` makes the stations independent given the regime, and a
-[`Spatial`](@ref) ties them by a latent Gaussian field. With `starts > 1` and a `SliceEM` init, the HMM with independent
-stations is fitted from `starts` random starts and the one of largest loglikelihood is kept.
+`emission = nothing` makes the stations independent given the regime, and a [`Spatial`](@ref) ties them by a latent
+Gaussian field. The regimes are sorted from the wettest (`order_by = :wetness`), and `ref_station` is the station that
+orders the starts of the fit. `Regimes(hmm, path)` freezes the SmoothPeriodicStatsModels HMM `hmm` and its regime path
+(a table with a date and a `z` column, or `(dates, z)`); `Regimes(g)` freezes the regimes of a fitted generator.
 """
-struct Regimes{KT,I,E,P,S} <: SWGC.AbstractRegimeSource
-    K::KT
+struct Regimes{S} <: SWGC.AbstractRegimeSource
+    K::Int
     season::Int
-    init::I
-    em::E
     order_by::Symbol
-    criterion::Any
-    estimator::Any
     ref_station::Int
-    additional_loss::P
     emission::S
-    starts::Int
 end
 
-Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss) =
-    Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss, nothing, 1)
-Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss, emission) =
-    Regimes(K, season, init, em, order_by, criterion, estimator, ref_station, additional_loss, emission, 1)
-
-const _EM_DEFAULT = (maxiter = 10_000, tol = 1e-3, robust = true)
-
-function _check_K(K)
-    if K isa Integer && !(K isa Bool)
-        K >= 2 || throw(ArgumentError("K must be at least 2 (use NoRegimes() for one regime), got $K"))
-        return Int(K)
-    elseif K isa AbstractUnitRange{<:Integer}
-        (!isempty(K) && first(K) >= 2) ||
-            throw(ArgumentError("a range of K must be non-empty and start at 2 or more, got $K"))
-        return Int(first(K)):Int(last(K))
-    end
-    throw(ArgumentError("K must be an integer of at least 2 or a range such as 2:6, got $(repr(K))"))
-end
-
-function _check_em(em, default = _EM_DEFAULT)
-    em isa NamedTuple || throw(ArgumentError("em must be a NamedTuple such as $(default), got $(repr(em))"))
-    for k in keys(em)
-        k in keys(default) || throw(ArgumentError("unknown em option $k; the options are maxiter, tol and robust"))
-    end
-    e = merge(default, em)
-    (e.maxiter isa Integer && e.maxiter >= 1) || throw(ArgumentError("em.maxiter must be a positive integer, got $(repr(e.maxiter))"))
-    (e.tol isa Real && e.tol > 0) || throw(ArgumentError("em.tol must be positive, got $(repr(e.tol))"))
-    e.robust isa Bool || throw(ArgumentError("em.robust must be true or false, got $(repr(e.robust))"))
-    return (maxiter = Int(e.maxiter), tol = Float64(e.tol), robust = e.robust)
-end
-
-function Regimes(; K = 4, season = 1, init = _default_init(), em = _EM_DEFAULT, order_by = :wetness,
-        criterion = BIC(), estimator = BaumWelch(), ref_station = 1, additional_loss = nothing, emission = nothing,
-        starts = 1)
-    K = _check_K(K)
+function Regimes(; K = 4, season = 1, order_by = :wetness, ref_station = 1, emission = nothing)
+    (K isa Integer && !(K isa Bool)) || throw(ArgumentError(
+        "K must be an integer of at least 2, got $(repr(K)); compare several K by fitting each one"))
+    K >= 2 || throw(ArgumentError("K must be at least 2 (use NoRegimes() for one regime), got $K"))
     season = _check_season(season, "Regimes")
     (emission === nothing || emission isa Spatial) || throw(ArgumentError(
         "emission must be nothing or Spatial(…), got a $(typeof(emission))"))
-    emission isa Spatial && !(K isa Integer) && not_available("Regimes(K = $K, emission = Spatial()): a range of K")
-    (_is_sliceem(init) || init isa SPSM.SmoothARPeriodicHMM || init isa SPSM.SmoothARPeriodicHMMSpatial) ||
-        throw(ArgumentError(
-            "init must be a SliceEM, a SmoothARPeriodicHMM or a SmoothARPeriodicHMMSpatial, got a $(typeof(init))"))
-    init isa SPSM.SmoothARPeriodicHMMSpatial && !(emission isa Spatial) && throw(ArgumentError(
-        "a SmoothARPeriodicHMMSpatial init needs `emission = Spatial()`"))
     order_by in (:wetness, :none) ||
         throw(ArgumentError("order_by must be :wetness or :none, got $(repr(order_by))"))
-    criterion isa ICL && not_available("Regimes(criterion = ICL())")
-    criterion isa BIC || throw(ArgumentError("criterion must be BIC(), got $(repr(criterion))"))
-    estimator isa BaumWelch || not_available("Regimes(estimator = $(repr(estimator)))")
     (ref_station isa Integer && ref_station >= 1) ||
         throw(ArgumentError("ref_station must be a station index of at least 1, got $(repr(ref_station))"))
-    (starts isa Integer && !(starts isa Bool) && starts >= 1) ||
-        throw(ArgumentError("starts must be an integer of at least 1, got $(repr(starts))"))
-    starts > 1 && !_is_sliceem(init) && throw(ArgumentError(
-        "starts = $starts needs a SliceEM init: a given $(nameof(typeof(init))) is a single start"))
-    return Regimes(K, season, init, _check_em(em), order_by, criterion, estimator, Int(ref_station), additional_loss,
-        emission, Int(starts))
+    return Regimes(Int(K), season, order_by, Int(ref_station), emission)
 end
 
 # ---------------------------------------------------------------- frozen regimes
@@ -232,7 +150,7 @@ function Regimes(g::SWGC.FittedGenerator)
     return FrozenRegimes(R.hmm, R.fullpath, R.fulldates, String[string(x) for x in SWGC.stations(g)], coords, nothing, false)
 end
 
-# number of regimes of a source: an Int, or `nothing` for a range of candidates
+# number of regimes of a source
 _nregimes(::NoRegimes) = 1
-_nregimes(r::Regimes) = r.K isa Integer ? r.K : nothing
+_nregimes(r::Regimes) = r.K
 _nregimes(f::FrozenRegimes) = _hmm_K(f.hmm)

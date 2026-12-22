@@ -104,12 +104,12 @@
         t = [SWGC.period_index(SWGC.Leap366(), d) for d in dates(wd)]
         hmm = SPSM.SmoothARPeriodicHMM(2, 3, 366; memory = 1, season = (A = 1, B = 1))
         frozen = Regimes(hmm, (DATE = collect(dates(wd)), z = z); stations = ["1", "2", "3"])
-        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 0, init = (κ = 1.0, σ = 5.0, ξ = 0.8),
-            solver = NelderMead(), maxiters = 60); at = 1.0)
-        mixture = Mixture(Exponential, 2; em = (maxiter = 30, tol = 1e-3, robust = true))
-        for amount in (margins, mixture)
-            g = SWGC.fit(ProductGenerator(frozen; RR = Rain(occurrence = Occurrence(from = :data), amount = amount)), wd;
-                seed = 1, solver = LBFGS(), verbose = false)
+        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 0); at = 1.0)
+        tailfit = (tail = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 60),)
+        alg(amount) = TwoStage(RR = (occurrence = OccurrenceFit(from = :data), amount))
+        for (amount, est) in ((margins, tailfit), (Mixture(Exponential, 2), MixtureEM(maxiter = 30, tol = 1e-3, robust = true)))
+            g = SWGC.fit(ProductGenerator(frozen; RR = Rain(amount = amount)), wd, alg(est); seed = 1, solver = LBFGS(),
+                verbose = false)
             fb = g[:RR]
             dts, U = B.pit(g, :RR)
             @test dts == collect(dates(wd)) && size(U) == (3, N)
@@ -127,8 +127,8 @@
             end
         end
         # without regimes, with the stations of the data in another order, with ties broken
-        g1 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data), amount = margins)), wd;
-            seed = 1, solver = LBFGS(), verbose = false)
+        g1 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = margins)), wd, alg(tailfit); seed = 1, solver = LBFGS(),
+            verbose = false)
         _, U1 = B.pit(g1, :RR)
         @test all(isnan(U1[s, n]) == (RR[s, n] == 0) for s in 1:3, n in 1:N)
         rev = WeatherData((RR = RR[end:-1:1, :],), dates(wd); stations = reverse(stations(wd)))

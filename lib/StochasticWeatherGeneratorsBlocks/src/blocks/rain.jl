@@ -8,6 +8,8 @@ The block of a rain variable: wet/dry [`Occurrence`](@ref), wet-day amounts from
 
 The `copula` is a [`MultisiteGaussian`](@ref) or any dependence `x` of the amounts with `amount_dependence(x) == true`.
 With `amount = nothing` the block simulates the occurrence only, as the variable `:RO`, and `copula` is not used.
+Its estimator is the NamedTuple `(occurrence = OccurrenceFit(…), amount = …, dependence = …)` of the estimators of its
+parts.
 """
 struct Rain{O<:Occurrence,A,C} <: AbstractBlock
     occurrence::O
@@ -16,7 +18,7 @@ struct Rain{O<:Occurrence,A,C} <: AbstractBlock
 end
 
 function Rain(; occurrence = Occurrence(), amount = Mixture(Exponential, 2),
-        copula = MultisiteGaussian(by = :regime, estimator = PairwiseRank(), independent = :last))
+        copula = MultisiteGaussian(by = :regime, independent = :last))
     occurrence isa Occurrence || throw(ArgumentError("occurrence must be an Occurrence, got a $(typeof(occurrence))"))
     amount isa Seasonal && not_available(
         "a Seasonal as the amount of a Rain block; wrap it as Spliced(body, Seasonal(…); at = …)")
@@ -25,8 +27,6 @@ function Rain(; occurrence = Occurrence(), amount = Mixture(Exponential, 2),
     if copula !== nothing
         amount_dependence(copula) || throw(ArgumentError(
             "copula must be a MultisiteGaussian, a dependence of the amounts or nothing, got a $(typeof(copula))"))
-        copula isa MultisiteGaussian && !(copula.estimator === nothing || copula.estimator isa PairwiseRank) &&
-            not_available("a Rain copula with the estimator $(nameof(typeof(copula.estimator)))")
     end
     return Rain(occurrence, amount, copula)
 end
@@ -36,9 +36,25 @@ memory(r::Rain) = r.occurrence.memory
 likelihood_objective(r::Rain) = dependence_objective(r.copula) === :composite ? :composite : :conditional
 SWGC.capabilities(r::Rain) = dependence_capabilities(r.copula)
 derived_quantities(::Rain) = (:occurrence, :pdry)   # :pdry is reserved
-has_additional_loss(r::Rain) =
-    has_additional_loss(r.occurrence) || (r.amount !== nothing && has_additional_loss(r.amount))
-is_penalized(r::Rain) = is_penalized(r.occurrence) || (r.amount !== nothing && is_penalized(r.amount))
+is_penalized(r::Rain, est) = is_penalized(est) || (r.amount !== nothing && _pooled(r.amount))
+
+_pooled(m) = false
+
+default_estimator(r::Rain) = (occurrence = default_estimator(r.occurrence),
+    amount = r.amount === nothing ? nothing : default_estimator(r.amount),
+    dependence = r.amount === nothing || r.copula === nothing ? nothing : _amount_dependence_estimator(r.copula))
+default_estimator(::Occurrence) = OccurrenceFit()
+default_estimator(::Mixture) = MixtureEM()
+default_estimator(::Seasonal) = MaximumLikelihood()
+default_estimator(::SeasonalProbability) = MaximumLikelihood()
+default_estimator(m::Spliced) = (tail = default_estimator(m.tail), weight = default_estimator(m.weight))
+
+# the default estimator of a dependence of the amounts: PairwiseRank for the Gaussian one, else its own
+_amount_dependence_estimator(dep::MultisiteGaussian) = PairwiseRank()
+_amount_dependence_estimator(dep) = default_estimator(dep)
+
+accepts_estimator(::SeasonalProbability, est) = est isa MaximumLikelihood || est isa LogitLeastSquares
+accepts_estimator(::MultisiteGaussian, est) = est isa AbstractDependenceEstimator
 
 """
     RainParams
@@ -75,16 +91,18 @@ function _gaussian_params(cop::MultisiteGaussian, mats, K)
 end
 
 function fit_block(b::Rain, ctx::FitContext)
-    occ, F = _fit_occurrence(b.occurrence, ctx)
+    est = something(ctx.estimator, default_estimator(b))
+    occ, F = _fit_occurrence(b.occurrence, est.occurrence, ctx)
     if b.amount === nothing
         return RainParams(occ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
     end
     RR = observations(ctx, ctx.name)
-    amounts, ll, nobs, dof, npooled = _fit_amounts(b.amount, ctx, RR, F)
+    amounts, ll, nobs, dof, npooled = _fit_amounts(b.amount, est.amount, ctx, RR, F)
     expmix, mixtures = b.amount isa Mixture ? _mixture_caches(amounts, b.amount.families, ctx.T) : (nothing, nothing)
     cop = nothing
     if b.copula !== nothing
-        cop = fit_amount_dependence(b.copula, ctx, _amount_fit_data(b, ctx, RR, F, occ, amounts, expmix, mixtures))
+        cop = fit_amount_dependence(b.copula, est.dependence, ctx,
+            _amount_fit_data(b, ctx, RR, F, occ, amounts, expmix, mixtures))
     end
     return RainParams(occ, amounts, expmix, mixtures, cop, ll, nobs, dof, npooled)
 end

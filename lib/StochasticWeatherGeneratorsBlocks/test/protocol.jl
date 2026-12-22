@@ -11,10 +11,10 @@ struct BareBlock <: B.AbstractBlock end
         @test B.inputs(b) == ()
         @test B.memory(b) == 0
         @test B.scope(b) isa B.StateScope
-        @test B.likelihood_objective(b) === :conditional && !B.is_penalized(b)
+        @test B.likelihood_objective(b) === :conditional && !B.is_penalized(b, nothing)
         @test SWGC.capabilities(b) == (;)
         @test B.derived_quantities(b) == (:innovations,)
-        @test !B.has_additional_loss(b)
+        @test B.default_estimator(b) === nothing && B.accepts_estimator(b, nothing) && !B.accepts_estimator(b, MixtureEM())
         @test B.innovations(b, nothing, (TX = zeros(1, 2),), nothing) === nothing
         @test SWGC.loglikelihood(b, nothing) === nothing
         @test SWGC.nobs(b, nothing) == 0
@@ -38,6 +38,10 @@ struct BareBlock <: B.AbstractBlock end
         @test B.memory(Temperature()) == 1 && B.memory(Difference(:TX)) == 0
         @test B.inputs(Difference(:TX)) == (:TX => :innovations,)
         @test B.derived_quantities(Rain()) == (:occurrence, :pdry)
+        @test B.default_estimator(Rain()) == (occurrence = OccurrenceFit(), amount = MixtureEM(), dependence = PairwiseRank())
+        @test B.default_estimator(Rain(amount = nothing, copula = nothing)).amount === nothing
+        @test B.default_estimator(Temperature()) == (dynamics = AR1Fit(), dependence = PearsonResiduals())
+        @test B.default_estimator(Difference(:TX)) == MaximumLikelihood()
     end
 
     @testset "FitContext" begin
@@ -50,9 +54,9 @@ struct BareBlock <: B.AbstractBlock end
         X = B.observations(ctx, :RR)
         @test X isa Matrix{Float64} && size(X) == (3, N)
         @test B.past_observations(ctx, :RR, 1) === nothing
-        @test ctx.rng isa Random.AbstractRNG && ctx.additional_loss === nothing && !ctx.verbose
+        @test ctx.rng isa Random.AbstractRNG && ctx.estimator === nothing && !ctx.verbose
         @test B.FitContext(wd; name = :RR).K == 1
-        @test B.FitContext(wd; name = :RR, additional_loss = identity).additional_loss === identity
+        @test B.FitContext(wd; name = :RR, estimator = (amount = MixtureEM(),)).estimator == (amount = MixtureEM(),)
 
         @test_throws DimensionMismatch B.FitContext(wd; name = :RR, z = ones(Int, 5))
         @test_throws ArgumentError B.FitContext(wd; name = :RR, z, K = 1)

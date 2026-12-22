@@ -8,42 +8,41 @@ The dynamics of a [`Variable`](@ref): a seasonal AR(1), `y[n] = μ + ρ y[n-1] +
 struct AR1 end
 
 """
-    Variable(marginal; dynamics = AR1(), season = 1, copula = MultisiteGaussian(...), clip = nothing, additional_loss = nothing)
+    Variable(marginal; dynamics = AR1(), season = 1, copula = MultisiteGaussian(...), clip = nothing)
     Temperature(; kw...)
 
 The block of a continuous variable with a Normal `marginal` and seasonal AR(1) `dynamics` whose parameters have
 trigonometric degree `season`, an Int or a NamedTuple `(μ, ρ, σ)` of degrees.
 
 `clip = c` returns `max(y, c)`; the recursion stays unclipped. `Temperature(; kw...)` is `Variable(Normal; kw...)`.
+Its estimator is the NamedTuple `(dynamics = AR1Fit(…), dependence = PearsonResiduals())`.
 """
-struct Variable{F,D,S,C,X,P} <: AbstractBlock
+struct Variable{F,D,S,C,X} <: AbstractBlock
     marginal::Type{F}
     dynamics::D
     season::S
     copula::C
     clip::X
-    additional_loss::P
 end
 
-function Variable(marginal::Type; dynamics = AR1(), season = 1,
-        copula = MultisiteGaussian(by = :regime, estimator = PearsonResiduals()), clip = nothing, additional_loss = nothing)
+function Variable(marginal::Type; dynamics = AR1(), season = 1, copula = MultisiteGaussian(by = :regime),
+        clip = nothing)
     marginal === Normal || not_available("Variable($(nameof(marginal)))")
     dynamics isa AR1 || not_available("Variable(dynamics = $(repr(dynamics)))")
     season = _check_season(season, "Variable"; names = (:μ, :ρ, :σ))
     if copula !== nothing
         copula isa MultisiteGaussian ||
             throw(ArgumentError("copula must be a MultisiteGaussian or nothing, got a $(typeof(copula))"))
-        copula.estimator === nothing || copula.estimator isa PearsonResiduals ||
-            not_available("a Variable copula with the estimator $(nameof(typeof(copula.estimator)))")
     end
     clip === nothing || clip isa Real || not_available("Variable(clip = $(repr(clip)))")
-    return Variable(marginal, dynamics, season, copula, clip === nothing ? nothing : Float64(clip), additional_loss)
+    return Variable(marginal, dynamics, season, copula, clip === nothing ? nothing : Float64(clip))
 end
 
 Temperature(; kw...) = Variable(Normal; kw...)
 
 memory(::Variable) = 1
-has_additional_loss(v::Variable) = v.additional_loss !== nothing
+default_estimator(v::Variable) =
+    (dynamics = AR1Fit(), dependence = v.copula === nothing ? nothing : PearsonResiduals())
 
 """
     AR1Params
@@ -90,6 +89,7 @@ function _ar1_residuals(μ, ρ, σ, X::AbstractMatrix, y0, z, n2t)
 end
 
 function fit_block(b::Variable, ctx::FitContext)
+    est = something(ctx.estimator, default_estimator(b))
     name = ctx.name
     X = observations(ctx, name)
     D, N = size(X)
@@ -107,13 +107,13 @@ function fit_block(b::Variable, ctx::FitContext)
         init = _ar1_init(y, ctx.n2t, deg, T)
         m0 = _ar1_model(spec, T, K, init)
         past = pm === nothing ? nothing : (; Y = [pm[s, 1]])
-        m = _fit_ar1(m0, y, ctx.z, K; n2t = ctx.n2t, past, solver, additional_loss = b.additional_loss)
+        m = _fit_ar1(m0, y, ctx.z, K; n2t = ctx.n2t, past, solver, additional_loss = est.dynamics.additional_loss)
         absent = [k for k in 1:K if count(==(k), ctx.z) < 2]
         if !isempty(absent)
             @warn "Variable $name: regime(s) $(join(absent, ", ")) have fewer than 2 days at station " *
                   "$(SWGC.stations(ctx.data)[s]); the fit of all regimes is used for them"
             pooled = _fit_ar1(_ar1_model(spec, T, 1, init), y, ones(Int, N), 1; n2t = ctx.n2t, past, solver,
-                additional_loss = b.additional_loss)
+                additional_loss = est.dynamics.additional_loss)
             for k in absent, p in (:μ, :ρ, :σ)
                 getproperty(_coef(m), p)[:, k] .= getproperty(_coef(pooled), p)[:, 1]
             end
@@ -128,9 +128,8 @@ function fit_block(b::Variable, ctx::FitContext)
          0.5 * log(2π) * count(mask)
     cop = nothing
     if b.copula !== nothing
-        est = _estimator(b.copula, PearsonResiduals())
         groups = _dependence_groups(b.copula.by, ctx.z, ctx.n2t, K)
-        cop = _gaussian_params(b.copula, fit_dependence(b.copula, est, ε, mask, groups; rng = ctx.rng), K)
+        cop = _gaussian_params(b.copula, fit_dependence(b.copula, est.dependence, ε, mask, groups; rng = ctx.rng), K)
     end
     return AR1Params(models, μ, ρ, σ, inits, cop, b.clip, ll, count(mask), dof)
 end

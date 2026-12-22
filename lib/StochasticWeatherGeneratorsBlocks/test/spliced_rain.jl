@@ -5,11 +5,16 @@
     wd, z = fd.wd, fd.z
     T = 366
     N = length(z)
-    tail = Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
+    tail = Seasonal(EGPD; season = 1)
+    te = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
         additional_loss = CurveTarget(:κ))
     margins = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)
-    b = Rain(occurrence = Occurrence(from = :data), amount = margins)
-    ctx = B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS())
+    b = Rain(amount = margins)
+    # the context of a fit of `rb` whose amounts take the estimator `amount`, the occurrence refitted on the data
+    rain_ctx(rb, amount; data = wd, zz = z) = B.FitContext(data; name = :RR, z = zz, K = 2, solver = LBFGS(),
+        estimator = B._resolve_estimator(rb, (occurrence = OccurrenceFit(from = :data), amount), "RR"))
+    fit_rain(rb, amount; kw...) = B.fit_block(rb, rain_ctx(rb, amount; kw...))
+    ctx = rain_ctx(b, (tail = te,))
     θ = B.fit_block(b, ctx)
     fb = B.FittedBlock(b, θ, 0.0, 0, 0)
     RR = Matrix{Float64}(wd[:RR])
@@ -33,7 +38,8 @@
             w0 = B._fit_weight(MaximumLikelihood(), RR[s, all_idx], n2t[all_idx], T, 1; at = 1.0)
             @test sp.weight[k, s, :] == B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = w0)
             above = r .> 1.0
-            c, _ = B._fit_tail(tail, r[above] .- 1.0, t[above], B._init_coefficients(tail), T; maxiters = 120, solver = LBFGS())
+            c, _ = B._fit_tail(tail, te, r[above] .- 1.0, t[above], B._init_coefficients(tail, te), T; maxiters = 120,
+                solver = LBFGS())
             @test sp.tailcoef[k, s, :] == c
             @test vec(SPSM.column(sp.tails[k, s].family.spec, SPSM.coef(sp.tails[k, s]), 1)) == c
         end
@@ -51,7 +57,8 @@
         @test θ.amount_loglik ≈ ll rtol = 1e-12
         @test SWGC.loglikelihood(b, θ) == θ.occurrence.loglik + θ.amount_loglik
         @test B.nparams(b, θ) == θ.occurrence.dof + θ.amount_dof
-        @test B.has_additional_loss(b) && B.is_penalized(b) && B.likelihood_objective(b) === :conditional
+        @test B.is_penalized(b, ctx.estimator) && !B.is_penalized(b, B.default_estimator(b)) &&
+              B.likelihood_objective(b) === :conditional
     end
 
     @testset "simulation draws the quantile of the law" begin
@@ -80,49 +87,45 @@
     end
 
     @testset "pooled starts" begin
-        pt = Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
+        pt = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
             pooled_maxiters = 80, additional_loss = CurveTarget(:κ))
-        bp = Rain(occurrence = Occurrence(from = :data), amount = Spliced(Uniform(0.1, 1.0), pt; at = 1.0))
-        sp = B.fit_block(bp, ctx).amounts
+        sp = fit_rain(b, (tail = pt,)).amounts
         @test sp.pooled isa Matrix{Float64} && size(sp.pooled) == (3, 9)
         for s in 1:3
             idx = [n for n in F if RR[s, n] >= 0.1]
             r, t = RR[s, idx], n2t[idx]
             above = r .> 1.0
-            c, _ = B._fit_tail(pt, r[above] .- 1.0, t[above], B._init_coefficients(pt), T; maxiters = 80, solver = LBFGS())
+            c, _ = B._fit_tail(tail, pt, r[above] .- 1.0, t[above], B._init_coefficients(tail, pt), T; maxiters = 80,
+                solver = LBFGS())
             @test sp.pooled[s, :] == c
             # a cell starts from the pooled fit of its station
             cidx = [n for n in F if z[n] == 1 && RR[s, n] >= 0.1]
             rc, tc = RR[s, cidx], n2t[cidx]
             ab = rc .> 1.0
-            c1, _ = B._fit_tail(pt, rc[ab] .- 1.0, tc[ab], c, T; maxiters = 120, solver = LBFGS())
+            c1, _ = B._fit_tail(tail, pt, rc[ab] .- 1.0, tc[ab], c, T; maxiters = 120, solver = LBFGS())
             @test sp.tailcoef[1, s, :] == c1
         end
     end
 
     @testset "estimators of the probability" begin
-        bm = Rain(occurrence = Occurrence(from = :data), amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0,
-            weight = SeasonalProbability(season = 2, estimator = MaximumLikelihood())), copula = nothing)
-        θm = B.fit_block(bm, ctx)
+        bm = Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, weight = SeasonalProbability(season = 2)), copula = nothing)
+        θm = fit_rain(bm, (tail = te, weight = MaximumLikelihood()))
         @test size(θm.amounts.weight) == (2, 3, 5) && θm.amount_dof == 2 * 3 * (5 + 9)
         idx = [n for n in F if z[n] == 2 && RR[2, n] >= 0.1]
         # Newton's method from another start ends at the same maximum
         @test θm.amounts.weight[2, 2, :] ≈ B._fit_weight(MaximumLikelihood(), RR[2, idx], n2t[idx], T, 2; at = 1.0) rtol = 1e-9
         # least squares, and the estimator of the probability does not change the tail
-        bl = Rain(occurrence = Occurrence(from = :data), amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0,
-            weight = SeasonalProbability(season = 2, estimator = LogitLeastSquares())), copula = nothing)
-        θl = B.fit_block(bl, ctx)
+        θl = fit_rain(bm, (tail = te, weight = LogitLeastSquares()))
         @test θl.amounts.weight[2, 2, :] == B._fit_weight(LogitLeastSquares(), RR[2, idx], n2t[idx], T, 2; at = 1.0)
         @test θl.amounts.tailcoef == θm.amounts.tailcoef && θl.amounts.weight != θm.amounts.weight
     end
 
     @testset "shrinkage toward the pooled fits" begin
         λ, λξ, λp = 2.0, 5.0, 3.0
-        ps = Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
+        ps = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
             pooled_maxiters = 80, shrinkage = λ, harmonic_shrinkage = (ξ = λξ,), additional_loss = CurveTarget(:κ))
-        bs = Rain(occurrence = Occurrence(from = :data), copula = nothing,
-            amount = Spliced(Uniform(0.1, 1.0), ps; at = 1.0, weight = SeasonalProbability(season = 1, shrinkage = λp)))
-        sp = B.fit_block(bs, ctx).amounts
+        bs = Rain(amount = margins, copula = nothing)
+        sp = fit_rain(bs, (tail = ps, weight = MaximumLikelihood(shrinkage = λp))).amounts
         w = [fill(λ, 7); fill(λ + λξ, 2)]
         for s in 1:3
             all_idx = [n for n in F if RR[s, n] >= 0.1]
@@ -132,7 +135,7 @@
                 r, t = RR[s, idx], n2t[idx]
                 @test sp.weight[k, s, :] == B._fit_weight(MaximumLikelihood(), r, t, T, 1; at = 1.0, reference = w0, shrinkage = λp)
                 ab = r .> 1.0
-                c, _ = B._fit_tail(ps, r[ab] .- 1.0, t[ab], sp.pooled[s, :], T; maxiters = 120, solver = LBFGS(),
+                c, _ = B._fit_tail(tail, ps, r[ab] .- 1.0, t[ab], sp.pooled[s, :], T; maxiters = 120, solver = LBFGS(),
                     shrink = B._Shrinkage(w, sp.pooled[s, :]))
                 @test sp.tailcoef[k, s, :] == c
                 # the same as the paper code's `fit_egpd`, with its weights
@@ -142,11 +145,8 @@
             end
         end
         # a large weight keeps each regime at the fit of its station
-        big = Rain(occurrence = Occurrence(from = :data), copula = nothing,
-            amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8),
-                solver = NelderMead(), maxiters = 120, pooled_maxiters = 80, shrinkage = 1e6, additional_loss = CurveTarget(:κ));
-                at = 1.0, weight = SeasonalProbability(season = 1, shrinkage = 1e9)))
-        sb = B.fit_block(big, ctx).amounts
+        sb = fit_rain(bs, (tail = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
+            pooled_maxiters = 80, shrinkage = 1e6, additional_loss = CurveTarget(:κ)), weight = MaximumLikelihood(shrinkage = 1e9))).amounts
         for s in 1:3, k in 1:2
             @test maximum(abs, sb.tailcoef[k, s, :] .- sb.pooled[s, :]) < 1e-2
             @test sb.weight[k, s, :] ≈ sb.weight[3 - k, s, :] atol = 1e-5
@@ -154,7 +154,7 @@
     end
 
     @testset "a regime without days copies the fit of the station (D10)" begin
-        ctx0 = B.FitContext(wd; name = :RR, z = ones(Int, N), K = 2, solver = LBFGS())
+        ctx0 = rain_ctx(b, (tail = te,); zz = ones(Int, N))
         θ0 = @test_logs (:warn, r"regime\(s\) 2 have fewer than 2 days") (:warn, r"regime 2 has 0 wet day") match_mode = :any B.fit_block(b, ctx0)
         sp = θ0.amounts
         @test sp.fallback == [(2, 1), (2, 2), (2, 3)]
@@ -169,14 +169,13 @@
         @test sp.laws[2, 10, 1].tail == sp.laws[1, 10, 1].tail
         @test θ0.amount_nobs == count(RR[:, F] .>= 0.1)
         # with pooled starts the cell takes the pooled fit
-        bp = Rain(occurrence = Occurrence(from = :data), amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1,
-            init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 60, pooled_maxiters = 60); at = 1.0))
-        θp = @test_logs (:warn, r"regime") match_mode = :any B.fit_block(bp, ctx0)
+        θp = @test_logs (:warn, r"regime") match_mode = :any fit_rain(b, (tail = MaximumLikelihood(
+            init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 60, pooled_maxiters = 60),); zz = ones(Int, N))
         @test all(θp.amounts.tailcoef[2, s, :] == θp.amounts.pooled[s, :] for s in 1:3)
     end
 
     @testset "cells with a few excesses, and amounts below the body" begin
-        bn = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = nothing)
+        bn = Rain(amount = margins, copula = nothing)
         # station 1 has no amount above `at` in regime 2, and one in regime 1
         M = copy(RR)
         for n in 1:N
@@ -187,8 +186,8 @@
             M[1, n] = min(M[1, n], 0.9)
         end
         wd2 = WeatherData((RR = M,), dates(wd); stations = stations(wd))
-        θ2 = B.fit_block(bn, B.FitContext(wd2; name = :RR, z, K = 2, solver = LBFGS()))
-        init = B._init_coefficients(tail)
+        θ2 = fit_rain(bn, (tail = te,); data = wd2)
+        init = B._init_coefficients(tail, te)
         @test θ2.amounts.tailcoef[2, 1, :] == init                                          # no excess: the start is kept
         @test θ2.amounts.tailcoef[1, 1, :] != init && all(isfinite, θ2.amounts.tailcoef)   # one excess: fitted
         @test all(isfinite, θ2.amounts.p) && isfinite(θ2.amount_loglik)
@@ -196,21 +195,22 @@
         M3 = copy(RR)
         M3[2, [5, 50, 500]] .= 0.05
         wd3 = WeatherData((RR = M3,), dates(wd); stations = stations(wd))
-        θ3 = @test_logs (:warn, r"3 positive amount\(s\) below 0\.1") match_mode = :any B.fit_block(bn,
-            B.FitContext(wd3; name = :RR, z, K = 2, solver = LBFGS()))
+        θ3 = @test_logs (:warn, r"3 positive amount\(s\) below 0\.1") match_mode = :any fit_rain(bn,
+            (tail = te,); data = wd3)
         @test θ3.amount_nobs == count(M3[:, F] .>= 0.1)
         # a station with a single wet day cannot be fitted
         M4 = copy(RR)
         M4[3, :] .= 0.0
         M4[3, 100] = 3.0
         wd4 = WeatherData((RR = M4,), dates(wd); stations = stations(wd))
-        err = try B.fit_block(bn, B.FitContext(wd4; name = :RR, z, K = 2, solver = LBFGS())) catch e e end
+        err = try fit_rain(bn, (tail = te,); data = wd4) catch e e end
         @test err isa ArgumentError && occursin("too few", err.msg)
     end
 
     @testset "through the engine" begin
-        spec = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data), amount = margins))
-        g = SWGC.fit(spec, wd; seed = 1, solver = LBFGS(), verbose = false)
+        spec = ProductGenerator(NoRegimes(); RR = Rain(amount = margins))
+        alg(amount) = TwoStage(RR = (occurrence = OccurrenceFit(from = :data), amount))
+        g = SWGC.fit(spec, wd, alg((tail = te,)); seed = 1, solver = LBFGS(), verbose = false)
         @test SWGC.fitinfo(g).likelihood.RR.penalized && g[:RR].θ.amounts isa B.SplicedParams
         # a fit with an additional loss has no information criterion
         @test_throws ArgumentError SWGC.bic(g)
@@ -220,9 +220,8 @@
         @test size(R) == (3, 181, 3) && all(isfinite, R) && all(x -> x == 0 || x >= 0.1, R)
         @test SWGC.simulate(g, days; nsim = 3, seed = 4)[:RR] == R
         # the same fit without the loss has one
-        g2 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data),
-            amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; solver = NelderMead(), maxiters = 60); at = 1.0))), wd;
-            seed = 1, solver = LBFGS(), verbose = false)
+        g2 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0))), wd,
+            alg((tail = MaximumLikelihood(solver = NelderMead(), maxiters = 60),)); seed = 1, solver = LBFGS(), verbose = false)
         @test isfinite(SWGC.bic(g2))
         # the curves of a spliced amount are not read out by the mixture parameters
         @test_throws ArgumentError curve(g, :RR, :α; station = 1)
