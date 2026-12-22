@@ -17,14 +17,14 @@ end
 # a dependence of the amounts whose likelihood is composite, as the one of a spatial field fitted by pairs
 struct FakeField <: B.AbstractDependence end
 B.amount_dependence(::FakeField) = true
-B.dependence_likelihood_kind(::FakeField) = :composite
+B.dependence_objective(::FakeField) = :composite
 
 @testset "preset" begin
     @testset "construction" begin
         a = RegimeHMM()
         @test a.regimes == Regimes(K = 4)
         @test a.blocks == (;)
-        @test a.estimation == TwoStage()
+        @test SWGC.default_algorithm(a) == TwoStage()
         @test a.kinds == (;)
         @test a.others === :auto
         @test a.preset === :legacy
@@ -58,7 +58,7 @@ B.dependence_likelihood_kind(::FakeField) = :composite
         # wrong types
         @test_throws ArgumentError RegimeHMM(regimes = 4)
         @test_throws ArgumentError RegimeHMM(regimes = Rain())
-        @test_throws ArgumentError RegimeHMM(estimation = :twostage)
+        @test_throws ArgumentError RegimeHMM(estimation = TwoStage())
         @test_throws ArgumentError RegimeHMM(RR = Normal)
         @test_throws ArgumentError RegimeHMM(TX = 3)
         @test_throws ArgumentError RegimeHMM(foo = 1)
@@ -106,7 +106,6 @@ B.dependence_likelihood_kind(::FakeField) = :composite
 
         @test RegimeHMM(base; others = :ignore).others === :ignore
         @test RegimeHMM(base; kinds = (V = :continuous,)).kinds == (V = :continuous,)
-        @test RegimeHMM(base; estimation = TwoStage()).estimation == TwoStage()
         @test_throws ArgumentError RegimeHMM(base; preset = :modern)
         @test RegimeHMM(RegimeHMM(); K = 3) == RegimeHMM(K = 3)
         @test_throws ArgumentError RegimeHMM(RegimeHMM(); others = :ignore)
@@ -115,15 +114,7 @@ B.dependence_likelihood_kind(::FakeField) = :composite
 
     @testset "class hooks" begin
         a = RegimeHMM(K = 3, RR = Rain(), TX = Temperature(), kinds = (W = :positive,))
-        @test SWGC.likelihood_kind(a) === :plugin
-        @test SWGC.likelihood_kind(RegimeHMM) === :plugin
-        # the kind of an instance is as weak as its blocks and its regimes
-        @test SWGC.likelihood_kind(RegimeHMM(regimes = Regimes(K = 2), RR = Rain(copula = FakeField()))) === :composite
-        @test SWGC.likelihood_kind(RegimeHMM(regimes = NoRegimes(), RR = Rain(copula = FakeField()))) === :composite
-        @test SWGC.likelihood_kind(RegimeHMM(regimes = Regimes(K = 2, emission = Spatial()), RR = Rain())) === :mc_noisy
-        @test SWGC.likelihood_kind(RegimeHMM(regimes = NoRegimes(), RR = Rain())) === :plugin
-        @test SWGC.likelihood_kind(RegimeHMM(regimes = NoRegimes())) === :plugin
-        @test SWGC.likelihood_kind(RegimeHMM(K = 2, RR = Rain(copula = nothing), TX = Temperature())) === :plugin
+        @test B.reports_likelihood(a) && B.likelihood_objective(Rain(copula = FakeField())) === :composite
         @test SWGC.declared_kinds(a) == (W = :positive,)
         @test SWGC.declared_kinds(RegimeHMM()) == (;)
         @test SWGC.timestep(a) == Day(1)
@@ -134,7 +125,7 @@ B.dependence_likelihood_kind(::FakeField) = :composite
 
         @test B.product(a) == ProductGenerator(Regimes(K = 3); RR = Rain(), TX = Temperature())
         @test expand(a) == B.product(a)
-        @test B.product(RegimeHMM(regimes = NoRegimes(), estimation = TwoStage())) == ProductGenerator(NoRegimes())
+        @test B.product(RegimeHMM(regimes = NoRegimes())) == ProductGenerator(NoRegimes())
 
         r = B.with_regimes(a, Regimes(K = 2))
         @test r isa RegimeHMM && r.regimes == Regimes(K = 2) && r.blocks == a.blocks && r.kinds == a.kinds

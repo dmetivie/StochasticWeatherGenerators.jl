@@ -62,6 +62,7 @@ function Spliced(body::ContinuousUnivariateDistribution, tail; at::Real, weight 
 end
 
 has_additional_loss(m::Spliced) = has_additional_loss(m.tail)
+is_penalized(m::Spliced) = is_penalized(m.tail) || (m.weight !== nothing && is_penalized(m.weight)) || m.pool !== nothing
 
 """
     SplicedParams

@@ -57,7 +57,7 @@ fixture_spec() = (fd = fixture_data();
 
 const FIXTURE_FIT = Ref{Any}(nothing)
 function fixture_fit()
-    FIXTURE_FIT[] === nothing && (FIXTURE_FIT[] = fit(fixture_data().wd, fixture_spec(); solver = LBFGS(), seed = 1,
+    FIXTURE_FIT[] === nothing && (FIXTURE_FIT[] = fit(fixture_spec(), fixture_data().wd; solver = LBFGS(), seed = 1,
         verbose = false))
     return FIXTURE_FIT[]
 end

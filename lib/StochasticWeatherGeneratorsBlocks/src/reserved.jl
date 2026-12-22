@@ -9,9 +9,6 @@ not_available(what) = throw(ArgumentError("$what is not available in this versio
 
 _not_implemented(what, step) = error("$what is not implemented yet (Blocks $step)")
 
-# keys a block may declare in `capabilities`
-const CAPABILITY_KEYS = (:logdensities, :sequential_only, :approximate_conditional, :handles_missing)
-
 """
     LatentAR1()
 

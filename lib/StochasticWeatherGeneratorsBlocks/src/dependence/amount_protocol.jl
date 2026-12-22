@@ -61,11 +61,12 @@ Throw an `ArgumentError` when the dependence `dep` cannot be fitted in the block
 check_amount_dependence(dep, rain, data) = nothing
 
 """
-    dependence_likelihood_kind(dep)
+    dependence_objective(dep)
 
-Return the likelihood kind that the dependence `dep` gives to its block; the default is `:conditional`.
+Return the objective of the log-likelihood that the dependence `dep` gives to its block: `:composite` makes the
+block likelihood composite; the default is `:conditional`.
 """
-dependence_likelihood_kind(dep) = :conditional
+dependence_objective(dep) = :conditional
 
 """
     dependence_capabilities(dep)

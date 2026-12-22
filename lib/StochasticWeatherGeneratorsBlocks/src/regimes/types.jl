@@ -45,9 +45,10 @@ struct Posterior end
 """
     TwoStage(; decode = Viterbi())
 
-The estimation strategy that fits the regime HMM first, decodes the hard path, then fits each block given the path.
+The algorithm of the product generators: it fits the regimes first, decodes their path, then fits each block given
+the path.
 """
-struct TwoStage{D}
+struct TwoStage{D} <: SWGC.AbstractFitAlgorithm
     decode::D
 end
 function TwoStage(; decode = Viterbi())

@@ -68,7 +68,7 @@
 
     @testset "traits" begin
         @test SWGC.requested_variables(w) == [:RR]
-        @test SWGC.likelihood_kind(w) == :none && SWGC.likelihood_kind(WGEN) == :none
+        @test !B.reports_likelihood(w) && SWGC.default_algorithm(w) == B.TwoStage()
         @test !SWGC.capabilities(w).regimes
         @test SWGC.regime_source(w) isa NoRegimes
         @test w isa B.AbstractProductClass && w isa SWGC.AbstractGenerator

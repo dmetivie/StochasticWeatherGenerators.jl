@@ -79,7 +79,7 @@ for name in DATASETS
     past = obs[obs.DATE .== first(days), :]
     D, N = length(unique(obs.STAID)), length(window)
     for (mname, make) in MODELS
-        t_fit = @elapsed g = fit(obs, make(); window, seed = 1, solver = SOLVER, verbose = false)
+        t_fit = @elapsed g = fit(make(), obs; window, seed = 1, solver = SOLVER, verbose = false)
         record!(name, mname, "fit", t_fit, D, N, 1)
         simulate(g, window; nsim = 1, seed = 1, past)
         t_sim = @elapsed simulate(g, window; nsim = NSIM, seed = 1, past)

@@ -122,6 +122,8 @@ _fit_hmm_given(m0, Y, z, K; n2t, past, solver, additional_loss = nothing) =
     SPSM.fit_mle(m0, Y, _onehot(z, K); n2t, past, fixed = (:A,), solver, _aloss(additional_loss)...)
 _viterbi(m, Y, Y_past; n2t, rng = nothing) = rng === nothing || _is_trig_hmm(m) ?
     SPSM.viterbi(m, Y; n2t, past = (; Y = Y_past)) : SPSM.viterbi(m, Y; n2t, past = (; Y = Y_past), rng)
+_complete_loglikelihood(m, Y, Y_past, z; n2t, rng = nothing) = rng === nothing ?
+    SPSM.complete_loglikelihood(m, Y, Y_past, z; n2t) : SPSM.complete_loglikelihood(m, Y, Y_past, z; n2t, rng)
 _rand_emissions(rng, m, z, n2t, Y_past) = SPSM.rand(rng, m, n2t; z, past = (; Y = Y_past)).Y
 
 # ---------------------------------------------------------------- AR(1), distributions, mixtures

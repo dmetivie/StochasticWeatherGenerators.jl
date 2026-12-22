@@ -19,8 +19,7 @@ const PRESETS = (:legacy,)
 const OTHERS = (:auto, :ignore)
 
 """
-    RegimeHMM(; K = nothing, regimes = nothing, estimation = TwoStage(), kinds = (;), others = :auto,
-              preset = :legacy, blocks...)
+    RegimeHMM(; K = nothing, regimes = nothing, kinds = (;), others = :auto, preset = :legacy, blocks...)
     RegimeHMM(base::RegimeHMM; overrides...)
 
 The regime-switching generator: regimes from a rain-occurrence HMM, and one block per variable.
@@ -32,23 +31,21 @@ for a lower temperature when exactly one temperature exists, and a clipped `Vari
 `kinds` declares the kind of extra columns, as in `kinds = (WIND = :positive,)`, and `others = :ignore` fits only the
 variables that have a block.
 
-The second form copies `base`, replacing `K`, `regimes`, `estimation`, `kinds`, `others` or `preset` and merging
+The second form copies `base`, replacing `K`, `regimes`, `kinds`, `others` or `preset` and merging
 `blocks` by name. `fit` resolves the blocks from the columns of the data; `spec` of the fit shows them.
 """
-struct RegimeHMM{R,B<:NamedTuple,E} <: Blocks.AbstractProductClass
+struct RegimeHMM{R,B<:NamedTuple} <: Blocks.AbstractProductClass
     regimes::R
     blocks::B
-    estimation::E
     kinds::NamedTuple
     others::Symbol
     preset::Symbol
 
-    function RegimeHMM(regimes, blocks, estimation, kinds, others, preset)
+    function RegimeHMM(regimes, blocks, kinds, others, preset)
         preset in PRESETS || Blocks.not_available(
             "RegimeHMM(preset = $(repr(preset))) (only $(join(repr.(PRESETS), ", ")) exists)")
         regimes isa SWGC.AbstractRegimeSource || throw(ArgumentError(
             "regimes must be NoRegimes(), Regimes(…) or Regimes(pretrained(…)), got a $(typeof(regimes))"))
-        estimation isa TwoStage || throw(ArgumentError("estimation must be TwoStage(), got $(repr(estimation))"))
         blocks isa NamedTuple || throw(ArgumentError("the blocks must be a NamedTuple, got a $(typeof(blocks))"))
         for (v, b) in pairs(blocks)
             b isa Blocks.AbstractBlock || throw(ArgumentError(
@@ -59,7 +56,7 @@ struct RegimeHMM{R,B<:NamedTuple,E} <: Blocks.AbstractProductClass
         others in OTHERS || throw(ArgumentError("others must be :auto or :ignore, got $(repr(others))"))
         others === :ignore && isempty(blocks) && throw(ArgumentError(
             "others = :ignore fits only the variables that have a block: declare one, e.g. RegimeHMM(RR = Rain(), others = :ignore)"))
-        return new{typeof(regimes),typeof(blocks),typeof(estimation)}(regimes, blocks, estimation, kinds, others, preset)
+        return new{typeof(regimes),typeof(blocks)}(regimes, blocks, kinds, others, preset)
     end
 end
 
@@ -71,29 +68,20 @@ function _regimes(K, regimes, default)
     return default
 end
 
-function RegimeHMM(; K = nothing, regimes = nothing, estimation = TwoStage(), kinds = (;), others = :auto,
-        preset = :legacy, blocks...)
-    return RegimeHMM(_regimes(K, regimes, Regimes()), NamedTuple(blocks), estimation, kinds, others, preset)
+function RegimeHMM(; K = nothing, regimes = nothing, kinds = (;), others = :auto, preset = :legacy, blocks...)
+    return RegimeHMM(_regimes(K, regimes, Regimes()), NamedTuple(blocks), kinds, others, preset)
 end
 
-function RegimeHMM(base::RegimeHMM; K = nothing, regimes = nothing, estimation = base.estimation, kinds = base.kinds,
-        others = base.others, preset = base.preset, blocks...)
-    return RegimeHMM(_regimes(K, regimes, base.regimes), merge(base.blocks, NamedTuple(blocks)), estimation, kinds,
-        others, preset)
+function RegimeHMM(base::RegimeHMM; K = nothing, regimes = nothing, kinds = base.kinds, others = base.others,
+        preset = base.preset, blocks...)
+    return RegimeHMM(_regimes(K, regimes, base.regimes), merge(base.blocks, NamedTuple(blocks)), kinds, others, preset)
 end
 
 Blocks.with_regimes(a::RegimeHMM, regimes) = RegimeHMM(a; regimes)
 
-Blocks.product(a::RegimeHMM) = ProductGenerator(a.regimes; estimation = a.estimation, a.blocks...)
+Blocks.product(a::RegimeHMM) = ProductGenerator(a.regimes; a.blocks...)
 
 SWGC.declared_kinds(a::RegimeHMM) = a.kinds
-SWGC.likelihood_kind(::Type{<:RegimeHMM}) = :plugin
-
-# the weaker of two likelihood kinds, in the order of `SWGC.LIKELIHOOD_KINDS`
-_weakest(a::Symbol, b::Symbol) = findfirst(==(a), SWGC.LIKELIHOOD_KINDS) >= findfirst(==(b), SWGC.LIKELIHOOD_KINDS) ? a : b
-
-# the kind of an instance is at best `:plugin`, and as weak as its declared blocks and regimes make it
-SWGC.likelihood_kind(a::RegimeHMM) = _weakest(:plugin, SWGC.likelihood_kind(Blocks.product(a)))
 
 # the variable a block input names, which is either `v` or `v => :innovations`
 _input(entry) = entry isa Pair ? first(entry) : entry
@@ -149,7 +137,7 @@ function SWGC.resolve(a::RegimeHMM, data)
     end
     names = [v for v in vars if haskey(chosen, v)]
     blocks = NamedTuple{Tuple(names)}(Tuple(chosen[v] for v in names))
-    resolved = RegimeHMM(a.regimes, blocks, a.estimation, a.kinds, a.others, a.preset)
+    resolved = RegimeHMM(a.regimes, blocks, a.kinds, a.others, a.preset)
     invoke(SWGC.resolve, Tuple{Blocks.AbstractProductClass,Any}, resolved, data)
     return resolved
 end
@@ -171,7 +159,6 @@ function Base.show(io::IO, a::RegimeHMM)
         show(io, value)
     end
     (isempty(a.blocks) ? a.regimes != d.regimes : true) && keyword(:regimes, a.regimes)
-    a.estimation != d.estimation && keyword(:estimation, a.estimation)
     a.kinds != d.kinds && keyword(:kinds, a.kinds)
     a.others !== d.others && keyword(:others, a.others)
     a.preset !== d.preset && keyword(:preset, a.preset)
@@ -190,8 +177,7 @@ end
 
 function SWGC.to_plain(a::RegimeHMM)
     return SWGC.to_plain(a, (regimes = Blocks.encode_field(a.regimes), blocks = map(Blocks.encode_field, a.blocks),
-        estimation = Blocks.encode_field(a.estimation), kinds = map(Blocks.encode_field, a.kinds), others = a.others,
-        preset = a.preset))
+        kinds = map(Blocks.encode_field, a.kinds), others = a.others, preset = a.preset))
 end
 
 function SWGC.from_plain(::Type{RegimeHMM}, f::NamedTuple, version::VersionNumber)
@@ -199,7 +185,7 @@ function SWGC.from_plain(::Type{RegimeHMM}, f::NamedTuple, version::VersionNumbe
     isempty(absent) || throw(ArgumentError(
         "the saved RegimeHMM (v$version) lacks fields $(join(absent, ", ")); update its package or refit"))
     return RegimeHMM(Blocks.decode_field(f.regimes), map(Blocks.decode_field, f.blocks),
-        Blocks.decode_field(f.estimation), map(Blocks.decode_field, f.kinds), f.others, f.preset)
+        map(Blocks.decode_field, f.kinds), f.others, f.preset)
 end
 
 function __init__()

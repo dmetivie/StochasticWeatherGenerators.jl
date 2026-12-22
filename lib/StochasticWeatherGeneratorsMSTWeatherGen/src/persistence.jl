@@ -144,7 +144,7 @@ SWGC.from_plain(::Type{MSTParams}, f::NamedTuple, v::VersionNumber) = MSTParams(
     f.covariance, Matrix{Float64}(f.distances), Int(f.order), Int(f.nodes), _saved_switch(f))
 
 function _register_types()
-    for T in (MSTWeatherGen, Empirical, Parametric, ZeroInflated, Window, LabelPath, WeatherTypes, MSTParams,
+    for T in (MSTWeatherGen, MSTFit, Empirical, Parametric, ZeroInflated, Window, LabelPath, WeatherTypes, MSTParams,
             FittedMargin, EmpiricalTables, ParametricCurves, Standardization, CovarianceFit)
         SWGC.register_type(T)
     end

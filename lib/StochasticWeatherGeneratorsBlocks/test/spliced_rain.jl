@@ -51,7 +51,7 @@
         @test θ.amount_loglik ≈ ll rtol = 1e-12
         @test SWGC.loglikelihood(b, θ) == θ.occurrence.loglik + θ.amount_loglik
         @test B.nparams(b, θ) == θ.occurrence.dof + θ.amount_dof
-        @test B.has_additional_loss(b) && SWGC.likelihood_kind(b) === :conditional
+        @test B.has_additional_loss(b) && B.is_penalized(b) && B.likelihood_objective(b) === :conditional
     end
 
     @testset "simulation draws the quantile of the law" begin
@@ -210,8 +210,8 @@
 
     @testset "through the engine" begin
         spec = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data), amount = margins))
-        g = SWGC.fit(wd, spec; seed = 1, solver = LBFGS(), verbose = false)
-        @test SWGC.likelihood_kind(g) === :conditional && g[:RR].θ.amounts isa B.SplicedParams
+        g = SWGC.fit(spec, wd; seed = 1, solver = LBFGS(), verbose = false)
+        @test SWGC.fitinfo(g).likelihood.RR.penalized && g[:RR].θ.amounts isa B.SplicedParams
         # a fit with an additional loss has no information criterion
         @test_throws ArgumentError SWGC.bic(g)
         days = Date(2007, 1, 1):Day(1):Date(2007, 6, 30)
@@ -220,8 +220,8 @@
         @test size(R) == (3, 181, 3) && all(isfinite, R) && all(x -> x == 0 || x >= 0.1, R)
         @test SWGC.simulate(g, days; nsim = 3, seed = 4)[:RR] == R
         # the same fit without the loss has one
-        g2 = SWGC.fit(wd, ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data),
-            amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; solver = NelderMead(), maxiters = 60); at = 1.0)));
+        g2 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data),
+            amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; solver = NelderMead(), maxiters = 60); at = 1.0))), wd;
             seed = 1, solver = LBFGS(), verbose = false)
         @test isfinite(SWGC.bic(g2))
         # the curves of a spliced amount are not read out by the mixture parameters

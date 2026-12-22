@@ -1,7 +1,7 @@
 # JSON persistence: a plain tree with type tags, decoded through a registry. Never `eval`.
 
 const FORMAT = "StochasticWeatherGenerators.FittedGenerator"
-const FORMAT_VERSION = 1
+const FORMAT_VERSION = 2
 
 struct Registration
     type::Any
@@ -269,6 +269,8 @@ function load_generator(io::IO)
     fv > FORMAT_VERSION && throw(ArgumentError(
         "the file has format version $fv but this StochasticWeatherGeneratorsCore reads up to $FORMAT_VERSION; " *
         "update StochasticWeatherGeneratorsCore"))
+    fv < FORMAT_VERSION && throw(ArgumentError(
+        "the file has format version $fv, written before StochasticWeatherGenerators 2.0; refit the generator"))
     rd = get(root, "rng_derivation", RNG_DERIVATION)
     rd == RNG_DERIVATION || @warn "The file was saved with RNG derivation $rd; simulations now use derivation " *
                                   "$RNG_DERIVATION and differ from those of the saving version."
@@ -279,7 +281,7 @@ end
 load_generator(path::AbstractString) = open(load_generator, path)
 
 function _register_core_types()
-    for T in (FittedGenerator, FitInfo, Leap366, NoLeap365, Day360, Haversine)
+    for T in (FittedGenerator, FitInfo, LikelihoodTerm, Chain, Leap366, NoLeap365, Day360, Haversine)
         register_type(T; package = "StochasticWeatherGeneratorsCore", version = pkgversion(@__MODULE__))
     end
     return nothing

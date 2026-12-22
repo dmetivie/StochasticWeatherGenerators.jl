@@ -1,17 +1,21 @@
 # FittedGenerator: a fitted class, its parameters and its FitInfo.
 
 """
-    FittedGenerator(spec::AbstractGenerator, params, info::FitInfo)
+    FittedGenerator(spec::AbstractGenerator, params, info::FitInfo, alg = nothing)
 
-A fitted weather generator: the resolved class `spec`, its fitted `params` and the [`FitInfo`](@ref) record.
+A fitted weather generator: the resolved class `spec`, its fitted `params`, the [`FitInfo`](@ref) record and the
+algorithm `alg` that fitted it.
 
-[`fit`](@ref) returns it; [`simulate`](@ref) draws from it.
+[`fit`](@ref) returns it, with `alg` the algorithm with every default filled in; [`simulate`](@ref) draws from it.
 """
-struct FittedGenerator{G<:AbstractGenerator,P} <: StatsAPI.StatisticalModel
+struct FittedGenerator{G<:AbstractGenerator,P,A} <: StatsAPI.StatisticalModel
     spec::G
     params::P
     info::FitInfo
+    alg::A
 end
+
+FittedGenerator(spec::AbstractGenerator, params, info::FitInfo) = FittedGenerator(spec, params, info, nothing)
 
 """
     spec(g::FittedGenerator)
@@ -34,6 +38,14 @@ Return the [`FitInfo`](@ref) record of `g`.
 """
 fitinfo(g::FittedGenerator) = g.info
 
+"""
+    fitalgorithm(g::FittedGenerator)
+
+Return the algorithm that fitted `g`, with every default filled in: `fit(spec(g), data, fitalgorithm(g); seed)`
+with `seed = fitinfo(g).seed` repeats the fit.
+"""
+fitalgorithm(g::FittedGenerator) = g.alg
+
 dates(g::FittedGenerator) = g.info.dates
 stations(g::FittedGenerator) = g.info.stations
 variables(g::FittedGenerator) = g.info.variables
@@ -54,7 +66,6 @@ function distances(g::FittedGenerator; metric = nothing)
 end
 
 capabilities(g::FittedGenerator) = capabilities(g.spec)
-likelihood_kind(g::FittedGenerator) = likelihood_kind(g.spec)
 regime_source(g::FittedGenerator) = regime_source(g.spec)
 
 """
@@ -65,73 +76,6 @@ Return the number of regimes of `g`, or `nothing` (the default) for a class with
 Experimental: may change in minor releases.
 """
 nregimes(::FittedGenerator) = nothing
-
-# ---------------------------------------------------------------- likelihood statistics
-
-function StatsAPI.loglikelihood(g::FittedGenerator)
-    ll = g.info.loglikelihood
-    ll === nothing && throw(ArgumentError("$(_classname(g.spec)) generators do not report a log-likelihood"))
-    return ll
-end
-
-function StatsAPI.dof(g::FittedGenerator)
-    k = g.info.dof
-    k === nothing && throw(ArgumentError("$(_classname(g.spec)) generators do not report their degrees of freedom"))
-    return k
-end
-
-function StatsAPI.nobs(g::FittedGenerator)
-    n = g.info.nobs
-    n === nothing && throw(ArgumentError("$(_classname(g.spec)) generators do not report their number of observations"))
-    return n
-end
-
-function _check_ic(g::FittedGenerator, crit)
-    k = likelihood_kind(g)
-    k === :composite && throw(ArgumentError(
-        "$crit is not valid for the composite likelihood of $(_classname(g.spec)) generators (CLIC is reserved)"))
-    k === :none && throw(ArgumentError("$crit is not available: $(_classname(g.spec)) generators have no likelihood"))
-    return nothing
-end
-
-"""
-    bic(g::FittedGenerator; by = :total)
-    aic(g::FittedGenerator; by = :total)
-    aicc(g::FittedGenerator; by = :total)
-
-Return the information criterion of `g`, in total or broken down `by` a class grouping such as `:block`.
-
-They are refused for composite likelihoods and for classes without a likelihood.
-"""
-function StatsAPI.bic(g::FittedGenerator; by::Symbol = :total)
-    _check_ic(g, "BIC")
-    by === :total || return bic_by(g, by; criterion = :bic)
-    return -2 * loglikelihood(g) + dof(g) * log(nobs(g))
-end
-
-function StatsAPI.aic(g::FittedGenerator; by::Symbol = :total)
-    _check_ic(g, "AIC")
-    by === :total || return bic_by(g, by; criterion = :aic)
-    return -2 * loglikelihood(g) + 2 * dof(g)
-end
-
-function StatsAPI.aicc(g::FittedGenerator; by::Symbol = :total)
-    _check_ic(g, "AICc")
-    by === :total || return bic_by(g, by; criterion = :aicc)
-    k, n = dof(g), nobs(g)
-    n - k - 1 > 0 || throw(ArgumentError("AICc needs nobs > dof + 1 (nobs = $n, dof = $k)"))
-    return aic(g) + 2k * (k + 1) / (n - k - 1)
-end
-
-"""
-    bic_by(g::FittedGenerator, by::Symbol; criterion = :bic)
-
-Return the `criterion` (`:bic`, `:aic` or `:aicc`) of `g` broken down by `by`; classes define it.
-
-Experimental: may change in minor releases.
-"""
-bic_by(g::FittedGenerator, by::Symbol; criterion::Symbol = :bic) = throw(ArgumentError(
-    "`$criterion(g; by = :$by)` is not available for $(_classname(g.spec)) generators; use `by = :total`"))
 
 # ---------------------------------------------------------------- routing and read-outs
 
@@ -215,7 +159,9 @@ function Base.show(io::IO, ::MIME"text/plain", g::FittedGenerator)
     println(io, "  window: ", first(info.dates), " to ", last(info.dates), ", ", info.calendar)
     print(io, "  spec: ")
     show(io, g.spec)
-    info.loglikelihood === nothing ||
-        print(io, "\n  loglikelihood: ", info.loglikelihood, " (", likelihood_kind(g), ")")
+    for (name, t) in pairs(info.likelihood)
+        print(io, "\n  loglikelihood ", name, ": ", t.loglikelihood, " (", t.objective,
+            t.numerics === :exact ? "" : ", $(t.numerics)", t.penalized ? ", penalized" : "", ")")
+    end
     info.seed === nothing || print(io, "\n  seed: ", info.seed)
 end

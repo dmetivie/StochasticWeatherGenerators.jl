@@ -22,7 +22,7 @@ import ForwardDiff, Optimization, OptimizationOptimJL, SimpleNonlinearSolve
 import StochasticWeatherGeneratorsBlocks as Blocks
 
 using StochasticWeatherGeneratorsCore: WeatherData, WeatherSimulation, FittedGenerator, Leap366, NoLeap365, Day360,
-    fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, likelihood_kind,
+    fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, icl, fitalgorithm, Chain,
     members, dates, stations, variables, coords, distances, check_complete,
     transitions, correlation, regime_model, save_generator, load_generator,
     longest_spell, pmf_spell, monthly_agg, VCX3
@@ -51,7 +51,7 @@ include("example_data.jl")
 
 # ## Core
 export WeatherData, WeatherSimulation, FittedGenerator, Leap366, NoLeap365, Day360
-export fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, likelihood_kind
+export fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, icl, fitalgorithm, Chain
 export members, dates, stations, variables, coords, distances, check_complete
 export transitions, correlation, regime_model, save_generator, load_generator
 export longest_spell, pmf_spell, monthly_agg, VCX3

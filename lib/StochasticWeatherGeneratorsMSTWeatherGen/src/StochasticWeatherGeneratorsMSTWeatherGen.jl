@@ -25,7 +25,7 @@ using StochasticWeatherGeneratorsBlocks: Monthly, NearestSites, Seasons, margina
 using StochasticWeatherGeneratorsSpaceTime: PairwiseCensored, SampledPairs, AllPairs, MultivariateGneitingMatern,
     censored_latent, censored_level, covariance
 
-export MSTWeatherGen, Empirical, Parametric, ZeroInflated, Window, Seasons, Monthly, NearestSites, PairwiseCensored,
+export MSTWeatherGen, MSTFit, Empirical, Parametric, ZeroInflated, Window, Seasons, Monthly, NearestSites, PairwiseCensored,
     SampledPairs, AllPairs
 
 public AbstractMargin, LabelPath, Labels, labels, smooth_parts, WeatherTypes, transition_counts, fit_transitions,

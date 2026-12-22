@@ -56,9 +56,11 @@ const FAST = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3),
         variables = (RR = ZeroInflated(Parametric(Gamma; season = 1); season = smooth ? 1 : nothing),
                      TX = smooth ? Parametric(Normal; season = 1) : season isa Monthly ? Parametric(Normal) : Empirical())
         model = MSTWeatherGen(; regimes = path, season, variables, estimator = FAST)
-        g = SWGC.fit(data, model; seed = 1, verbose = false)
+        g = SWGC.fit(model, data; seed = 1, verbose = false)
         fits[season] = g
-        @test SWGC.likelihood_kind(g) === :composite && isfinite(SWGC.loglikelihood(g)) && SWGC.dof(g) > 0
+        @test SWGC.fitinfo(g).likelihood.covariance.objective === :composite && isfinite(SWGC.loglikelihood(g)) && SWGC.dof(g) > 0
+        @test SWGC.fitalgorithm(g) == MSTFit() && SWGC.default_algorithm(model) == MSTFit()
+        @test_throws ArgumentError SWGC.bic(g)
         @test SWGC.nregimes(g) == 2 && size(SWGC.transitions(g)) == (2, 2, 366)
         @test all(sum(SWGC.transitions(g); dims = 2) .≈ 1)
         sims = SWGC.simulate(g, 2000:2009; nsim = 4, seed = 2)
@@ -196,18 +198,18 @@ const FAST = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3),
 
     @testset "errors" begin
         short = (path[1][1:400], path[2][1:400])
-        @test_throws "no label for 331 data days" SWGC.fit(data, MSTWeatherGen(; regimes = short, variables = model.variables,
-            estimator = FAST); seed = 1, verbose = false)
+        @test_throws "no label for 331 data days" SWGC.fit(MSTWeatherGen(; regimes = short, variables = model.variables,
+            estimator = FAST), data; seed = 1, verbose = false)
         winter = [month(d) in (12, 1, 2) ? 1 : path[2][n] for (n, d) in enumerate(dts)]
-        @test_throws "every label must occur in every month" SWGC.fit(data, MSTWeatherGen(; regimes = (dts, winter),
+        @test_throws "every label must occur in every month" SWGC.fit(MSTWeatherGen(; regimes = (dts, winter),
             season = 1, estimator = FAST, variables = (RR = ZeroInflated(Parametric(Gamma; season = 1); season = 1),
-            TX = Parametric(Normal; season = 1))); seed = 1, verbose = false)
+            TX = Parametric(Normal; season = 1))), data; seed = 1, verbose = false)
         @test_throws "months 6, 7, 8, 9, 10, 11 are in no group" MSTWeatherGen(; season = Seasons(DJF = (12, 1, 2), MAM = 3:5),
             variables = model.variables)
         nocoords = SWGC.WeatherData((RR = data[:RR], TX = data[:TX]), dts)
-        @test_throws "needs the coordinates of the stations" SWGC.fit(nocoords, model; seed = 1, verbose = false)
-        @test_logs (:warn, r"order = 1") match_mode = :any SWGC.fit(data[Date(2000):Day(1):Date(2000, 12, 31)],
-            MSTWeatherGen(; regimes = path, season = 0, estimator = PairwiseCensored(pairs = SampledPairs(ncenters = 2,
-            npartners = 2), maxlag = 2, maxiters = 1), variables = model.variables); seed = 1, verbose = false)
+        @test_throws "needs the coordinates of the stations" SWGC.fit(model, nocoords; seed = 1, verbose = false)
+        @test_logs (:warn, r"order = 1") match_mode = :any SWGC.fit(MSTWeatherGen(; regimes = path, season = 0, estimator = PairwiseCensored(pairs = SampledPairs(ncenters = 2,
+            npartners = 2), maxlag = 2, maxiters = 1), variables = model.variables),
+            data[Date(2000):Day(1):Date(2000, 12, 31)]; seed = 1, verbose = false)
     end
 end

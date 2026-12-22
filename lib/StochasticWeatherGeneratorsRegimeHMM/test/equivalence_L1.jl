@@ -18,7 +18,7 @@
         @test SWGC.decode(g).regime == z
         @test SWGC.transitions(g) == SPSM.curve(fixture_hmm(), :A)
         @test SWGC.simulated_variables(g) == [:RR, :TX, :TN, :QQ, :ETPP]
-        @test SWGC.likelihood_kind(g) == :plugin && SWGC.capabilities(g) == (regimes = true,)
+        @test SWGC.fitalgorithm(g) == TwoStage() && SWGC.capabilities(g) == (regimes = true,)
     end
 
     @testset "rain occurrence" begin
@@ -99,7 +99,7 @@
     end
 
     @testset "TX with one regime" begin
-        g1 = fit(wd, RegimeHMM(regimes = NoRegimes(), TX = Temperature(copula = nothing), others = :ignore);
+        g1 = fit(RegimeHMM(regimes = NoRegimes(), TX = Temperature(copula = nothing), others = :ignore), wd;
             solver = LBFGS(), seed = 1, verbose = false)
         θ = g1[:TX]
         μ, ρ, σ = fixture_ar1_curves("TX_no_z"; K = 1, D = 1)
@@ -129,11 +129,11 @@
     @testset "the likelihood bookkeeping" begin
         info = SWGC.fitinfo(g)
         parts = [g[v] for v in (:RR, :TX, :TN, :QQ, :ETPP)]
-        @test info.nobs == N && info.history.additional_loss === false
-        @test info.loglikelihood ≈ sum(fb.loglik for fb in parts)
-        @test info.dof == sum(fb.dof for fb in parts)
-        @test SWGC.bic(g) ≈ -2 * info.loglikelihood + info.dof * log(N)
-        by = SWGC.bic_by(g, :block)
+        @test info.nobs == N && keys(info.likelihood) == (:RR, :TX, :TN, :QQ, :ETPP)
+        @test SWGC.loglikelihood(g) ≈ sum(fb.loglik for fb in parts)
+        @test SWGC.dof(g) == sum(fb.dof for fb in parts)
+        by = SWGC.bic(g; by = :components)
+        @test SWGC.bic(g) ≈ sum(by)
         @test keys(by) == (:RR, :TX, :TN, :QQ, :ETPP)
         @test by.TX ≈ -2 * g[:TX].loglik + g[:TX].dof * log(g[:TX].nobs)
     end
@@ -142,7 +142,7 @@
         ref = readfix("hmm_occurrence.json")
         spec = RegimeHMM(regimes = Regimes(K = 2, init = fixture_hmm("init"), em = (maxiter = 1000, tol = 1e-8, robust = true)),
             RR = Rain(amount = nothing, copula = nothing), others = :ignore)
-        gl = fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        gl = fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
         c = B._hmm_coefs(SWGC.regime_model(gl))
         @test isapprox(c.A, nestedarray(ref["theta_A"]); rtol = 1e-6, atol = 1e-8)
         @test isapprox(c.B, nestedarray(ref["theta_B"]); rtol = 1e-6, atol = 1e-8)

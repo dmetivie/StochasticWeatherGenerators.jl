@@ -34,51 +34,36 @@ Return the class `alg` with its regime source replaced by `regimes`; classes tha
 with_regimes(alg::AbstractProductClass, regimes) = alg
 
 """
-    ProductGenerator(regimes = NoRegimes(); estimation = TwoStage(), blocks...)
+    ProductGenerator(regimes = NoRegimes(); blocks...)
 
 The generator with a regime source and one block per variable, written as keywords: `ProductGenerator(Regimes(K = 3);
 RR = Rain(), TX = Temperature())`.
 
 Blocks are fitted given the regimes, in the order of their dependencies.
 """
-struct ProductGenerator{R,B<:NamedTuple,E} <: AbstractProductClass
+struct ProductGenerator{R,B<:NamedTuple} <: AbstractProductClass
     regimes::R
     blocks::B
-    estimation::E
 end
 
-function ProductGenerator(regimes = NoRegimes(); estimation = TwoStage(), blocks...)
+function ProductGenerator(regimes = NoRegimes(); blocks...)
     regimes isa SWGC.AbstractRegimeSource || throw(ArgumentError(
         "the first argument must be a regime source (NoRegimes(), Regimes(…)), got a $(typeof(regimes))"))
-    estimation isa TwoStage || throw(ArgumentError("estimation must be TwoStage(), got $(repr(estimation))"))
     for (name, b) in pairs(blocks)
         b isa AbstractBlock || throw(ArgumentError("$name must be a block (Rain(), Temperature(), …), got a $(typeof(b))"))
     end
-    return ProductGenerator(regimes, NamedTuple(blocks), estimation)
+    return ProductGenerator(regimes, NamedTuple(blocks))
 end
 
 product(p::ProductGenerator) = p
-with_regimes(p::ProductGenerator, regimes) = ProductGenerator(regimes; estimation = p.estimation, p.blocks...)
+with_regimes(p::ProductGenerator, regimes) = ProductGenerator(regimes; p.blocks...)
 
 # ---------------------------------------------------------------- class hooks
 
 SWGC.capabilities(alg::AbstractProductClass) = (regimes = !(product(alg).regimes isa NoRegimes),)
 SWGC.regime_source(alg::AbstractProductClass) = product(alg).regimes
 
-const KIND_ORDER = (:exact, :conditional, :plugin, :composite, :mc_noisy, :none)
-
-_weakest(a::Symbol, b::Symbol) = findfirst(==(a), KIND_ORDER) >= findfirst(==(b), KIND_ORDER) ? a : b
-
-function SWGC.likelihood_kind(p::ProductGenerator)
-    kind = :exact
-    for b in values(p.blocks)
-        kind = _weakest(kind, SWGC.likelihood_kind(b))
-    end
-    K = _nregimes(p.regimes)
-    kind = K === 1 ? kind : _weakest(kind, :plugin)
-    p.regimes isa Regimes && p.regimes.emission isa Spatial && (kind = _weakest(kind, :mc_noisy))
-    return kind
-end
+SWGC.default_algorithm(::AbstractProductClass) = TwoStage()
 
 # the variables of the blocks and of their parents
 function SWGC.requested_variables(p::ProductGenerator)

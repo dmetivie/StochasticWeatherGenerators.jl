@@ -197,69 +197,20 @@ marginal(fb::FittedBlock{<:Variable}, s::Int, k::Int, t::Int) =
 
 # ---------------------------------------------------------------- information criteria
 
-# names of the blocks, and of the regimes, that were fitted with an `additional_loss`
-function _loss_blocks(g)
-    p = product(SWGC.spec(g))
-    names = String[string(name) for (name, b) in pairs(p.blocks) if has_additional_loss(b)]
-    p.regimes isa Regimes && p.regimes.additional_loss !== nothing && pushfirst!(names, "regimes")
-    return names
+"""
+    icl(g)
+
+Return the integrated completed likelihood of the regimes of `g`, log p(Y, ẑ) − dof·log(n)/2 along the decoded path ẑ
+of its `n` days; larger is better.
+"""
+function SWGC.icl(g::_ProductFit)
+    R = SWGC.params(g).regimes
+    h = R.history
+    (h isa NamedTuple && haskey(h, :complete_loglikelihood)) ||
+        throw(ArgumentError("icl needs regimes learned by this fit (Regimes(K = …)), got $(nameof(typeof(R.source)))"))
+    return h.complete_loglikelihood - R.dof * log(length(R.path)) / 2
 end
 
-# names of the blocks whose likelihood is composite
-_composite_blocks(g) = String[string(name) for (name, fb) in pairs(SWGC.params(g).blocks) if SWGC.likelihood_kind(fb.spec) === :composite]
-
-function _check_composite(g)
-    names = _composite_blocks(g)
-    isempty(names) || throw(ArgumentError("aic/bic are not valid for the composite likelihood of block $(first(names)) " *
-                                          "(CLIC is reserved)"))
-    return nothing
-end
-
-function _check_additional_loss(g)
-    _check_composite(g)
-    h = SWGC.fitinfo(g).history
-    (h isa NamedTuple && get(h, :additional_loss, false) === true) || return nothing
-    throw(ArgumentError("aic/bic are not available when a block or the regimes use additional_loss " *
-                        "(effective degrees of freedom are not computed in this version); blocks: " *
-                        join(_loss_blocks(g), ", ")))
-end
-
-function StatsAPI.bic(g::_ProductFit; by::Symbol = :total)
-    _check_additional_loss(g)
-    return invoke(StatsAPI.bic, Tuple{SWGC.FittedGenerator}, g; by)
-end
-
-function StatsAPI.aic(g::_ProductFit; by::Symbol = :total)
-    _check_additional_loss(g)
-    return invoke(StatsAPI.aic, Tuple{SWGC.FittedGenerator}, g; by)
-end
-
-function StatsAPI.aicc(g::_ProductFit; by::Symbol = :total)
-    _check_additional_loss(g)
-    return invoke(StatsAPI.aicc, Tuple{SWGC.FittedGenerator}, g; by)
-end
-
-function SWGC.bic_by(g::_ProductFit, by::Symbol; criterion::Symbol = :bic)
-    _check_additional_loss(g)
-    by === :block || throw(ArgumentError("`$criterion(g; by = :$by)` is not available; use `by = :total` or `by = :block`"))
-    criterion in (:bic, :aic, :aicc) || throw(ArgumentError("criterion must be :bic, :aic or :aicc, got $(repr(criterion))"))
-    function crit(ll, k, n)
-        criterion === :bic && return -2ll + k * log(n)
-        criterion === :aic && return -2ll + 2k
-        n - k - 1 > 0 || throw(ArgumentError("AICc needs nobs > dof + 1 (nobs = $n, dof = $k)"))
-        return -2ll + 2k + 2k * (k + 1) / (n - k - 1)
-    end
-    prm = SWGC.params(g)
-    names, vals = Symbol[], Float64[]
-    prm.regimes.loglikelihood === nothing ||
-        (push!(names, :regimes); push!(vals, crit(prm.regimes.loglikelihood, prm.regimes.dof, length(prm.regimes.path))))
-    for (name, fb) in pairs(prm.blocks)
-        fb.loglik === nothing && continue
-        push!(names, name)
-        push!(vals, crit(fb.loglik, fb.dof, fb.nobs))
-    end
-    return NamedTuple{Tuple(names)}(Tuple(vals))
-end
 function marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
     θ = fb.θ
     θ.amounts isa SplicedParams && return θ.amounts.laws[k, t, s]

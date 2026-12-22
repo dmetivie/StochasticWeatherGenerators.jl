@@ -40,7 +40,7 @@ end
 const EXPECTED_EXPORTS = Set([
     # Core
     :WeatherData, :WeatherSimulation, :FittedGenerator, :Leap366, :NoLeap365, :Day360,
-    :fit, :simulate, :decode, :spec, :fitinfo, :params, :loglikelihood, :aic, :aicc, :bic, :dof, :nobs, :likelihood_kind,
+    :fit, :simulate, :decode, :spec, :fitinfo, :params, :loglikelihood, :aic, :aicc, :bic, :dof, :nobs, :icl, :fitalgorithm, :Chain,
     :members, :dates, :stations, :variables, :coords, :distances, :check_complete,
     :transitions, :correlation, :regime_model, :save_generator, :load_generator,
     :longest_spell, :pmf_spell, :monthly_agg, :VCX3,
@@ -366,7 +366,7 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
     @testset "T0: the pretrained regimes on three stations" begin
         obs = example_data(:france10_rr)
         obs = obs[obs.STAID.∈Ref(PRETRAINED_IDS[1:3]).&&Date(1980).<=obs.DATE.<=Date(2009, 12, 31), :]
-        g = fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))); seed = 1, verbose = false)
+        g = fit(RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))), obs; seed = 1, verbose = false)
         sims = simulate(g, Date(2000):Day(1):Date(2000, 12, 31); nsim = 3, seed = 2)
         out = DataFrame(sims)
 
@@ -389,7 +389,7 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         fr = pretrained(:france10_K4_d1_m1)
         data = example_data(:france10_rr)
         window = Date(1956):Date(2019, 12, 31)
-        g = fit(data, RegimeHMM(regimes = Regimes(fr), RR = Rain()); window, seed = 1, verbose = false)
+        g = fit(RegimeHMM(regimes = Regimes(fr), RR = Rain()), data; window, seed = 1, verbose = false)
 
         # the emission of the regimes is the occurrence model of the rain block
         occ = g[:RR].occurrence

@@ -6,7 +6,7 @@ struct _CorrParams
 end
 struct _FitCompDep <: B.AbstractDependence end
 B.amount_dependence(::_FitCompDep) = true
-B.dependence_likelihood_kind(::_FitCompDep) = :composite
+B.dependence_objective(::_FitCompDep) = :composite
 B.fit_amount_dependence(::_FitCompDep, ctx, a) = _CorrParams([1.0 0.5; 0.5 1.0])
 B.dependence_correlation(θ::_CorrParams; lag = 0, kw...) = lag == 0 ? θ.C : θ.C .* 0.5^lag
 B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_levels!(rng, U, nothing, nothing, s)
@@ -88,7 +88,7 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
     margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
         maxiters = 100, additional_loss = CurveTarget(:κ)); at = 1.0)
     spec = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data), amount = margins))
-    g = SWGC.fit(wd, spec; seed = 1, solver = LBFGS(), verbose = false)
+    g = SWGC.fit(spec, wd; seed = 1, solver = LBFGS(), verbose = false)
     days = Date(2007, 1, 1):Day(1):Date(2007, 4, 30)
 
     @testset "a fitted generator round-trips and simulates the same" begin
@@ -109,7 +109,7 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         @test curve(g2, :RR, :κ; station = 2) == curve(g, :RR, :κ; station = 2)
         # the solver of the tail was not saved, so it cannot be fitted again until it is passed again
         @test SWGC.spec(g2).blocks.RR.amount.tail.solver == B.Unsaved("NelderMead()")
-        err = try SWGC.fit(wd, SWGC.spec(g2); seed = 1, solver = LBFGS(), verbose = false) catch e e end
+        err = try SWGC.fit(SWGC.spec(g2), wd; seed = 1, solver = LBFGS(), verbose = false) catch e e end
         @test err isa ArgumentError && occursin("not saved", err.msg) && occursin("NelderMead()", err.msg)
         # saving it again keeps the placeholder
         io2 = IOBuffer()
@@ -139,29 +139,29 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         @test_throws ArgumentError curve(g, :RR, :κ; station = 9)
         @test_throws ArgumentError curve(g, :RR, :κ; station = 1, regime = 2)
         # a mixture keeps its parameters
-        gm = SWGC.fit(wd, ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data),
-            amount = Mixture(Exponential, 2; em = (maxiter = 20, tol = 1e-3, robust = true)))); seed = 1, solver = LBFGS(),
+        gm = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data),
+            amount = Mixture(Exponential, 2; em = (maxiter = 20, tol = 1e-3, robust = true)))), wd; seed = 1, solver = LBFGS(),
             verbose = false)
         @test size(curve(gm, :RR, :α; station = 1)) == (1, T)
         @test_throws ArgumentError curve(gm, :RR, :κ; station = 1)
     end
 
     @testset "the correlation of a dependence in time, and the composite likelihood" begin
-        bg = SWGC.fit(wd[dates(wd)[1]:Day(1):dates(wd)[400]], ProductGenerator(NoRegimes();
-            RR = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = _FitCompDep())); seed = 1, solver = LBFGS(),
+        bg = SWGC.fit(ProductGenerator(NoRegimes();
+            RR = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = _FitCompDep())), wd[dates(wd)[1]:Day(1):dates(wd)[400]]; seed = 1, solver = LBFGS(),
             verbose = false)
-        @test SWGC.likelihood_kind(bg) === :composite
+        @test SWGC.fitinfo(bg).likelihood.RR.objective === :composite
         @test SWGC.correlation(bg, :RR) == [1.0 0.5; 0.5 1.0]
         @test SWGC.correlation(bg, :RR; lag = 2) == [1.0 0.5; 0.5 1.0] .* 0.25
         for f in (SWGC.bic, SWGC.aic, SWGC.aicc)
             err = try f(bg) catch e e end
-            @test err isa ArgumentError && occursin("composite likelihood of block RR", err.msg) && occursin("CLIC", err.msg)
+            @test err isa ArgumentError && occursin("composite likelihood of RR", err.msg) && occursin("CLIC", err.msg)
         end
-        err = try SWGC.bic(bg; by = :block) catch e e end
+        err = try SWGC.bic(bg; by = :components) catch e e end
         @test err isa ArgumentError && occursin("composite", err.msg)
         # the Gaussian copula has no lag
-        gg = SWGC.fit(wd, ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data),
-            amount = Mixture(Exponential, 2; em = (maxiter = 20, tol = 1e-3, robust = true)), copula = MultisiteGaussian(by = :pooled)));
+        gg = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data),
+            amount = Mixture(Exponential, 2; em = (maxiter = 20, tol = 1e-3, robust = true)), copula = MultisiteGaussian(by = :pooled))), wd;
             seed = 1, solver = LBFGS(), verbose = false)
         @test SWGC.correlation(gg, :RR) == SWGC.correlation(gg, :RR; lag = 0) && size(SWGC.correlation(gg, :RR)) == (3, 3)
         err = try SWGC.correlation(gg, :RR; lag = 1) catch e e end
@@ -173,8 +173,8 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         M = [0.0 80 150; 80 0 100; 150 100 0]
         regs = Regimes(K = 2, init = SPSM.SliceEM([0], 1, 0.8), em = (maxiter = 30, tol = 1e-3, robust = true),
             emission = Spatial(R0 = 100.0, QMC_m = 5, maxiter = 2, maxiters_R = 20, distances = M, solver = LBFGS()))
-        gs = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(wd, ProductGenerator(regs;
-            RR = Rain(amount = Mixture(Exponential, 2; em = (maxiter = 20, tol = 1e-3, robust = true)))); seed = 1, solver = LBFGS(),
+        gs = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regs;
+            RR = Rain(amount = Mixture(Exponential, 2; em = (maxiter = 20, tol = 1e-3, robust = true)))), wd; seed = 1, solver = LBFGS(),
             verbose = false)
         io = IOBuffer()
         SWGC.save_generator(io, gs)
@@ -189,13 +189,14 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         @test R2.history.logtots == R.history.logtots && R2.history.best_iteration == R.history.best_iteration
         @test R2.history.independent == R.history.independent
         @test SWGC.spec(g2).regimes.emission.solver == B.Unsaved("LBFGS()")
-        @test SWGC.likelihood_kind(g2) === :mc_noisy
+        @test SWGC.fitinfo(g2).likelihood.regimes.numerics === :mc && SWGC.fitinfo(g2).likelihood == SWGC.fitinfo(gs).likelihood
+        @test SWGC.icl(g2) == SWGC.icl(gs) && isfinite(SWGC.icl(gs))
         @test SWGC.decode(g2).regime == SWGC.decode(gs).regime
         past = wd[dates(wd)[end]:Day(1):dates(wd)[end]]
         d2 = Date(2007, 1, 1):Day(1):Date(2007, 2, 15)
         @test SWGC.simulate(g2, d2; nsim = 2, seed = 4, past)[:RR] == SWGC.simulate(gs, d2; nsim = 2, seed = 4, past)[:RR]
         # the placeholder of the spatial solver must be replaced to fit again
-        err = try SWGC.fit(wd, SWGC.spec(g2); seed = 1, solver = LBFGS(), verbose = false) catch e e end
+        err = try SWGC.fit(SWGC.spec(g2), wd; seed = 1, solver = LBFGS(), verbose = false) catch e e end
         @test err isa ArgumentError && occursin("not saved", err.msg) && occursin("LBFGS()", err.msg)
     end
 end

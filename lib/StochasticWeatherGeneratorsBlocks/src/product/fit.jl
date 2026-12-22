@@ -1,8 +1,5 @@
 # Fitting a product generator: regimes first, then each block in dependency order.
 
-has_additional_loss(p::ProductGenerator) =
-    (p.regimes isa Regimes && p.regimes.additional_loss !== nothing) || any(has_additional_loss, values(p.blocks))
-
 _block_loss(b::AbstractBlock) = hasfield(typeof(b), :additional_loss) ? getfield(b, :additional_loss) : nothing
 
 _maxmemory(p::ProductGenerator) = max(1, maximum(memory, values(p.blocks); init = 1))
@@ -36,17 +33,46 @@ function _fit_parents(p::ProductGenerator, b::AbstractBlock, data, producer, the
 end
 
 # the spec with the selected number of regimes when it was a range
-function _with_selected_K(alg, R)
-    src = product(alg).regimes
-    (src isa Regimes && !(src.K isa Integer)) || return alg
+function _with_selected_K(gen, R)
+    src = product(gen).regimes
+    (src isa Regimes && !(src.K isa Integer)) || return gen
     new = Regimes(R.K, src.season, src.init, src.em, src.order_by, src.criterion, src.estimator, src.ref_station,
         src.additional_loss, src.emission, src.starts)
-    return with_regimes(alg, new)
+    return with_regimes(gen, new)
 end
 
-function SWGC.fit_generator(data, alg::AbstractProductClass; past = nothing, seed, rng = nothing, solver = nothing,
-        verbose::Bool = false, kw...)
-    p = _resolve_product(product(alg), data)
+"""
+    reports_likelihood(gen::AbstractProductClass)
+
+Return `true` when the fit of `gen` reports the log-likelihoods of its regimes and blocks; a class whose blocks are
+fitted by moments returns `false`.
+"""
+reports_likelihood(::AbstractProductClass) = true
+
+# the log-likelihood terms of a fitted product: the regimes, then each block that reports one
+function _likelihood_terms(gen, R, blocks)
+    reports_likelihood(gen) || return (;)
+    names, terms = Symbol[], SWGC.LikelihoodTerm[]
+    if R.loglikelihood !== nothing
+        src = R.source
+        numerics = src isa Regimes && src.emission isa Spatial ? :mc : :exact
+        penalized = src isa Regimes && src.additional_loss !== nothing
+        push!(names, :regimes)
+        push!(terms, SWGC.LikelihoodTerm(R.loglikelihood, R.dof, length(R.path); objective = :marginal, numerics,
+            penalized))
+    end
+    for (name, fb) in pairs(blocks)
+        fb.loglik === nothing && continue
+        push!(names, name)
+        push!(terms, SWGC.LikelihoodTerm(fb.loglik, fb.dof, fb.nobs; objective = likelihood_objective(fb.spec),
+            penalized = is_penalized(fb.spec)))
+    end
+    return NamedTuple{Tuple(names)}(Tuple(terms))
+end
+
+function SWGC.fit_generator(gen::AbstractProductClass, data, ::TwoStage; past = nothing, seed, rng = nothing,
+        solver = nothing, verbose::Bool = false, kw...)
+    p = _resolve_product(product(gen), data)
     order = _block_order(p)
     producer, _ = _block_graph(p)
     maxmem = _maxmemory(p)
@@ -73,14 +99,10 @@ function SWGC.fit_generator(data, alg::AbstractProductClass; past = nothing, see
     end
     declared = collect(keys(p.blocks))
     blocks = NamedTuple{Tuple(declared)}(Tuple(fitted[n] for n in declared))
-    lls = Float64[fb.loglik for fb in values(blocks) if fb.loglik !== nothing]
-    R.loglikelihood === nothing || pushfirst!(lls, R.loglikelihood)
-    total = isempty(lls) || SWGC.likelihood_kind(alg) === :none ? nothing : sum(lls)
-    dof = R.dof + sum(fb.dof for fb in values(blocks); init = 0)
     rh = R.history === nothing ? (converged = true, iterations = 0, loglikelihood = R.loglikelihood) : R.history
     bh = NamedTuple{Tuple(declared)}(Tuple((loglikelihood = fb.loglik, dof = fb.dof, nobs = fb.nobs) for fb in values(blocks)))
-    history = (regimes = rh, blocks = bh, selection = R.selection, additional_loss = has_additional_loss(p))
-    info = SWGC.FitInfo(data2; loglikelihood = total, dof = total === nothing ? nothing : dof,
-        nobs = length(SWGC.dates(data2)), history)
-    return SWGC.FittedGenerator(_with_selected_K(alg, R), ProductParams(R, blocks, order, maxmem, data2), info)
+    history = (regimes = rh, blocks = bh, selection = R.selection)
+    info = SWGC.FitInfo(data2; likelihood = _likelihood_terms(gen, R, blocks), nobs = length(SWGC.dates(data2)),
+        history)
+    return SWGC.FittedGenerator(_with_selected_K(gen, R), ProductParams(R, blocks, order, maxmem, data2), info)
 end

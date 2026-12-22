@@ -138,7 +138,7 @@ function _resolve_product(p::ProductGenerator, data)
         b.copula === nothing || check_amount_dependence(b.copula, b, data)
     end
     blocks = map(b -> _with_independent(b, K), p.blocks)
-    return ProductGenerator(p.regimes, blocks, p.estimation)
+    return ProductGenerator(p.regimes, blocks)
 end
 
 function SWGC.resolve(alg::AbstractProductClass, data)

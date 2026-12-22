@@ -29,8 +29,8 @@ export NearestSites
 # block protocol, engine, dependence, reserved slots and test hooks
 public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memory, scope, fit_block, simulate_block!,
     innovations, nparams, logdensities!, FitContext, BlockSimContext, BlockOutput, hard_regimes, weights, observations,
-    past_observations, parent_output, noise_for, has_additional_loss, derived_quantities,
-    AbstractProductClass, product, with_regimes, FittedBlock, ProductParams, FittedRegimes, FrozenRegimes,
+    past_observations, parent_output, noise_for, has_additional_loss, is_penalized, likelihood_objective,
+    derived_quantities, AbstractProductClass, reports_likelihood, product, with_regimes, FittedBlock, ProductParams, FittedRegimes, FrozenRegimes,
     AbstractDependence, AbstractStructure, Unstructured, AbstractDependenceEstimator, cov!, draw!, fit_dependence,
     GaussianDependenceParams, factor, FactorCache,
     Seasons, season_basis, season_of_index, BIC, ICL, BaumWelch, Viterbi, Posterior, LatentAR1, latent_past, marginal,
@@ -38,7 +38,7 @@ public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memo
     simulate_noise, simulate_block_noise, pooled_values
 # spliced amounts, the amount-dependence protocol and the spatial emission
 public SplicedDistribution, SplicedParams, AmountFitData, AmountSimData, fit_amount_dependence,
-    simulate_amount_levels!, amount_dependence, check_amount_dependence, needs_pdry, dependence_likelihood_kind,
+    simulate_amount_levels!, amount_dependence, check_amount_dependence, needs_pdry, dependence_objective,
     dependence_capabilities, dependence_correlation, dry_probability, fit_solver, bind_loss, encode_solver, Unsaved
 
 include("spsm.jl")

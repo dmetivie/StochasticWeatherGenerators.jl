@@ -544,7 +544,7 @@ Here we only generate the rain occurrences (`amount = nothing`), as the variable
 
 model_spa = RegimeHMM(regimes=regimes_spa, RR=Rain(occurrence=Occurrence(from=:regimes), amount=nothing))
 
-@time "Fit (spatial regimes)" swg_spa = fit(obs, model_spa; window=window, seed=1)
+@time "Fit (spatial regimes)" swg_spa = fit(model_spa, obs; window=window, seed=1)
 
 md"""
 The generator holds the spatial HMM and its path (`decode(swg_spa).regime == ẑ`). A generator with the regimes of an arbitrary HMM cannot be saved (`save_generator`) as the spatial HMM is not stored in the file.
@@ -579,7 +579,7 @@ It starts from the same `past`. Its memory is 4 days, longer than the one observ
 
 wgen_order = 4
 
-@time "Fit WGEN 4" wgen4 = fit(obs, WGEN(order=wgen_order); window=window, seed=1)
+@time "Fit WGEN 4" wgen4 = fit(WGEN(order=wgen_order), obs; window=window, seed=1)
 
 @time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=123, past=past, eltype=Float32)[:RO] .> 0
 
@@ -592,7 +592,7 @@ Generate from the independent (non-spatial) HMM of Step 1, for comparison. It is
 
 model_ind = RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1)), RR=Rain(occurrence=Occurrence(from=:regimes), amount=nothing))
 
-swg_ind = fit(obs, model_ind; window=window, seed=1)
+swg_ind = fit(model_ind, obs; window=window, seed=1)
 
 @time "Simulations Z, Y (HMM_ind)" sims_ind = simulate(swg_ind, 1956:2019; nsim=Nb, seed=123, past=past, eltype=Float32)
 

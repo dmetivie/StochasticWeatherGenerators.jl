@@ -7,7 +7,7 @@ Supertype of the blocks of a [`ProductGenerator`](@ref): the model of one variab
 
 A block implements [`fit_block`](@ref), [`simulate_block!`](@ref) and [`nparams`](@ref), and optionally
 [`outputs`](@ref), [`inputs`](@ref), [`memory`](@ref), [`scope`](@ref), [`innovations`](@ref),
-[`derived_quantities`](@ref), `likelihood_kind` and `capabilities`.
+[`derived_quantities`](@ref), [`likelihood_objective`](@ref), [`is_penalized`](@ref) and `capabilities`.
 
 Experimental: may change in minor releases.
 """
@@ -69,7 +69,13 @@ Return the [`AbstractScope`](@ref) of `block`; the default is [`StateScope`](@re
 """
 scope(b::AbstractBlock) = StateScope()
 
-SWGC.likelihood_kind(b::AbstractBlock) = :none
+"""
+    likelihood_objective(block)
+
+Return the objective of the log-likelihood that `block` reports (see `LikelihoodTerm`); the default is
+`:conditional`, given the regimes, the parents and the previous days.
+"""
+likelihood_objective(b::AbstractBlock) = :conditional
 SWGC.capabilities(b::AbstractBlock) = (;)
 
 """
@@ -85,6 +91,14 @@ derived_quantities(b::AbstractBlock) = (:innovations,)
 Return `true` when `block` or one of its parts is fitted with an `additional_loss`.
 """
 has_additional_loss(b::AbstractBlock) = false
+
+"""
+    is_penalized(x)
+
+Return `true` when the fit of the block or part `x` maximises more than its own log-likelihood: an
+`additional_loss`, a shrinkage or data pooled from other stations. The default is [`has_additional_loss`](@ref).
+"""
+is_penalized(x) = has_additional_loss(x)
 
 """
     fit_block(block, ctx::FitContext)

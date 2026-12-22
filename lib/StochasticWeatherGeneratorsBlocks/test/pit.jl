@@ -108,7 +108,7 @@
             solver = NelderMead(), maxiters = 60); at = 1.0)
         mixture = Mixture(Exponential, 2; em = (maxiter = 30, tol = 1e-3, robust = true))
         for amount in (margins, mixture)
-            g = SWGC.fit(wd, ProductGenerator(frozen; RR = Rain(occurrence = Occurrence(from = :data), amount = amount));
+            g = SWGC.fit(ProductGenerator(frozen; RR = Rain(occurrence = Occurrence(from = :data), amount = amount)), wd;
                 seed = 1, solver = LBFGS(), verbose = false)
             fb = g[:RR]
             dts, U = B.pit(g, :RR)
@@ -127,7 +127,7 @@
             end
         end
         # without regimes, with the stations of the data in another order, with ties broken
-        g1 = SWGC.fit(wd, ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data), amount = margins));
+        g1 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(from = :data), amount = margins)), wd;
             seed = 1, solver = LBFGS(), verbose = false)
         _, U1 = B.pit(g1, :RR)
         @test all(isnan(U1[s, n]) == (RR[s, n] == 0) for s in 1:3, n in 1:N)
@@ -138,7 +138,7 @@
         small = [(s, n) for s in 1:3, n in 1:N if 0 < RR[s, n] <= 1.0]
         @test length(unique(Ujit[s, n] for (s, n) in small)) > length(unique(U1[s, n] for (s, n) in small))
         # a block without amounts has no probability integral transform
-        go = SWGC.fit(wd, ProductGenerator(NoRegimes(); RR = Rain(amount = nothing, copula = nothing)); seed = 1, solver = LBFGS(),
+        go = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = nothing, copula = nothing)), wd; seed = 1, solver = LBFGS(),
             verbose = false)
         err = try B.pit(go, :RO) catch e e end
         @test err isa ArgumentError && occursin("amounts", err.msg)

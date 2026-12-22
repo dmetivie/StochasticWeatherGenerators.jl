@@ -145,6 +145,8 @@ function Seasonal(F::Type{<:Distribution}; season = 1, init = nothing, solver = 
 end
 
 has_additional_loss(m::Seasonal) = m.additional_loss !== nothing
+is_penalized(m::Seasonal) = has_additional_loss(m) || m.shrinkage > 0 || any(>(0), values(m.harmonic_shrinkage))
+is_penalized(m::SeasonalProbability) = m.shrinkage > 0
 
 # the parameter names of a family, from its `seasonal_family` declaration
 _family_names(F::Type{<:Distribution}) = SPSM.paramnames(SPSM.seasonal_family(F, SPSM.ConstantBasis()).spec)

@@ -33,11 +33,12 @@ end
 
 outputs(r::Rain, name::Symbol) = r.amount === nothing ? (:RO,) : (name,)
 memory(r::Rain) = r.occurrence.memory
-SWGC.likelihood_kind(r::Rain) = _weakest(:conditional, dependence_likelihood_kind(r.copula))
+likelihood_objective(r::Rain) = dependence_objective(r.copula) === :composite ? :composite : :conditional
 SWGC.capabilities(r::Rain) = dependence_capabilities(r.copula)
 derived_quantities(::Rain) = (:occurrence, :pdry)   # :pdry is reserved
 has_additional_loss(r::Rain) =
     has_additional_loss(r.occurrence) || (r.amount !== nothing && has_additional_loss(r.amount))
+is_penalized(r::Rain) = is_penalized(r.occurrence) || (r.amount !== nothing && is_penalized(r.amount))
 
 """
     RainParams

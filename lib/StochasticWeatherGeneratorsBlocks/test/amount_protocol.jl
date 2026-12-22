@@ -4,7 +4,7 @@ struct _FlatDep <: B.AbstractDependence end
 struct _CompDep <: B.AbstractDependence end
 B.amount_dependence(::_FlatDep) = true
 B.amount_dependence(::_CompDep) = true
-B.dependence_likelihood_kind(::_CompDep) = :composite
+B.dependence_objective(::_CompDep) = :composite
 B.dependence_capabilities(::_CompDep) = (sequential_only = true,)
 
 # a dependence that needs the dry probabilities and keeps what the block hands it
@@ -44,7 +44,7 @@ end
     @testset "defaults" begin
         @test !B.amount_dependence(nothing) && !B.amount_dependence(_NoDep()) && B.amount_dependence(MultisiteGaussian())
         @test !B.needs_pdry(nothing) && !B.needs_pdry(MultisiteGaussian()) && !B.needs_pdry(_FlatDep())
-        @test B.dependence_likelihood_kind(nothing) === :conditional && B.dependence_likelihood_kind(MultisiteGaussian()) === :conditional
+        @test B.dependence_objective(nothing) === :conditional && B.dependence_objective(MultisiteGaussian()) === :conditional
         @test B.dependence_capabilities(nothing) == (;) && B.dependence_capabilities(MultisiteGaussian()) == (;)
         @test B.check_amount_dependence(MultisiteGaussian(), Rain(), nothing) === nothing
         err = try B.fit_amount_dependence(_FlatDep(), nothing, nothing) catch e e end
@@ -64,16 +64,12 @@ end
         @test_throws ArgumentError Rain(copula = _NoDep())
         @test_throws ArgumentError Rain(copula = LogitLeastSquares())
         @test_throws ArgumentError Rain(copula = MultisiteGaussian(estimator = PearsonResiduals()))
-        # the kind and the capabilities of the block come from its dependence
-        @test SWGC.likelihood_kind(Rain()) === :conditional && SWGC.likelihood_kind(r) === :conditional
+        # the objective and the capabilities of the block come from its dependence
+        @test B.likelihood_objective(Rain()) === :conditional && B.likelihood_objective(r) === :conditional
         @test SWGC.capabilities(Rain()) == (;)
-        @test SWGC.likelihood_kind(Rain(copula = _CompDep())) === :composite
+        @test B.likelihood_objective(Rain(copula = _CompDep())) === :composite
         @test SWGC.capabilities(Rain(copula = _CompDep())) == (sequential_only = true,)
-        @test SWGC.likelihood_kind(Rain(copula = nothing)) === :conditional
-        # the generator is as weak as its weakest block, and :composite is weaker than :plugin and :conditional
-        @test SWGC.likelihood_kind(ProductGenerator(; RR = Rain(copula = _CompDep()))) === :composite
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = Rain(copula = _CompDep()))) === :composite
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = Rain())) === :plugin
+        @test B.likelihood_objective(Rain(copula = nothing)) === :conditional
         # K is resolved for the dependences that do not know about it
         res = B._resolve_product(ProductGenerator(Regimes(K = 3); RR = Rain(copula = _FlatDep())), fixture_data().wd)
         @test res.blocks.RR.copula isa _FlatDep
@@ -226,7 +222,7 @@ end
             0.3 .* randn(rng, K, 3), 366, [0.0 1 2; 1 0 1; 2 1 0]; QMC_m = 5)
         n = 120
         src = Regimes(sp, (DATE = collect(dates(wd))[1:n], z = rand(rng, 1:K, n)); stations = ["1", "2", "3"])
-        g = SWGC.fit(wd[dates(wd)[1]:Day(1):dates(wd)[n]], ProductGenerator(src; RR = Rain(amount = nothing, copula = nothing));
+        g = SWGC.fit(ProductGenerator(src; RR = Rain(amount = nothing, copula = nothing)), wd[dates(wd)[1]:Day(1):dates(wd)[n]];
             seed = 1, solver = LBFGS(), verbose = false)
         bs = g[:RO].spec
         @test g[:RO].occurrence.delegate

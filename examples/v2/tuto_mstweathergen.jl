@@ -147,7 +147,7 @@ md"""
 `fit` takes the data first. `seed` fixes the draw of the pairs of cells, the only random part of the fit. The covariance is fitted for each (weather type, season) cell by the stepwise schedule of the R package: a Matérn start per variable, then spatial and temporal steps. `verbose = true` prints each cell. Each step runs at most `maxiters` iterations; the fit warns when some steps stop before converging.
 """
 
-@time "Fit" swg = fit(obs, model; seed = 0, verbose = true)
+@time "Fit" swg = fit(model, obs; seed = 0, verbose = true)
 
 md"""
 Printing the fitted generator shows the model as code, and the memory of the factors of the vector autoregression of the simulation (one set per weather type and season):
@@ -156,10 +156,10 @@ Printing the fitted generator shows the model as code, and the memory of the fac
 display(swg)
 
 md"""
-`loglikelihood(swg)` is the composite log-likelihood of the pairs, summed over the (weather type, season) cells; `likelihood_kind(swg)` is `:composite`, so `aic` and `bic` are not defined.
+`loglikelihood(swg)` is the composite log-likelihood of the pairs, summed over the (weather type, season) cells. Its term in `fitinfo(swg).likelihood` has the objective `:composite`, so `aic` and `bic` are not defined.
 """
 
-display((loglikelihood = loglikelihood(swg), likelihood_kind = likelihood_kind(swg)))
+display(fitinfo(swg).likelihood.covariance)
 
 md"""
 `params(swg).covariance` is the fitted covariance, a `CovarianceFit`; printing it gives the number of steps that stopped before converging.
@@ -389,7 +389,7 @@ The script fits it in the small run only; `SWG_TUTO_SMOOTH=true` fits it in the 
 const RUN_SMOOTH = get(ENV, "SWG_TUTO_SMOOTH", string(SMALL)) == "true"
 
 if RUN_SMOOTH
-    @time "Fit, smooth seasons" swg_smooth = fit(obs, smooth_model; seed = 0, verbose = false)
+    @time "Fit, smooth seasons" swg_smooth = fit(smooth_model, obs; seed = 0, verbose = false)
     sims_smooth = simulate(swg_smooth, sim_dates; nsim = nsim, seed = 1)
     display(DataFrame(season = seasons,
         obs = [mean_wet_frequency(Y_obs.RR, s) for s in seasons],

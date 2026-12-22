@@ -11,7 +11,7 @@ struct BareBlock <: B.AbstractBlock end
         @test B.inputs(b) == ()
         @test B.memory(b) == 0
         @test B.scope(b) isa B.StateScope
-        @test SWGC.likelihood_kind(b) == :none
+        @test B.likelihood_objective(b) === :conditional && !B.is_penalized(b)
         @test SWGC.capabilities(b) == (;)
         @test B.derived_quantities(b) == (:innovations,)
         @test !B.has_additional_loss(b)
@@ -30,7 +30,7 @@ struct BareBlock <: B.AbstractBlock end
             @test hasmethod(B.fit_block, Tuple{typeof(b),B.FitContext})
             @test hasmethod(B.simulate_block!, Tuple{Random.Xoshiro,B.BlockOutput,typeof(b),Any,B.BlockSimContext})
             @test hasmethod(B.nparams, Tuple{typeof(b),Any})
-            @test SWGC.likelihood_kind(b) == :conditional
+            @test B.likelihood_objective(b) === :conditional
             @test B.scope(b) isa B.StateScope
         end
         @test B.outputs(Rain(), :RR) == (:RR,)

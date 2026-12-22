@@ -5,7 +5,7 @@ const with_logger = Base.CoreLogging.with_logger
 # fit WGEN with `seed`, and return the fitted generator with the warnings it logged
 function fit_logged(wd, spec, seed)
     logger = Test.TestLogger(min_level = Base.CoreLogging.Warn)
-    g = with_logger(() -> fit(wd, spec; seed, verbose = false), logger)
+    g = with_logger(() -> fit(spec, wd; seed, verbose = false), logger)
     return g, [string(l.message) for l in logger.logs]
 end
 

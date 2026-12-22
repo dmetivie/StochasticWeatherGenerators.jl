@@ -24,7 +24,7 @@ The WGEN generator class: a Markov chain of order `order` per station and month,
 independently. `counting = :legacy` reproduces the legacy transition counts, which treat the days of a month as one
 sequence across years.
 
-`fit(data, WGEN())` needs an `RR` column and simulates the occurrence as the variable `RO` (0.0 or 1.0), or `RR` with an `amount`.
+`fit(WGEN(), data)` needs an `RR` column and simulates the occurrence as the variable `RO` (0.0 or 1.0), or `RR` with an `amount`.
 """
 struct WGEN{S,A,C} <: Blocks.AbstractProductClass
     order::Int
@@ -63,8 +63,7 @@ Blocks.product(w::WGEN) = ProductGenerator(NoRegimes();
         amount = w.amount, copula = nothing))
 
 SWGC.requested_variables(::WGEN) = [:RR]
-SWGC.likelihood_kind(::Type{<:WGEN}) = :none
-SWGC.likelihood_kind(::WGEN) = :none
+Blocks.reports_likelihood(::WGEN) = false
 
 Base.:(==)(a::WGEN, b::WGEN) = all(getfield(a, i) == getfield(b, i) for i in 1:fieldcount(WGEN))
 Base.hash(a::WGEN, h::UInt) = foldl((h, i) -> hash(getfield(a, i), h), 1:fieldcount(WGEN); init = hash(:WGEN, h))

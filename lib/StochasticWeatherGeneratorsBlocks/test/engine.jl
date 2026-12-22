@@ -48,14 +48,14 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
     spec_dates = Date(2007, 1, 1):Day(1):Date(2007, 12, 31)
 
     @testset "no regimes" begin
-        g = SWGC.fit(wd, ToyBlocks.ToyClass(); seed = 1)
+        g = SWGC.fit(ToyBlocks.ToyClass(), wd; seed = 1)
         @test g isa SWGC.FittedGenerator && SWGC.nregimes(g) === nothing
         @test SWGC.simulated_variables(g) == [:TX]
         θ = SWGC.params(g).blocks.TX.θ
         @test θ isa ToyBlocks.AnalogParams && θ.name == :TX && length(θ.days) == 1
         info = SWGC.fitinfo(g)
-        @test info.loglikelihood === nothing && info.dof === nothing && info.nobs == N
-        @test info.history.regimes.converged && info.history.additional_loss === false
+        @test isempty(info.likelihood) && info.nobs == N
+        @test info.history.regimes.converged
         @test info.history.blocks.TX.nobs == 0
         @test_throws ArgumentError SWGC.loglikelihood(g)
         @test_throws ArgumentError SWGC.bic(g)
@@ -68,7 +68,7 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
     end
 
     @testset "frozen regimes" begin
-        g = SWGC.fit(wd, ToyFrozen(frozen); seed = 1)
+        g = SWGC.fit(ToyFrozen(frozen), wd; seed = 1)
         R = SWGC.params(g).regimes
         @test SWGC.nregimes(g) == 2 && R.path == z && SWGC.capabilities(g) == (regimes = true,)
         @test SWGC.transitions(g) == SPSM.curve(hmm, :A) && SWGC.regime_model(g) === hmm
@@ -97,16 +97,16 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
 
     @testset "overlap shrinks the window" begin
         part = Regimes(hmm, (DATE = dts[366:1000], z = z[366:1000]))
-        g = SWGC.fit(wd, ToyFrozen(part); seed = 1, verbose = false)
+        g = SWGC.fit(ToyFrozen(part), wd; seed = 1, verbose = false)
         @test SWGC.dates(g) == dts[366:1000] && SWGC.nobs(g) == 635
         @test SWGC.params(g).training isa WeatherData && SWGC.dates(SWGC.params(g).training) == dts[366:1000]
         none = Regimes(hmm, (DATE = Date(1990):Day(1):Date(1990, 1, 10), z = ones(Int, 10)))
-        @test_throws ArgumentError SWGC.fit(wd, ToyFrozen(none); seed = 1)
+        @test_throws ArgumentError SWGC.fit(ToyFrozen(none), wd; seed = 1)
     end
 
     @testset "what blocks see: past, regimes, noise" begin
         spec = ProductGenerator(frozen; RR = ProbeBlock(3), TX = ToyBlocks.RegimeAnalog())
-        g = SWGC.fit(wd, spec; seed = 1)
+        g = SWGC.fit(spec, wd; seed = 1)
         @test SWGC.params(g).maxmemory == 3 && SWGC.params(g).order == [:RR, :TX]
         ctx = LAST_BCTX[]
         @test ctx.name == :RR && ctx.K == 2 && ctx.z == z && ctx.solver === nothing
@@ -160,7 +160,7 @@ B.product(t::ToyFrozen) = ProductGenerator(t.regimes; TX = ToyBlocks.RegimeAnalo
 
     @testset "conditioning needs the parents" begin
         spec = ProductGenerator(frozen; TX = ProbeBlock(1), TN = ChildBlock(:TX))
-        g = SWGC.fit(wd, spec; seed = 1)
+        g = SWGC.fit(spec, wd; seed = 1)
         @test SWGC.params(g).order == [:TX, :TN]
         pars = SWGC.params(g).blocks.TN.θ.parents
         @test keys(pars) == (:TX,) && pars.TX.values == Matrix{Float64}(wd[:TX]) && size(pars.TX.innovations) == (3, N)

@@ -10,7 +10,7 @@ function manual_wgen(P, Ω; order = round(Int, log2(size(P, 3))), spec = WGEN(or
     fb = B.FittedBlock(B.product(spec).blocks.RR, θ, nothing, 0, 0)
     R, _ = B.fit_regimes(B.NoRegimes(), wd, (;), nothing)
     params = B.ProductParams(R, (RR = fb,), [:RR], order, nothing)
-    return SWGC.FittedGenerator(spec, params, SWGC.FitInfo(wd; loglikelihood = nothing, dof = nothing, nobs = 0, history = (;)))
+    return SWGC.FittedGenerator(spec, params, SWGC.FitInfo(wd; history = (;)))
 end
 
 # the occurrences of `U` thresholded at the monthly tables, the slow way (state updated day by day, oldest day first)
@@ -81,7 +81,7 @@ end
     months = month.(days)
     paircor(M, m, i, j) = cor(M[i, months .== m], M[j, months .== m])
     for p in (1, 2)
-        g = fit(wd, WGEN(order = p); seed = 11, verbose = false)
+        g = fit(WGEN(order = p), wd; seed = 11, verbose = false)
         sims = simulate(g, days; nsim = 200, seed = 5)
         S = sims[:RO]                              # D × N × members
         @test size(S) == (3, length(days), 200)

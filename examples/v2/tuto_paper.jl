@@ -285,7 +285,7 @@ md"""
 `fit` takes the data first, as the solvers of the SciML ecosystem, and the `window` of days. `seed` makes the random initialization reproducible. It prints an info line for each stage.
 """
 
-@time "Fit SHMM (Slice + Baum Welch) and rain" swg = fit(obs, model; window=window, seed=1)
+@time "Fit SHMM (Slice + Baum Welch) and rain" swg = fit(model, obs; window=window, seed=1)
 
 md"""
 `fit` returns a `FittedGenerator`. Printing it shows the model that was resolved, as code, and its likelihood.
@@ -300,10 +300,10 @@ The regime model (the fitted HMM) is available with `regime_model(swg)`, and `lo
 fitinfo(swg).history.regimes
 
 md"""
-`bic(swg; by = :block)` gives the criterion of each block:
+`bic(swg; by = :components)` gives the criterion of each component, the regimes and each block:
 """
 
-bic(swg; by=:block)
+bic(swg; by=:components)
 
 md"""
 ### Visualization of the HMM parameters
@@ -449,7 +449,7 @@ model_frozen = RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1)),
     RR=Rain(occurrence=Occurrence(memory=local_order, season=𝐃𝐞𝐠),
         copula=MultisiteGaussian(by=:regime, estimator=PairwiseRank())))
 
-@time "Fit rain with the frozen regimes" swg_frozen = fit(obs, model_frozen; window=window, seed=1)
+@time "Fit rain with the frozen regimes" swg_frozen = fit(model_frozen, obs; window=window, seed=1)
 
 md"""
 The occurrences are reused, and their probabilities are those of the paper:
@@ -470,7 +470,7 @@ swg_K = fit(obs, RegimeHMM(K = 2:6, RR = Rain(occurrence = Occurrence(memory = 1
 fitinfo(swg_K).history.selection # K, loglikelihood, dof and BIC of each candidate
 ```
 """
-swg_K = fit(obs, RegimeHMM(K=2:6, RR=Rain(occurrence=Occurrence(memory=1, season=1))); window=window, seed=1) #src
+swg_K = fit(RegimeHMM(K=2:6, RR=Rain(occurrence=Occurrence(memory=1, season=1))), obs; window=window, seed=1) #src
 fitinfo(swg_K).history.selection #src
 
 md"""
@@ -552,7 +552,7 @@ It starts from the same `past`. Its memory is 4 days, longer than the one observ
 
 wgen_order = 4
 
-@time "Fit WGEN 4" wgen4 = fit(obs, WGEN(order=wgen_order); window=window, seed=1)
+@time "Fit WGEN 4" wgen4 = fit(WGEN(order=wgen_order), obs; window=window, seed=1)
 
 @time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=1234, past=past, eltype=Float32)[:RO] .> 0
 

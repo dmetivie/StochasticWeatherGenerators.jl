@@ -75,8 +75,8 @@ end
     end
 
     @testset "a design or a start by name fits as the codepaper's settings" begin
-        fitted(est) = SWGC.params(SWGC.fit(cp.wd, ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
-            copula = ConditionalField(GneitingMatern; lag = 2, estimator = est))); seed = 1)).blocks.RR.θ.copula
+        fitted(est) = SWGC.params(SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
+            copula = ConditionalField(GneitingMatern; lag = 2, estimator = est))), cp.wd; seed = 1)).blocks.RR.θ.copula
         θ = fitted(PairwiseCensored(maxdist = 0.4, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5], lower = ST.COV_LOWER,
             solver = LBFGS(), maxiters = 3, given = :occurrence))
         θ2 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3))
@@ -166,7 +166,7 @@ end
         # a fitted generator loads and simulates as before
         start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]
         field = ConditionalField(GneitingMatern; lag = 3, estimator = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start))
-        g = SWGC.fit(cp.wd, ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), copula = field)); seed = 1)
+        g = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), copula = field)), cp.wd; seed = 1)
         io = IOBuffer()
         SWGC.save_generator(io, g)
         saved = String(take!(io))

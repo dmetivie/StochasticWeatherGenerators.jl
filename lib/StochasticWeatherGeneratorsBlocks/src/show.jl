@@ -214,7 +214,6 @@ end
 
 function Base.show(io::IO, x::ProductGenerator)
     kws = Pair{Symbol,Any}[]
-    x.estimation == TwoStage() || push!(kws, :estimation => x.estimation)
     for (name, b) in pairs(x.blocks)
         push!(kws, name => b)
     end

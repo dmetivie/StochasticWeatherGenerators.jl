@@ -334,7 +334,7 @@ end
 
 Blocks.amount_dependence(::ConditionalField) = true
 Blocks.needs_pdry(::ConditionalField) = true
-Blocks.dependence_likelihood_kind(c::ConditionalField) = c.structure isa Type ? :composite : :conditional
+Blocks.dependence_objective(c::ConditionalField) = c.structure isa Type ? :composite : :conditional
 Blocks.dependence_capabilities(::ConditionalField) = (sequential_only=true, approximate_conditional=true)
 Blocks.memory(c::ConditionalField) = c.lag
 

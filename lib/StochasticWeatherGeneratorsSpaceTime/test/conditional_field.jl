@@ -127,11 +127,11 @@
     @testset "the protocol of the amount dependence" begin
         c, f = ConditionalField(), ConditionalField(truth)
         @test Blocks.amount_dependence(c) && Blocks.needs_pdry(c) && Blocks.memory(c) == 10 && Blocks.memory(ConditionalField(lag = 3)) == 3
-        @test Blocks.dependence_likelihood_kind(c) === :composite && Blocks.dependence_likelihood_kind(f) === :conditional
+        @test Blocks.dependence_objective(c) === :composite && Blocks.dependence_objective(f) === :conditional
         @test Blocks.dependence_capabilities(c) == (sequential_only = true, approximate_conditional = true)
         margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; solver = NelderMead(), init = (κ = 1.0, σ = 5.0, ξ = 0.8)); at = 1.0)
         r = Rain(amount = margins, copula = c)
-        @test SWGC.likelihood_kind(r) === :composite && SWGC.likelihood_kind(Rain(amount = margins, copula = f)) === :conditional
+        @test Blocks.likelihood_objective(r) === :composite && Blocks.likelihood_objective(Rain(amount = margins, copula = f)) === :conditional
         @test SWGC.capabilities(r) == (sequential_only = true, approximate_conditional = true)
         @test sprint(show, r) == "Rain(amount = " * sprint(show, margins) * ", copula = ConditionalField(GneitingMatern))"
         # the checks that run when the generator is resolved

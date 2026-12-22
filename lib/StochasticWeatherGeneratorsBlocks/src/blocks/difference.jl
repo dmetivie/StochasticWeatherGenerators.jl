@@ -32,7 +32,6 @@ end
 
 # the values and the standardized innovations of the parent are read
 inputs(d::Difference) = (d.parent => :innovations,)
-SWGC.likelihood_kind(::Difference) = :conditional
 has_additional_loss(d::Difference) = d.additional_loss !== nothing
 
 """

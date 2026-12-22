@@ -160,7 +160,7 @@ end
 
     @testset "learned regimes and rain (L1 of the HMM)" begin
         spec = ProductGenerator(Regimes(K = 2, init = init, em = em); RR = Rain())
-        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
         @test SWGC.nregimes(g) == 2 && SWGC.dates(g) == dts[2:end] && SWGC.nobs(g) == N - 1
         c = B._hmm_coefs(SWGC.regime_model(g))
         @test isapprox(c.A, nestedarray(ref["theta_A"]); rtol = 1e-6, atol = 1e-8)
@@ -171,12 +171,16 @@ end
         @test θ.occurrence.P == B._hmm_p(SWGC.regime_model(g))
         R = SWGC.params(g).regimes
         info = SWGC.fitinfo(g)
-        @test info.loglikelihood ≈ R.loglikelihood + θ.amount_loglik && info.dof == R.dof + θ.amount_dof
+        lt = info.likelihood
+        @test keys(lt) == (:regimes, :RR) && lt.regimes.loglikelihood == R.loglikelihood && lt.regimes.dof == R.dof
+        @test lt.RR.loglikelihood ≈ θ.amount_loglik && lt.RR.dof == θ.amount_dof && lt.RR.objective === :conditional
+        @test (lt.regimes.objective, lt.regimes.numerics) === (:marginal, :exact)
         @test info.history.regimes.converged && info.history.blocks.RR.dof == θ.amount_dof && info.seed == 1
-        @test SWGC.likelihood_kind(g) == :plugin && SWGC.bic(g) ≈ -2 * info.loglikelihood + info.dof * log(N - 1)
+        @test SWGC.bic(g; by = :regimes) ≈ -2 * R.loglikelihood + R.dof * log(N - 1)
+        @test SWGC.dof(g) == R.dof + θ.amount_dof
         @test g[:RR].copula.independent == (2,) && g[:RR].loglik ≈ θ.amount_loglik
         # the fitted spec refits to the same parameters
-        g2 = SWGC.fit(wd, SWGC.spec(g); solver = LBFGS(), seed = 1, verbose = false)
+        g2 = SWGC.fit(SWGC.spec(g), wd; solver = LBFGS(), seed = 1, verbose = false)
         @test g2[:RR].expmix == θ.expmix && SWGC.decode(g2).regime == SWGC.decode(g).regime
 
         past = wd[Date(2006, 12, 25):Day(1):Date(2006, 12, 31)]
@@ -190,7 +194,7 @@ end
     @testset "K selection through the engine" begin
         spec = ProductGenerator(Regimes(K = 2:3, init = SPSM.SliceEM([0], 1, 0.8), em = (maxiter = 15, tol = 1e-3, robust = true));
             RR = Rain(amount = nothing, copula = nothing))
-        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
         sel = SWGC.fitinfo(g).history.selection
         K = SWGC.spec(g).regimes.K
         @test K isa Int && K == sel[argmin([s.bic for s in sel])].K && SWGC.nregimes(g) == K && length(sel) == 2
@@ -200,13 +204,13 @@ end
     @testset "frozen regimes: reuse or refit the occurrence" begin
         hmm = SPSM.SmoothARPeriodicHMM(Float64.(ref["a"]), nestedarray(ref["theta_A"]), nestedarray(ref["theta_B"]), 366)
         rain0 = Rain(amount = nothing, copula = nothing)
-        fit1(frozen, rain = rain0) = SWGC.fit(wd, ProductGenerator(frozen; RR = rain); solver = LBFGS(), seed = 1, verbose = false)
+        fit1(frozen, rain = rain0) = SWGC.fit(ProductGenerator(frozen; RR = rain), wd; solver = LBFGS(), seed = 1, verbose = false)
         P = B._hmm_p(hmm)
         g = fit1(Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"]))
         θ = g[:RO]
         @test θ.occurrence.reused && θ.occurrence.P == P && θ.occurrence.model === hmm && θ.occurrence.dof == 0
         @test θ.occurrence.loglik < 0 && !SWGC.params(g).regimes.owns_occurrence
-        @test SWGC.fitinfo(g).loglikelihood ≈ θ.occurrence.loglik
+        @test SWGC.loglikelihood(g) ≈ θ.occurrence.loglik
         # the stations of the HMM in another order: the rows follow the data
         g = fit1(Regimes(hmm, (DATE = dts, z = z); stations = ["3", "1", "2"]))
         @test g[:RO].occurrence.reused && g[:RO].occurrence.P == P[:, [2, 3, 1], :, :]
@@ -230,8 +234,8 @@ end
     @testset "windows: the days before are the past" begin
         rain0 = Rain(amount = nothing, copula = nothing)
         spec = ProductGenerator(NoRegimes(); RR = rain0)
-        all_days = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
-        win = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false, window = dts[101]:Day(1):dts[end])
+        all_days = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
+        win = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false, window = dts[101]:Day(1):dts[end])
         @test all_days[:RO].occurrence.nobs == 3 * (N - 1)
         @test win[:RO].occurrence.nobs == 3 * (N - 100)                  # the last day before the window is the lag
         @test SWGC.nobs(win) == N - 100 && SWGC.dates(win) == dts[101:end]

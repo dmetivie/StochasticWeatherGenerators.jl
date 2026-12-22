@@ -11,10 +11,10 @@
         TX = Matrix{Union{Missing,Float64}}(wd[:TX])
         TX[2, 50] = missing
         bad = WeatherData((TX = TX,), dts; stations = stations(wd))
-        err = try SWGC.fit(bad, ProductGenerator(; TX = Temperature()); seed = 1, verbose = false); nothing catch e; e end
+        err = try SWGC.fit(ProductGenerator(; TX = Temperature()), bad; seed = 1, verbose = false); nothing catch e; e end
         @test err isa ArgumentError && occursin("TX has 1 missing day", err.msg) && occursin("station 2", err.msg)
         # a window that avoids it fits
-        g = SWGC.fit(bad, ProductGenerator(; TX = Temperature(copula = nothing)); window = dts[51]:Day(1):dts[end], seed = 1,
+        g = SWGC.fit(ProductGenerator(; TX = Temperature(copula = nothing)), bad; window = dts[51]:Day(1):dts[end], seed = 1,
             solver = LBFGS(), verbose = false)
         @test SWGC.dates(g) == dts[51:end]
     end
@@ -23,7 +23,7 @@
         # Leap366: the 29 February of 2004 is the period index 60, once
         ctx = B.FitContext(wd; name = :TX)
         @test count(==(60), ctx.n2t) == 1 && ctx.n2t[findfirst(==(Date(2004, 2, 29)), dts)] == 60
-        g = SWGC.fit(wd, ProductGenerator(; TX = Temperature(copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
+        g = SWGC.fit(ProductGenerator(; TX = Temperature(copula = nothing)), wd; solver = LBFGS(), seed = 1, verbose = false)
         s = SWGC.simulate(g, 2008; nsim = 2, seed = 1)
         @test size(s[:TX]) == (3, 366, 2) && !any(isnan, s[:TX]) && Date(2008, 2, 29) in SWGC.dates(s)
         # NoLeap365: the index 60 is never produced and the 29 February is refused
@@ -31,7 +31,7 @@
         X = 10 .+ 5 .* sin.(2π .* (1:length(nd))' ./ 365) .+ randn(Random.Xoshiro(3), 2, length(nd))
         wn = WeatherData((TX = X,), nd; stations = [1, 2], calendar = SWGC.NoLeap365())
         @test 60 ∉ B.FitContext(wn; name = :TX).n2t
-        gn = SWGC.fit(wn, ProductGenerator(; TX = Temperature(copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
+        gn = SWGC.fit(ProductGenerator(; TX = Temperature(copula = nothing)), wn; solver = LBFGS(), seed = 1, verbose = false)
         sn = SWGC.simulate(gn, 2003:2004; nsim = 2, seed = 2)
         @test size(sn[:TX]) == (2, 730, 2) && !any(isnan, sn[:TX])
         @test all(d -> SWGC.period_index(SWGC.NoLeap365(), d) != 60, SWGC.dates(sn))
@@ -80,7 +80,7 @@
     @testset "simulations do not depend on threads or members" begin
         spec = ProductGenerator(frozen; RR = Rain(amount = Mixture(Exponential, 2; em = (maxiter = 50, tol = 2e-4, robust = true))),
             TX = Temperature(copula = nothing))
-        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 5, verbose = false)
+        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 5, verbose = false)
         days = Date(2007, 1, 1):Day(1):Date(2007, 6, 30)
         past = wd[dts[end]:Day(1):dts[end]]
         full = SWGC.simulate(g, days; nsim = 6, seed = 31, past)
@@ -102,7 +102,7 @@
         zs = rand(rng, 1:K, n)
         w = wd[dts[1]:Day(1):dts[n]]
         src = Regimes(sp, (DATE = dts[1:n], z = zs); stations = ["1", "2", "3"])
-        g = SWGC.fit(w, ProductGenerator(src; RR = Rain(amount = nothing, copula = nothing)); seed = 1, solver = LBFGS(),
+        g = SWGC.fit(ProductGenerator(src; RR = Rain(amount = nothing, copula = nothing)), w; seed = 1, solver = LBFGS(),
             verbose = false)
         oc = g[:RO].occurrence
         @test oc.reused && oc.delegate && oc.model === sp && oc.loglik == 0.0 && SWGC.nregimes(g) == 2
@@ -121,7 +121,7 @@
         @test length(d.regime) == n - 1 && all(in(1:K), d.regime)
         # stations in another order than the data cannot use the spatial emission
         src2 = Regimes(sp, (DATE = dts[1:n], z = zs); stations = ["3", "1", "2"])
-        @test_throws ArgumentError SWGC.fit(w, ProductGenerator(src2; RR = Rain(amount = nothing, copula = nothing)); seed = 1,
+        @test_throws ArgumentError SWGC.fit(ProductGenerator(src2; RR = Rain(amount = nothing, copula = nothing)), w; seed = 1,
             solver = LBFGS(), verbose = false)
     end
 
@@ -153,7 +153,7 @@
         spec = ProductGenerator(NoRegimes(); TX = Temperature(season = (μ = 2, ρ = 0, σ = 1), copula = nothing),
             RR = Rain(occurrence = Occurrence(memory = 0, season = 0), amount = Mixture(Exponential, 2; season = 0,
                 em = (maxiter = 30, tol = 2e-4, robust = true)), copula = nothing))
-        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
         io = IOBuffer()
         SWGC.save_generator(io, g)
         g2 = SWGC.load_generator(IOBuffer(take!(io)))
@@ -183,7 +183,7 @@
 
     @testset "past: only the variables that the blocks remember must be complete" begin
         spec = ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature(copula = nothing), TN = Difference(:TX))
-        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
         days = Date(2007, 1, 1):Day(1):Date(2007, 1, 10)
         function pastwith(gap)       # the last 3 days, with a missing value of `gap` at station 1 on the last day
             cols = [v => (M = Matrix{Union{Missing,Float64}}(wd[v][:, end-2:end]); v == gap && (M[1, end] = missing); M)
@@ -204,7 +204,7 @@
 
     @testset "a Rain block under another name than RR remembers its past" begin
         wx = WeatherData((XR = Float64.(wd[:RR]),), dts; stations = stations(wd))
-        g = SWGC.fit(wx, ProductGenerator(NoRegimes(); XR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(),
+        g = SWGC.fit(ProductGenerator(NoRegimes(); XR = Rain(amount = nothing, copula = nothing)), wx; solver = LBFGS(),
             seed = 1, verbose = false)
         day = Date(2007, 1, 1):Day(1):Date(2007, 1, 1)
         wetfreq(x) = vec(mean(SWGC.simulate(g, day; nsim = 3000, seed = 4,
@@ -215,7 +215,7 @@
     @testset "frozen regimes that stop before the data end: a Difference fits on an empty past" begin
         short = Regimes(hmm, (DATE = dts[1:N-30], z = z[1:N-30]); stations = ["1", "2", "3"])
         spec = ProductGenerator(short; TX = Temperature(copula = nothing), TN = Difference(:TX))
-        g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
+        g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
         @test SWGC.dates(g) == dts[1:N-30]
         @test all(isfinite, g[:TN].shape) && all(isfinite, g[:TN].u) && isfinite(SWGC.loglikelihood(g))
     end

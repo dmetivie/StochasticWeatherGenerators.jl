@@ -5,8 +5,11 @@ using Dates, Random, Statistics
 using StochasticWeatherGeneratorsCore
 import StochasticWeatherGeneratorsCore as SWGC
 
-export SeasonalClimatology, CompositeToy, BrokenToy, MissingTolerantToy, ProbeToy, SlowToy, WeeklyToy, WeirdKindToy,
-    NoFitToy, BadResolveToy, LAST_CTX, FreeStartToy
+export SeasonalClimatology, CompositeToy, BrokenToy, MissingTolerantToy, ProbeToy, SlowToy, WeeklyToy, NoFitToy,
+    BadResolveToy, LAST_CTX, FreeStartToy, ToyFit
+
+"The algorithm of the toy classes: they have nothing to choose."
+struct ToyFit <: SWGC.AbstractFitAlgorithm end
 
 # ---------------------------------------------------------------- SeasonalClimatology
 
@@ -31,7 +34,6 @@ struct Component
 end
 
 SWGC.capabilities(alg::SeasonalClimatology) = (regimes = alg.K > 0,)
-SWGC.likelihood_kind(::Type{SeasonalClimatology}) = :exact
 SWGC.declared_kinds(::Type{SeasonalClimatology}) = (WIND = :positive,)
 SWGC.nregimes(g::FittedGenerator{SeasonalClimatology}) = spec(g).K > 0 ? spec(g).K : nothing
 SWGC.component(g::FittedGenerator{SeasonalClimatology}, var::Symbol) =
@@ -48,7 +50,7 @@ end
 circdist(a, b, T) = (d = abs(a - b); min(d, T - d))
 normlogpdf(x, m, s) = -0.5 * log(2π) - log(s) - 0.5 * ((x - m) / s)^2
 
-function SWGC.fit_generator(data, alg::SeasonalClimatology; past = nothing, seed, kw...)
+function SWGC.fit_generator(alg::SeasonalClimatology, data, ::ToyFit; past = nothing, seed, kw...)
     cal = SWGC.calendar(data)
     T = SWGC.period(cal)
     t = [SWGC.period_index(cal, d) for d in dates(data)]
@@ -81,8 +83,9 @@ function SWGC.fit_generator(data, alg::SeasonalClimatology; past = nothing, seed
     end
     history = (past_days = past === nothing ? 0 : length(dates(past)),
         past_last = past === nothing ? nothing : last(dates(past)), seed = seed)
-    info = SWGC.FitInfo(data; loglikelihood = ll, dof = nd * length(vars) * (2T + 1) + max(alg.K - 1, 0),
-        nobs = nd * nn * length(vars), history)
+    k, n = nd * length(vars) * (2T + 1) + max(alg.K - 1, 0), nd * nn * length(vars)
+    info = SWGC.FitInfo(data; likelihood = (climatology = SWGC.LikelihoodTerm(ll, k, n; objective = :marginal),),
+        nobs = n, history)
     return FittedGenerator(alg, (components = comps, K = alg.K), info)
 end
 
@@ -125,17 +128,18 @@ end
 
 "Same fit as SeasonalClimatology, with a composite likelihood."
 struct CompositeToy <: SWGC.AbstractGenerator end
-SWGC.likelihood_kind(::CompositeToy) = :composite
-function SWGC.fit_generator(data, alg::CompositeToy; kw...)
-    g = SWGC.fit_generator(data, SeasonalClimatology(); kw...)
-    return FittedGenerator(alg, params(g), fitinfo(g))
+function SWGC.fit_generator(alg::CompositeToy, data, fa::ToyFit; kw...)
+    g = SWGC.fit_generator(SeasonalClimatology(), data, fa; kw...)
+    t = fitinfo(g).likelihood.climatology
+    term = SWGC.LikelihoodTerm(t.loglikelihood, t.dof, t.nobs; objective = :composite)
+    return FittedGenerator(alg, params(g), SWGC.FitInfo(data; likelihood = (climatology = term,), nobs = t.nobs))
 end
 
 "Broken on purpose: `:nan` leaves a NaN, `:throw` throws in member 3, `:wrongtype` fits to a NamedTuple, `:nosim` cannot simulate."
 struct BrokenToy{M} <: SWGC.AbstractGenerator end
 BrokenToy(mode::Symbol) = BrokenToy{mode}()
-SWGC.fit_generator(data, alg::BrokenToy; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
-SWGC.fit_generator(data, ::BrokenToy{:wrongtype}; kw...) = (params = 1,)
+SWGC.fit_generator(alg::BrokenToy, data, ::ToyFit; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
+SWGC.fit_generator(::BrokenToy{:wrongtype}, data, ::ToyFit; kw...) = (params = 1,)
 function SWGC.simulate_member!(rng, buf, g::FittedGenerator{BrokenToy{:nan}}, ctx)
     foreach(v -> buf[v] .= 1.0, variables(buf))
     buf[first(variables(buf))][1, end] = NaN
@@ -148,7 +152,7 @@ end
 "Station means of the available values; it accepts gaps (`handles_missing`) and has no likelihood."
 struct MissingTolerantToy <: SWGC.AbstractGenerator end
 SWGC.capabilities(::Type{MissingTolerantToy}) = (handles_missing = true,)
-SWGC.fit_generator(data, alg::MissingTolerantToy; kw...) = FittedGenerator(alg,
+SWGC.fit_generator(alg::MissingTolerantToy, data, ::ToyFit; kw...) = FittedGenerator(alg,
     Dict(v => [mean(skipmissing(data[v][s, :])) for s in eachindex(stations(data))] for v in variables(data)),
     SWGC.FitInfo(data))
 
@@ -158,7 +162,7 @@ const LAST_CTX = Ref{Any}(nothing)
 struct ProbeToy <: SWGC.AbstractGenerator end
 SWGC.requested_variables(::ProbeToy) = [:TX]
 SWGC.capabilities(::ProbeToy) = (regimes = true,)
-SWGC.fit_generator(data, alg::ProbeToy; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
+SWGC.fit_generator(alg::ProbeToy, data, ::ToyFit; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
 function SWGC.simulate_member!(rng, buf, g::FittedGenerator{ProbeToy}, ctx)
     LAST_CTX[] = ctx
     p = SWGC.period_indices(ctx)
@@ -171,7 +175,7 @@ struct FreeStartToy <: SWGC.AbstractGenerator end
 SWGC.requested_variables(::FreeStartToy) = [:TX]
 SWGC.capabilities(::FreeStartToy) = (regimes = true, given_without_past = true)
 SWGC.nregimes(::FittedGenerator{FreeStartToy}) = 3
-SWGC.fit_generator(data, alg::FreeStartToy; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
+SWGC.fit_generator(alg::FreeStartToy, data, ::ToyFit; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
 function SWGC.simulate_member!(rng, buf, g::FittedGenerator{FreeStartToy}, ctx)
     LAST_CTX[] = ctx
     gv = SWGC.given(ctx)
@@ -181,7 +185,7 @@ end
 
 struct SlowToy <: SWGC.AbstractGenerator end
 SWGC.requested_variables(::SlowToy) = [:TX]
-SWGC.fit_generator(data, alg::SlowToy; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
+SWGC.fit_generator(alg::SlowToy, data, ::ToyFit; kw...) = FittedGenerator(alg, nothing, SWGC.FitInfo(data))
 function SWGC.simulate_member!(rng, buf, g::FittedGenerator{SlowToy}, ctx)
     buf[:TX] .= SWGC.member(ctx)
     sleep(0.002)   # lets the other members run meanwhile: they must not share a buffer
@@ -191,17 +195,20 @@ end
 struct WeeklyToy <: SWGC.AbstractGenerator end
 SWGC.timestep(::Type{WeeklyToy}) = Week(1)
 
-struct WeirdKindToy <: SWGC.AbstractGenerator end
-SWGC.likelihood_kind(::WeirdKindToy) = :weird
-
 struct NoFitToy <: SWGC.AbstractGenerator end
 
 struct BadResolveToy <: SWGC.AbstractGenerator end
 SWGC.resolve(::BadResolveToy, data) = :oops
 
+# every toy but NoFitToy fits with ToyFit by default
+const _FITTED_TOYS = Union{SeasonalClimatology,CompositeToy,BrokenToy,MissingTolerantToy,ProbeToy,FreeStartToy,SlowToy,
+    WeeklyToy,BadResolveToy}
+SWGC.default_algorithm(::_FITTED_TOYS) = ToyFit()
+
 function __init__()
     SWGC.register_type(SeasonalClimatology)
     SWGC.register_type(Component)
+    SWGC.register_type(ToyFit)
 end
 
 end

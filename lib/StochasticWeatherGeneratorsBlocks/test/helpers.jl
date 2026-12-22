@@ -18,9 +18,9 @@ readfix(name) = JSON.parsefile(joinpath(FIX, name))
 # index h of a legacy WGEN state vector (oldest day first), as `1 + Σ s[p-i+1] 2^(p-i)`
 legacy_h(state) = (p = length(state); 1 + sum(state[p-i+1] * 2^(p - i) for i in 1:p))
 
-# a fitted generator assembled by hand, for tests of the read-outs
-function manual_fit(spec, blocks::NamedTuple; K = 1, history = (;), loglikelihood = -100.0, dof = 10, nobs = 1000,
-        source = nothing, path = nothing)
+# a fitted generator assembled by hand, for tests of the read-outs: each block has log-likelihood -10 with 2 parameters
+# and 100 observations
+function manual_fit(spec, blocks::NamedTuple; K = 1, history = (;), nobs = 1000, source = nothing, path = nothing)
     wd = fixture_data().wd
     src = source === nothing ? B.NoRegimes() : source
     hmm = K > 1 ? SPSM.SmoothARPeriodicHMM(K, length(stations(wd)), 366; memory = 1, season = (A = 1, B = 1)) : nothing
@@ -30,7 +30,7 @@ function manual_fit(spec, blocks::NamedTuple; K = 1, history = (;), loglikelihoo
         nothing, 0, nothing, false)
     fb = map(b -> B.FittedBlock(b, (marker = 1,), -10.0, 2, 100), blocks)
     params = B.ProductParams(R, fb, collect(keys(blocks)), 1, nothing)
-    info = SWGC.FitInfo(wd; loglikelihood, dof, nobs, history)
+    info = SWGC.FitInfo(wd; likelihood = B._likelihood_terms(spec, R, fb), nobs, history)
     return SWGC.FittedGenerator(spec, params, info)
 end
 

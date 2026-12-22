@@ -1,7 +1,7 @@
 @testset "WeatherSimulation tables" begin
     t = station_table(; dates = Date(2000):Day(1):Date(2001, 12, 31))
     ta = (date = t.DATE, station = t.STAID, TMAX = t.TX, PRCP = t.RR, LAT = t.LAT, LON = t.LON)
-    g = fit(ta, SeasonalClimatology(K = 2); seed = 1, verbose = false)
+    g = fit(SeasonalClimatology(K = 2), ta; seed = 1, verbose = false)
     sd = Date(2002):Date(2002, 1, 25)
     N, D, M = length(sd), 3, 3
     sims = simulate(g, sd; nsim = M, seed = 7)
@@ -69,9 +69,9 @@
         # a simulated member can serve as `past` and as fit data
         nxt = Date(2002, 1, 26):Date(2002, 2, 5)
         @test size(simulate(g, nxt; seed = 1, past = m2)[:TX]) == (D, length(nxt), 1)
-        @test fit(m2, SeasonalClimatology(); seed = 1) isa FittedGenerator
+        @test fit(SeasonalClimatology(), m2; seed = 1) isa FittedGenerator
         one = (DATE = collect(Date(2000):Date(2000, 12, 31)), TX = randn(Xoshiro(2), 366))
-        s1 = simulate(fit(one, SeasonalClimatology(); verbose = false), Date(2001):Date(2001, 1, 10); nsim = 2, seed = 1)
+        s1 = simulate(fit(SeasonalClimatology(), one; verbose = false), Date(2001):Date(2001, 1, 10); nsim = 2, seed = 1)
         @test Tables.columnnames(Tables.columns(s1)) == (:member, :DATE, :TX)
         @test SWGC.member(s1, 1).stationcol === nothing
     end

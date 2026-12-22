@@ -9,12 +9,17 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
     hmm = SPSM.SmoothARPeriodicHMM(Float64.(ref["a"]), nestedarray(ref["theta_A"]), nestedarray(ref["theta_B"]), 366)
     frozen = Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"])
     spec = ProductGenerator(frozen; RR = Rain(), TX = Temperature(), TN = Difference(:TX))
-    g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 7, verbose = false)
+    g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 7, verbose = false)
     # the same generator with learned regimes
-    gl = SWGC.fit(wd, ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
-        RR = Rain(amount = nothing, copula = nothing)); solver = LBFGS(), seed = 1, verbose = false)
+    gl = SWGC.fit(ProductGenerator(Regimes(K = 2, init = hmm, em = (maxiter = 8, tol = 1e-3, robust = true));
+        RR = Rain(amount = nothing, copula = nothing)), wd; solver = LBFGS(), seed = 1, verbose = false)
     prm = SWGC.params(g)
     @test prm.order == [:RR, :TX, :TN] && SWGC.nregimes(g) == 2
+    # the default algorithm, given or not, gives the same fit
+    gl0 = SWGC.fit(SWGC.spec(gl), wd, SWGC.default_algorithm(SWGC.spec(gl)); solver = LBFGS(), seed = 1, verbose = false)
+    @test SWGC.fitalgorithm(gl0) == SWGC.fitalgorithm(gl) == TwoStage()
+    @test SWGC.fitinfo(gl0).likelihood == SWGC.fitinfo(gl).likelihood && SWGC.decode(gl0).regime == SWGC.decode(gl).regime
+    @test SWGC.transitions(gl0) == SWGC.transitions(gl)
     @test SWGC.simulated_variables(g) == [:RR, :TX, :TN]
 
     @testset "curves" begin
@@ -51,22 +56,34 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         end
     end
 
-    @testset "information criteria by block" begin
-        bb = SWGC.bic(g; by = :block)
+    @testset "information criteria by component" begin
+        bb = SWGC.bic(g; by = :components)
         @test keys(bb) == (:RR, :TX, :TN)
         for name in (:RR, :TX, :TN)
             fb = prm.blocks[name]
             @test bb[name] ≈ -2fb.loglik + fb.dof * log(fb.nobs)
         end
-        @test SWGC.aic(g; by = :block).TX ≈ -2prm.blocks.TX.loglik + 2prm.blocks.TX.dof
-        @test SWGC.aicc(g; by = :block).TX > SWGC.aic(g; by = :block).TX
-        @test SWGC.bic(g) ≈ -2SWGC.loglikelihood(g) + SWGC.dof(g) * log(SWGC.nobs(g))
+        @test SWGC.aic(g; by = :TX) ≈ -2prm.blocks.TX.loglik + 2prm.blocks.TX.dof
+        @test SWGC.aicc(g; by = :TX) > SWGC.aic(g; by = :TX)
+        @test SWGC.bic(g) ≈ sum(bb)
         @test SWGC.loglikelihood(g) ≈ sum(fb.loglik for fb in values(prm.blocks))
-        # with learned regimes the Stage-1 likelihood is a block of its own
-        bl = SWGC.bic(gl; by = :block)
-        @test keys(bl) == (:regimes, :RR) && bl.regimes ≈ -2 * SWGC.params(gl).regimes.loglikelihood +
-              SWGC.params(gl).regimes.dof * log(N - 1)
+        @test all(t -> t.objective === :conditional && t.numerics === :exact, SWGC.fitinfo(g).likelihood)
         @test_throws ArgumentError SWGC.bic(g; by = :other)
+        @test_throws ArgumentError SWGC.icl(g)
+        # with learned regimes the marginal likelihood of the regimes is a term of its own, which a total cannot add
+        R = SWGC.params(gl).regimes
+        bl = SWGC.bic(gl; by = :components)
+        @test keys(bl) == (:regimes, :RR) && bl.regimes ≈ -2 * R.loglikelihood + R.dof * log(N - 1)
+        @test SWGC.fitinfo(gl).likelihood.regimes.objective === :marginal
+        err = try SWGC.loglikelihood(gl) catch e e end
+        @test err isa ArgumentError && occursin("by = :components", err.msg)
+        @test_throws ArgumentError SWGC.bic(gl)
+        # the ICL of the regimes, from the joint log-likelihood of the rain occurrence and the decoded path
+        Y = Matrix{Bool}(Matrix{Float64}(wd[:RR]) .> 0)
+        n2t = [SWGC.period_index(SWGC.calendar(wd), d) for d in dts[2:end]]
+        ccl = SPSM.complete_loglikelihood(R.hmm, Y[:, 2:end], Y[:, 1:1], R.path; n2t)
+        @test SWGC.icl(gl) ≈ ccl - R.dof * log(N - 1) / 2
+        @test ccl < R.loglikelihood
     end
 
     @testset "decode with data" begin
@@ -86,7 +103,7 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
               mean(SWGC.decode(g, wd[dts[11]:Day(1):dts[end]]).regime .== d.regime[11:end]) > 0.99
         @test_throws ArgumentError SWGC.decode(g, wd; method = :posterior)
         @test_throws ArgumentError SWGC.decode(g, wd; method = :other)
-        none = SWGC.fit(wd, ProductGenerator(NoRegimes(); TX = Temperature()); seed = 1, verbose = false)
+        none = SWGC.fit(ProductGenerator(NoRegimes(); TX = Temperature()), wd; seed = 1, verbose = false)
         @test_throws ArgumentError SWGC.decode(none, wd)
         @test_throws ArgumentError SWGC.decode(none)
     end
@@ -98,7 +115,7 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         g2 = SWGC.load_generator(IOBuffer(saved))
         p2 = SWGC.params(g2)
         @test SWGC.spec(g2) == SWGC.spec(g) && SWGC.nregimes(g2) == 2 && p2.training === nothing
-        @test p2.order == prm.order && p2.maxmemory == prm.maxmemory && SWGC.fitinfo(g2).history.additional_loss === false
+        @test p2.order == prm.order && p2.maxmemory == prm.maxmemory && SWGC.fitinfo(g2).likelihood == SWGC.fitinfo(g).likelihood
         @test SWGC.loglikelihood(g2) == SWGC.loglikelihood(g) && SWGC.dof(g2) == SWGC.dof(g) && SWGC.fitinfo(g2).seed == 7
         @test p2.regimes.path == prm.regimes.path && p2.regimes.A == prm.regimes.A && p2.regimes.clim == prm.regimes.clim
         @test p2.regimes.freq == prm.regimes.freq && p2.regimes.fullpath == prm.regimes.fullpath
@@ -129,7 +146,7 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         @test all(s1[:TN] .< s1[:TX]) && all(s1[:RR] .>= 0)
         # readouts survive
         @test SWGC.decode(g2).regime == SWGC.decode(g).regime && curve(g2, :TX, :μ; station = "1") == curve(g, :TX, :μ; station = "1")
-        @test SWGC.bic(g2; by = :block) == SWGC.bic(g; by = :block) && SWGC.transitions(g2) == SWGC.transitions(g)
+        @test SWGC.bic(g2; by = :components) == SWGC.bic(g; by = :components) && SWGC.transitions(g2) == SWGC.transitions(g)
         # a file, and a package that is not loaded
         path = tempname()
         SWGC.save_generator(path, g)

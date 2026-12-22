@@ -269,11 +269,10 @@ grid_specs = ["g11" => g11, "g12" => g12, "g21" => g21, "g22" => g22]
 display(DataFrame(model=first.(grid_specs),
     occurrence=["independent", "independent", "spatial", "spatial"],
     amounts=["mixture of exponentials", "spliced EGPD", "spliced EGPD", "spliced EGPD"],
-    dependence=["Gaussian copula", "conditional field", "Gaussian copula", "conditional field"],
-    likelihood_kind=[likelihood_kind(g) for (_, g) in grid_specs]))
+    dependence=["Gaussian copula", "conditional field", "Gaussian copula", "conditional field"]))
 
 md"""
-`likelihood_kind` is the kind of log-likelihood that a model reports, the weakest of its parts. A spatial occurrence is estimated by quasi-Monte Carlo (`:mc_noisy`), and the conditional field is fitted by a pairwise likelihood (`:composite`), for which `aic`, `bic` and `aicc` are not defined.
+A fitted model reports one log-likelihood term per part in `fitinfo(g).likelihood`, each with its objective and numerics. The log-likelihood of a spatial occurrence is estimated by quasi-Monte Carlo (numerics `:mc`), and the conditional field is fitted by a pairwise likelihood (objective `:composite`), for which `aic`, `bic` and `aicc` are not defined.
 """
 
 md"""
@@ -293,7 +292,7 @@ This call replaces the whole `fit_rain_generator` of the paper's code (`fit_real
 The slice fits and the M-steps of the EM warn each time they stop at their iteration cap, which is expected here.
 """
 
-@time "Fit the paper model g22" swg = fit(obs, g22; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=true)
+@time "Fit the paper model g22" swg = fit(g22, obs; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=true)
 
 md"""
 Printing the fitted generator shows the model that was resolved, as code:
@@ -633,7 +632,7 @@ md"""
 ## The 2 × 2 grid, fitted
 
 We fit `g11` and `g21` on the same data, simulate them and compare the same statistics with the paper model `g22`.
-`loglikelihood(g)` adds the log-likelihood of the regimes and of the rain block. The one of a spatial occurrence is estimated by quasi-Monte Carlo, and for the conditional field the block counts the margins only, so these values are indicative, and `bic`, `aic` and `aicc` throw for a composite likelihood (see `likelihood_kind`).
+`loglikelihood(g; by = :regimes)` and `loglikelihood(g; by = :RR)` are the log-likelihoods of the regimes and of the rain block; they have different objectives, so `loglikelihood(g)` does not add them. The one of a spatial occurrence is estimated by quasi-Monte Carlo, and for the conditional field the block counts the margins only, so these values are indicative, and `bic`, `aic` and `aicc` throw for a composite likelihood.
 
 The grid is fitted in the fast run only (`SWG_TUTO_GRID=true` fits it in the full run too). `g12` is not fitted by default: with the independent occurrence, the optimization of the pairwise likelihood of the field was much slower (15 to 25 minutes in the fast run, against a few minutes for `g22`). Set `SWG_TUTO_G12=true` to fit it.
 """
@@ -651,15 +650,15 @@ grid = Dict{String,Any}("g22" => swg)
 grid_sims = Dict{String,Any}("g22" => rs)
 
 for name in grid_fitted
-    grid[name] = @time "Fit $name" fit(obs, Dict(grid_specs)[name]; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=false)
+    grid[name] = @time "Fit $name" fit(Dict(grid_specs)[name], obs; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=false)
     grid_sims[name] = @time "Simulations $name" simulate(grid[name], window; nsim=Nb, seed=1)[:RR]
 end
 
 if RUN_GRID
     grid_stats = Dict(name => (name == "g22" ? stats_sim : simulated_statistics(grid_sims[name])) for name in grid_names)
     display(DataFrame(model=grid_names,
-        likelihood_kind=[likelihood_kind(grid[name]) for name in grid_names],
-        loglikelihood=[loglikelihood(grid[name]) for name in grid_names],
+        loglikelihood_regimes=[loglikelihood(grid[name]; by=:regimes) for name in grid_names],
+        loglikelihood_RR=[loglikelihood(grid[name]; by=:RR) for name in grid_names],
         mse_occurrence=[mse(:cor_occ, grid_stats[name]) for name in grid_names],
         mse_amount=[mse(:cor_amount, grid_stats[name]) for name in grid_names],
         lag1_sim=[mean(grid_stats[name].lag1) for name in grid_names],
@@ -707,7 +706,7 @@ The first day of the replicate is its `past`. This repeats the whole fit (about 
 const RUN_BOOTSTRAP = get(ENV, "SWG_TUTO_BOOTSTRAP", "false") == "true" #src
 if RUN_BOOTSTRAP #src
     replicate = SWGC.member(sims, 1) #src
-    swg_replicate = @time "Fit the replicate" fit(replicate, spec(swg); solver=LBFGS(linesearch=BackTracking()), seed=2, verbose=false) #src
+    swg_replicate = @time "Fit the replicate" fit(spec(swg), replicate; solver=LBFGS(linesearch=BackTracking()), seed=2, verbose=false) #src
     println("field of the fit:       ", swg[:RR].copula.structure) #src
     println("field of the replicate: ", swg_replicate[:RR].copula.structure) #src
 end #src

@@ -161,7 +161,7 @@ Everything else is chosen from the columns of the data, with the model of this t
 Each fit step is announced by an info line, for instance the overlap of the regimes with the data.
 """
 
-@time "Fit all variables" swg = fit(obs, RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1))); seed=1)
+@time "Fit all variables" swg = fit(RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1))), obs; seed=1)
 
 md"""
 Printing the fitted generator shows the model that was resolved from the data, as code that you can run again:
@@ -191,8 +191,8 @@ md"""
 `RegimeHMM(spec(swg); ...)` copies a model and replaces some blocks. Let us ask whether `TX` needs a richer seasonal mean, with a degree $2$ mean, a constant autocorrelation and a degree $1$ standard deviation. The Bayesian information criterion of each block tells (the lower, the better).
 """
 
-swg_TX2 = fit(obs, RegimeHMM(spec(swg); TX=Temperature(season=(μ=2, ρ=0, σ=1))); seed=1, verbose=false)
-bic(swg; by=:block).TX, bic(swg_TX2; by=:block).TX
+swg_TX2 = fit(RegimeHMM(spec(swg); TX=Temperature(season=(μ=2, ρ=0, σ=1))), obs; seed=1, verbose=false)
+bic(swg; by=:TX), bic(swg_TX2; by=:TX)
 
 md"""
 The degree 1 model is kept (the other blocks do not depend on this choice, as the BIC of the other blocks is unchanged).

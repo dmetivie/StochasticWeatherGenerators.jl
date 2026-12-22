@@ -88,7 +88,7 @@
             maxiters = 40, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
         field = ConditionalField(GneitingMatern; ties = :jitter, sampler = GibbsSampler(sweeps = 1),
             estimator = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start))
-        g = SWGC.fit(cp.wd, ProductGenerator(NoRegimes(); RR = Rain(amount = margins, copula = field)); seed = 1, solver = LBFGS())
+        g = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = margins, copula = field)), cp.wd; seed = 1, solver = LBFGS())
         θ = SWGC.params(g).blocks.RR.θ
         @test θ.copula isa ST.ConditionalFieldParams
         io = IOBuffer()
@@ -110,7 +110,7 @@
         @test field2.sampler === GibbsSampler(1)
         refit = ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
             copula = ConditionalField(GneitingMatern; estimator = field2.estimator)))
-        err = try SWGC.fit(cp.wd, refit; seed = 1) catch e e end
+        err = try SWGC.fit(refit, cp.wd; seed = 1) catch e e end
         @test err isa ArgumentError && occursin("PairwiseCensored", err.msg) && occursin("not saved", err.msg) && occursin("LBFGS()", err.msg)
     end
 end

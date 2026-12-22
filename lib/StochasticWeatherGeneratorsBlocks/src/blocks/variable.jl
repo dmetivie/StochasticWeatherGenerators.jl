@@ -43,7 +43,6 @@ end
 Temperature(; kw...) = Variable(Normal; kw...)
 
 memory(::Variable) = 1
-SWGC.likelihood_kind(::Variable) = :conditional
 has_additional_loss(v::Variable) = v.additional_loss !== nothing
 
 """

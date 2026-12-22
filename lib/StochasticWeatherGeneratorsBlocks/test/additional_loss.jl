@@ -45,29 +45,32 @@ if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :CurvePenalty) && isdefined
                     RR = Rain(amount = nothing, copula = nothing)),
             ]
             for (label, spec) in specs
-                g = SWGC.fit(wd, spec; solver = LBFGS(), seed = 1, verbose = false)
-                @test SWGC.fitinfo(g).history.additional_loss === true
-                for f in (SWGC.bic, SWGC.aic, SWGC.aicc, g -> SWGC.bic(g; by = :block))
-                    err = try f(g); nothing catch e; e end
-                    @test err isa ArgumentError && occursin("additional_loss", err.msg)
+                g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 1, verbose = false)
+                lt = SWGC.fitinfo(g).likelihood
+                name = only(n for (n, t) in pairs(lt) if t.penalized)
+                @test name === (label == "regimes" ? :regimes : Symbol(first(split(label))))
+                for f in (SWGC.bic, SWGC.aic, SWGC.aicc)
+                    err = try f(g; by = name); nothing catch e; e end
+                    @test err isa ArgumentError && occursin("penalized fit of $name", err.msg)
+                    @test_throws ArgumentError f(g)
                 end
-                @test isfinite(SWGC.loglikelihood(g))
+                @test isfinite(SWGC.loglikelihood(g; by = name))
             end
         end
 
         @testset "persistence of the helpers and of a user function" begin
             for h in (SPSM.RidgePenalty(1.0), SPSM.DifferencePenalty(2.0; order = 2, cyclic = true), SPSM.CurvePenalty(10.0; order = 2))
-                g = SWGC.fit(wd, ProductGenerator(frozen; TX = Temperature(copula = nothing, additional_loss = h));
+                g = SWGC.fit(ProductGenerator(frozen; TX = Temperature(copula = nothing, additional_loss = h)), wd;
                     solver = LBFGS(), seed = 1, verbose = false)
                 io = IOBuffer()
                 SWGC.save_generator(io, g)
                 g2 = SWGC.load_generator(IOBuffer(take!(io)))
                 @test SWGC.spec(g2) == SWGC.spec(g) && SWGC.spec(g2).blocks.TX.additional_loss == h
-                @test SWGC.fitinfo(g2).history.additional_loss === true
+                @test SWGC.fitinfo(g2).likelihood.TX.penalized
                 @test_throws ArgumentError SWGC.bic(g2)
             end
             f(phi, θ, p) = 0.0
-            g = SWGC.fit(wd, ProductGenerator(frozen; TX = Temperature(copula = nothing, additional_loss = f));
+            g = SWGC.fit(ProductGenerator(frozen; TX = Temperature(copula = nothing, additional_loss = f)), wd;
                 solver = LBFGS(), seed = 1, verbose = false)
             io = IOBuffer()
             err = try SWGC.save_generator(io, g); nothing catch e; e end
@@ -77,7 +80,7 @@ if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :CurvePenalty) && isdefined
         @testset "reserved combinations" begin
             @test_throws ArgumentError Occurrence(season = Monthly(), additional_loss = SPSM.RidgePenalty(1.0))
             wd1 = wd
-            err = try SWGC.fit(wd1, ProductGenerator(Regimes(K = 2:3, additional_loss = SPSM.RidgePenalty(1.0)); RR = Rain());
+            err = try SWGC.fit(ProductGenerator(Regimes(K = 2:3, additional_loss = SPSM.RidgePenalty(1.0)); RR = Rain()), wd1;
                 solver = LBFGS(), seed = 1, verbose = false); nothing catch e; e end
             @test err isa ArgumentError && occursin("range of K", err.msg)
         end

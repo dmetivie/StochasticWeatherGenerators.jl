@@ -162,8 +162,11 @@ function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, ver
         _viterbi(model, Yfit, Ypast; n2t)
     pdates = Date.(dts[idx])
     clim, freq = _climatology(ẑ, pdates, K, T)
+    ccl = sp isa Spatial ?
+        _complete_loglikelihood(model, Yfit, Ypast, ẑ; n2t, rng = SWGC.stream(seed, :fit, "regimes/complete")) :
+        _complete_loglikelihood(model, Yfit, Ypast, ẑ; n2t)
     hist = (converged = _converged(sf.history), iterations = _iterations(sf.history),
-        loglikelihood = SWGC.loglikelihood(sf))
+        loglikelihood = SWGC.loglikelihood(sf), complete_loglikelihood = ccl)
     if sp isa Spatial
         ih = independent === nothing ? nothing : (converged = _converged(independent.history),
             iterations = _iterations(independent.history), loglikelihood = SWGC.loglikelihood(independent))

@@ -328,7 +328,7 @@
             maxiters = 40, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
 
         @testset "Monthly occurrence and one regime" begin
-            g = SWGC.fit(cp.wd, rain(quick(); occurrence = Occurrence(season = Monthly())); seed = 1)
+            g = SWGC.fit(rain(quick(); occurrence = Occurrence(season = Monthly())), cp.wd; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
             @test θ.occurrence.monthly && θ.copula isa ST.ConditionalFieldParams && isfinite(θ.copula.loglik)
             sims = SWGC.simulate(g, 2005; nsim = 2, seed = 2)
@@ -340,7 +340,7 @@
 
         @testset "one site" begin
             wd1 = SWGC.WeatherData((RR = cp.R[1:1, :],), cp.dates; stations = [1], coords = (LAT = [47.0], LON = [2.0]))
-            g = SWGC.fit(wd1, rain(quick()); seed = 1)
+            g = SWGC.fit(rain(quick()), wd1; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
             @test θ.copula.distances == zeros(1, 1) && θ.copula.npairs == (0, 1) && isfinite(θ.copula.loglik)
             R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
@@ -352,7 +352,7 @@
             wd = SWGC.WeatherData((RR = cp.R[:, 1:n],), cp.dates[1:n]; stations = collect(1:D),
                 coords = (LAT = Float64.(cp.meta["sites"]["LAT"]), LON = Float64.(cp.meta["sites"]["LON"])),
                 calendar = SWGC.NoLeap365())
-            g = SWGC.fit(wd, rain(quick()); seed = 1)
+            g = SWGC.fit(rain(quick()), wd; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
             @test isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
             R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
@@ -370,7 +370,7 @@
                 LON = Float64.(cp.meta["sites"]["LON"])))
             alg = ProductGenerator(Regimes(hmm, (cp.dates, cp.z); stations = 1:D);
                 RR = Rain(amount = lite_margins, copula = quick(ties = :jitter)))
-            g = @test_logs (:warn, r"regime 2 has 0 wet day") match_mode = :any SWGC.fit(wd, alg; seed = 1, solver = LBFGS())
+            g = @test_logs (:warn, r"regime 2 has 0 wet day") match_mode = :any SWGC.fit(alg, wd; seed = 1, solver = LBFGS())
             θ = SWGC.params(g).blocks.RR.θ
             @test (2, 1) in θ.amounts.fallback && isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
             @test θ.amounts.laws[2, 100, 1] == θ.amounts.laws[1, 100, 1]

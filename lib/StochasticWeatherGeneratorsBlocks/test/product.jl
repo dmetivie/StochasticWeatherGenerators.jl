@@ -10,7 +10,7 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
 
     @testset "ProductGenerator" begin
         p = ProductGenerator(Regimes(K = 2); RR = Rain(), TX = Temperature())
-        @test p.regimes == Regimes(K = 2) && keys(p.blocks) == (:RR, :TX) && p.estimation == TwoStage()
+        @test p.regimes == Regimes(K = 2) && keys(p.blocks) == (:RR, :TX)
         @test p isa B.AbstractProductClass && p isa SWGC.AbstractGenerator
         @test B.product(p) === p && expand(p) === p
         @test ProductGenerator().regimes isa NoRegimes && isempty(ProductGenerator().blocks)
@@ -18,17 +18,15 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test_throws ArgumentError ProductGenerator(1; RR = Rain())
         @test_throws ArgumentError ProductGenerator(; RR = 1)
         @test_throws ArgumentError ProductGenerator(; RR = Rain, TX = Temperature())
-        @test_throws ArgumentError ProductGenerator(; estimation = :joint, RR = Rain())
+        @test_throws ArgumentError ProductGenerator(; estimation = TwoStage(), RR = Rain())
+        @test SWGC.default_algorithm(p) == TwoStage() && TwoStage() isa SWGC.AbstractFitAlgorithm
 
         @test SWGC.capabilities(p) == (regimes = true,)
         @test SWGC.capabilities(ProductGenerator(; RR = Rain())) == (regimes = false,)
         @test SWGC.regime_source(p) == Regimes(K = 2) && SWGC.regime_source(ProductGenerator()) isa NoRegimes
         @test SWGC.requested_variables(ProductGenerator(; TN = Difference(:TX), RR = Rain())) == [:TN, :RR, :TX]
-        @test SWGC.likelihood_kind(ProductGenerator(; RR = Rain(), TX = Temperature())) == :conditional
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = Rain())) == :plugin
-        @test SWGC.likelihood_kind(ProductGenerator(frozen; RR = Rain())) == :plugin
-        @test SWGC.likelihood_kind(ProductGenerator(; RR = Rain(), TX = BareBlock())) == :none
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = BareBlock())) == :none
+        @test B.likelihood_objective(Rain()) === :conditional && B.likelihood_objective(BareBlock()) === :conditional
+        @test B.reports_likelihood(p) && !B.is_penalized(Rain()) && !B.is_penalized(BareBlock())
     end
 
     @testset "dependency order" begin
@@ -134,27 +132,34 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test_throws ArgumentError SWGC.transitions(g1)
         @test_throws ArgumentError SWGC.regime_model(g1)
 
-        @test SWGC.bic(g1) == -2 * -100.0 + 10 * log(1000)
-        @test SWGC.aic(g1) == -2 * -100.0 + 2 * 10
-        @test SWGC.aicc(g1) ≈ SWGC.aic(g1) + 2 * 10 * 11 / (1000 - 10 - 1)
-        @test SWGC.bic(g1; by = :block) isa NamedTuple && keys(SWGC.bic(g1; by = :block)) == (:RR, :TX)
+        @test keys(SWGC.fitinfo(g1).likelihood) == (:RR, :TX) && SWGC.loglikelihood(g1) == -20.0 && SWGC.dof(g1) == 4
+        @test SWGC.bic(g1) ≈ 2 * (20.0 + 2 * log(100))
+        @test SWGC.aic(g1) == 2 * (20.0 + 2 * 2)
+        @test SWGC.aicc(g1) ≈ SWGC.aic(g1) + 2 * (2 * 2 * 3 / (100 - 2 - 1))
+        @test keys(SWGC.bic(g1; by = :components)) == (:RR, :TX) && SWGC.bic(g1; by = :TX) ≈ 20.0 + 2 * log(100)
         @test_throws ArgumentError SWGC.bic(g1; by = :other)
+        @test_throws ArgumentError SWGC.icl(g1)
     end
 
-    @testset "information criteria are refused with additional_loss" begin
+    @testset "information criteria are refused on penalized terms" begin
         spec = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(additional_loss = identity)), TX = Temperature())
-        g = manual_fit(spec, spec.blocks; history = (additional_loss = true,))
-        for f in (SWGC.bic, SWGC.aic, SWGC.aicc, g -> SWGC.bic(g; by = :block), g -> SWGC.aic(g; by = :block))
+        g = manual_fit(spec, spec.blocks)
+        @test SWGC.fitinfo(g).likelihood.RR.penalized && !SWGC.fitinfo(g).likelihood.TX.penalized
+        for f in (SWGC.bic, SWGC.aic, SWGC.aicc, g -> SWGC.bic(g; by = :components), g -> SWGC.aic(g; by = :RR))
             err = try f(g); nothing catch e; e end
-            @test err isa ArgumentError && occursin("additional_loss", err.msg) && occursin("blocks: RR", err.msg)
+            @test err isa ArgumentError && occursin("penalized fit of RR", err.msg)
         end
-        @test SWGC.loglikelihood(g) == -100.0
+        @test SWGC.loglikelihood(g) == -20.0 && SWGC.bic(g; by = :TX) ≈ 20.0 + 2 * log(100)
 
-        rspec = ProductGenerator(Regimes(K = 2, additional_loss = identity); RR = Rain(), TX = Temperature(additional_loss = identity))
-        gr = manual_fit(rspec, rspec.blocks; K = 2, history = (additional_loss = true,), source = rspec.regimes)
-        err = try SWGC.bic(gr); nothing catch e; e end
-        @test err isa ArgumentError && occursin("blocks: regimes, TX", err.msg)
-        # without the flag in the history nothing is refused
-        @test SWGC.bic(manual_fit(spec, spec.blocks; history = (additional_loss = false,))) isa Float64
+        # a shrinkage, a harmonic shrinkage or a pooled tail is a penalty too
+        @test B.is_penalized(Seasonal(Gamma; pooled_maxiters = 10, shrinkage = 0.5))
+        @test B.is_penalized(Seasonal(Gamma; pooled_maxiters = 10, harmonic_shrinkage = (α = 1.0,)))
+        @test !B.is_penalized(Seasonal(Gamma; pooled_maxiters = 10, harmonic_shrinkage = (α = 0.0,)))
+        @test !B.is_penalized(Seasonal(Gamma)) && B.is_penalized(SeasonalProbability(shrinkage = 0.1))
+        tail = Seasonal(EGPD)
+        @test B.is_penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites())))
+        @test !B.is_penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)))
+        @test B.is_penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0,
+            weight = SeasonalProbability(shrinkage = 0.1))))
     end
 end

@@ -26,20 +26,29 @@ MSTParams(regimes, margins::NamedTuple, covariance::CovarianceFit, distances::Ab
 # ---------------------------------------------------------------- the class protocol
 
 SWGC.requested_variables(m::MSTWeatherGen) = collect(Symbol, keys(m.variables))
-SWGC.likelihood_kind(::Type{<:MSTWeatherGen}) = :composite
 SWGC.capabilities(m::MSTWeatherGen) =
     m.regimes === nothing ? (given_without_past = true,) : (regimes = true, given_without_past = true)
 SWGC.nregimes(g::_MSTFit) = g.spec.regimes === nothing ? nothing : SWGC.params(g).regimes.K
 
 """
-    fit_generator(data::WeatherData, model::MSTWeatherGen; rng, solver = nothing, verbose = false, kw...)
+    MSTFit()
+
+The algorithm of [`MSTWeatherGen`](@ref): the labels and their transitions, the margins, then the covariance of each
+label by a censored pairwise likelihood.
+"""
+struct MSTFit <: SWGC.AbstractFitAlgorithm end
+
+SWGC.default_algorithm(::MSTWeatherGen) = MSTFit()
+
+"""
+    fit_generator(model::MSTWeatherGen, data::WeatherData, ::MSTFit; rng, solver = nothing, verbose = false, kw...)
 
 Fit `model` to the complete window `data`: the labels of the data days and their transitions, the margins of the
 variables and the latent field, then the covariance of each label by the censored pairwise likelihood of
 `model.estimator`, whose site pairs are drawn from `rng`.
 """
-function SWGC.fit_generator(data::SWGC.WeatherData, m::MSTWeatherGen; past = nothing, seed = nothing, rng = nothing,
-        solver = nothing, verbose::Bool = false, kw...)
+function SWGC.fit_generator(m::MSTWeatherGen, data::SWGC.WeatherData, ::MSTFit; past = nothing, seed = nothing,
+        rng = nothing, solver = nothing, verbose::Bool = false, kw...)
     # `past`, the data that `fit` finds before the window, is not used: the fit sees the window only
     coords = SWGC.coords(data)
     coords === nothing && throw(ArgumentError(
@@ -57,7 +66,8 @@ function SWGC.fit_generator(data::SWGC.WeatherData, m::MSTWeatherGen; past = not
                                           "$(m.estimator.maxlag) days apart, but the simulation keeps order = $(m.order) of them"
     cov = fit_covariance(Z, T, lab, h; season = m.season, estimator = m.estimator, coords, crs = data.crs, rng, verbose)
     prm = MSTParams(R, margins, cov, h, m.order, m.nodes, m.switch)
-    info = SWGC.FitInfo(data; loglikelihood = sum(cov.loglik), dof = _covariance_dof(cov), nobs = length(lab.z))
+    term = SWGC.LikelihoodTerm(sum(cov.loglik), _covariance_dof(cov), length(lab.z); objective = :composite)
+    info = SWGC.FitInfo(data; likelihood = (covariance = term,), nobs = length(lab.z))
     return SWGC.FittedGenerator(m, prm, info)
 end
 

@@ -28,12 +28,12 @@
         @test B.expand(alg) == B.product(alg)
         @test SWGC.resolve(alg, wd) === alg
         @test SWGC.capabilities(alg) == (regimes = false,)
-        @test SWGC.likelihood_kind(alg) == :none
+        @test SWGC.default_algorithm(alg) == B.TwoStage()
         @test B._block_order(B.product(alg)) == [:TX]
     end
 
     @testset "a third-party class fits, simulates and survives JSON through the engine" begin
-        g = SWGC.fit(wd, ToyBlocks.ToyClass(); seed = 3)
+        g = SWGC.fit(ToyBlocks.ToyClass(), wd; seed = 3)
         sims = SWGC.simulate(g, 2007; nsim = 3, seed = 4)
         @test size(sims[:TX]) == (3, 365, 3) && !any(isnan, sims[:TX])
         io = IOBuffer()
