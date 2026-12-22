@@ -1,4 +1,4 @@
-# The one file that calls SmoothPeriodicStatsModels: thin wrappers and ports of helpers that SPSM 4.2 does not ship (D2).
+# The one file that calls SmoothPeriodicStatsModels: thin wrappers and ports of helpers that SPSM does not ship (D2).
 
 import SmoothPeriodicStatsModels: curve
 
@@ -28,20 +28,18 @@ _make_sliceem(window, n_random, dirichlet) = SPSM.SliceEM(window, n_random, diri
 
 const LOSS_HELPERS = (:RidgePenalty, :DifferencePenalty, :CurvePenalty)
 
-_helper_type(name::Symbol) = isdefined(SPSM, name) ? getfield(SPSM, name) : nothing
+_helper_type(name::Symbol) = getfield(SPSM, name)
 
 # name of the SPSM helper `f` is an instance of, or `nothing`
 function _helper_name(f)
     for name in LOSS_HELPERS
-        T = _helper_type(name)
-        T !== nothing && f isa T && return name
+        f isa _helper_type(name) && return name
     end
     return nothing
 end
 
 function _make_helper(name::Symbol, λ; order = 2, cyclic = true)
     T = _helper_type(name)
-    T === nothing && throw(ArgumentError("this SmoothPeriodicStatsModels has no $name"))
     name === :RidgePenalty && return T(λ)
     name === :DifferencePenalty && return T(λ; order, cyclic)
     return T(λ; order)
@@ -177,14 +175,12 @@ _new_spatial_hmm(a, θA, θB, θR, T::Integer, h; QMC_m::Integer, basis_A, basis
     SPSM.SmoothARPeriodicHMMSpatial(a, θA, θB, θR, T, h; QMC_m, basis_A, basis_B, basis_R)
 _is_spatial_hmm(m) = m isa SPSM.SmoothARPeriodicHMMSpatial
 # `rng` seeds the quasi-Monte-Carlo estimates of the E-steps, which makes the fit independent of the number of threads;
-# `finish` is passed only when set, so that an SPSM without it fits as before
+# `finish` is passed only when set
 _fit_spatial_hmm(start, Y; n2t, past, solver, maxiter, tol, robust, tdist, QMC_E, maxiters_R, rng, additional_loss = nothing,
         finish = nothing) =
     SPSM.fit(SPSM.SeasonalFit, start, Y; n2t, past, solver, maxiter, tol, robust, tdist, QMC_E, maxiters_R, rng,
         _aloss(additional_loss)..., (finish === nothing ? (;) : (; finish))...)
-# the direct fit of the loglikelihood after the EM, `SPSM.DirectLoglikelihood`, comes after SPSM 4.2.0
-const HAS_DIRECT = isdefined(SPSM, :DirectLoglikelihood)
-_is_direct(f) = HAS_DIRECT && f isa SPSM.DirectLoglikelihood
+_is_direct(f) = f isa SPSM.DirectLoglikelihood
 # the trigonometric degree of the range curve of a spatial HMM
 _hmm_degree_R(m) = (SPSM.nbasis(m.basis_R) - 1) ÷ 2
 # the coefficients and the data of a spatial HMM: initial law, A, B, R, distances and quasi-Monte-Carlo budget

@@ -62,12 +62,10 @@ _show_value(io::IO, d::Truncated) =
     print(io, "truncated(", sprint(_show_value, d.untruncated), ", ", d.lower, ", ", d.upper, ")")
 _show_value(io::IO, d::UnivariateDistribution) = print(io, nameof(typeof(d)), "(", join(params(d), ", "), ")")
 # the finish of `Spatial`, as the keyword call that builds it
-@static if HAS_DIRECT
-    _show_value(io::IO, f::SPSM.DirectLoglikelihood) = _show_call(io, "DirectLoglikelihood", (),
-        _changed(f, SPSM.DirectLoglikelihood(), (:maxiters, :rounds, :emission)))
-    _show_value(io::IO, e::SPSM.FixedQMC) = _show_call(io, "FixedQMC", (),
-        [k => (k === :seed ? Int(v) : v) for (k, v) in _changed(e, SPSM.FixedQMC(), (:points, :seed))])
-end
+_show_value(io::IO, f::SPSM.DirectLoglikelihood) = _show_call(io, "DirectLoglikelihood", (),
+    _changed(f, SPSM.DirectLoglikelihood(), (:maxiters, :rounds, :emission)))
+_show_value(io::IO, e::SPSM.FixedQMC) = _show_call(io, "FixedQMC", (),
+    [k => (k === :seed ? Int(v) : v) for (k, v) in _changed(e, SPSM.FixedQMC(), (:points, :seed))])
 
 function _show_loss(io::IO, f)
     f isa CurveTarget && return show(io, f)

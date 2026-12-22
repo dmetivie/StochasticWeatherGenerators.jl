@@ -34,17 +34,9 @@ using StochasticWeatherGeneratorsRegimeHMM: RegimeHMM
 using StochasticWeatherGeneratorsWGEN: WGEN
 using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
-# the `additional_loss` helpers of SmoothPeriodicStatsModels
+# the `additional_loss` helpers of SmoothPeriodicStatsModels, and the direct fit of the loglikelihood
 import SmoothPeriodicStatsModels as SPSM
-const HAS_PENALTIES = all(n -> isdefined(SPSM, n), (:RidgePenalty, :DifferencePenalty, :CurvePenalty))
-@static if HAS_PENALTIES
-    using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
-end
-# the direct fit of the loglikelihood, the `finish` of `Spatial`
-const HAS_DIRECT = isdefined(SPSM, :DirectLoglikelihood)
-@static if HAS_DIRECT
-    using SmoothPeriodicStatsModels: DirectLoglikelihood
-end
+using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty, DirectLoglikelihood
 
 # Plot functions, defined by the Makie and GeoMakie extensions
 include("plot_recipes.jl")
@@ -81,12 +73,7 @@ export read_stations, INRAE, ECA, MeteoFrance, pretrained, example_data
 export Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
 # ## Penalties
-@static if HAS_PENALTIES
-    export RidgePenalty, DifferencePenalty, CurvePenalty
-end
-@static if HAS_DIRECT
-    export DirectLoglikelihood
-end
+export RidgePenalty, DifferencePenalty, CurvePenalty, DirectLoglikelihood
 
 # ## Plot
 export errorline, errorline!, errorscatter, errorscatter!

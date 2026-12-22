@@ -56,8 +56,6 @@ end
 
 # a finish of the spatial HMM: a `DirectLoglikelihood` whose objective is a `FixedQMC`, the one with a gradient
 function _check_finish(f)
-    HAS_DIRECT || throw(ArgumentError(
-        "Spatial(finish = …) needs SmoothPeriodicStatsModels with `DirectLoglikelihood`, after version 4.2.0"))
     _is_direct(f) || throw(ArgumentError("finish must be nothing or a DirectLoglikelihood(…), got a $(typeof(f))"))
     (f.emission === nothing || f.emission isa SPSM.FixedQMC) || throw(ArgumentError(
         "the direct fit of the spatial HMM needs a FixedQMC objective, got DirectLoglikelihood(emission = " *

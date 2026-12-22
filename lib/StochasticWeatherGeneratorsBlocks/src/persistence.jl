@@ -308,9 +308,7 @@ function _register_types()
         SWGC.register_type(T)
     end
     # the finish of `Spatial`
-    if HAS_DIRECT
-        SWGC.register_type(SPSM.DirectLoglikelihood)
-        SWGC.register_type(SPSM.FixedQMC)
-    end
+    SWGC.register_type(SPSM.DirectLoglikelihood)
+    SWGC.register_type(SPSM.FixedQMC)
     return nothing
 end
