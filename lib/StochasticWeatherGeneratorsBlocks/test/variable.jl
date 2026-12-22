@@ -2,28 +2,28 @@
     @testset "Variable" begin
         v = Temperature()
         @test v.marginal === Normal && v.dynamics isa AR1 && v.season == 1 && v.clip === nothing
-        @test v.copula == MultisiteGaussian(by = :regime)
+        @test v.dependence == MultisiteGaussian(by = :regime)
         @test v == Variable(Normal)
         @test Variable(Normal; clip = 0).clip === 0.0
         @test Variable(Normal; clip = 0.5f0).clip === 0.5
         # the names of a season are kept in the order of the parameters, so equal seasons give equal specs
         a, b = Temperature(season = (σ = 1, μ = 2, ρ = 1)), Temperature(season = (μ = 2, ρ = 1, σ = 1))
         @test a.season == (μ = 2, ρ = 1, σ = 1) && a == b && hash(a) == hash(b)
-        @test Temperature(copula = nothing).copula === nothing
+        @test Temperature(dependence = nothing).dependence === nothing
         @test B.memory(v) == 1
         d = B.default_estimator(v)
         @test d == (dynamics = AR1Fit(), dependence = PearsonResiduals())
-        @test B.default_estimator(Temperature(copula = nothing)) == (dynamics = AR1Fit(), dependence = nothing)
+        @test B.default_estimator(Temperature(dependence = nothing)) == (dynamics = AR1Fit(), dependence = nothing)
         @test !B.is_penalized(v, d) && B.is_penalized(v, (dynamics = AR1Fit(additional_loss = identity), dependence = PearsonResiduals()))
         # the copula of a Variable is estimated by PearsonResiduals only
         @test_throws ArgumentError B._resolve_estimator(v, (dependence = PairwiseRank(),), "TX")
-        @test_throws ArgumentError B._resolve_estimator(Temperature(copula = nothing), (dependence = PearsonResiduals(),), "TX")
+        @test_throws ArgumentError B._resolve_estimator(Temperature(dependence = nothing), (dependence = PearsonResiduals(),), "TX")
 
         @test_throws ArgumentError Temperature(season = -1)
         @test_throws ArgumentError Temperature(season = (μ = 1, ρ = 1))
         @test_throws ArgumentError Temperature(season = (μ = 1, ρ = 1, σ = 1, x = 1))
         @test_throws ArgumentError Temperature(season = Monthly())
-        @test_throws ArgumentError Temperature(copula = 1)
+        @test_throws ArgumentError Temperature(dependence = 1)
     end
 
     @testset "_ar1_init" begin

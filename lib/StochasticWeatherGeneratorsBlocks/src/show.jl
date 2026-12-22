@@ -3,9 +3,9 @@
 # the spec types, compared and printed field by field
 const _SPECS = Union{Occurrence,Mixture,Rain,Variable,Difference,MultisiteGaussian,MomentMatching,Regimes,
     FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial,Seasons,NearestSites,
-    BaumWelch,SpatialEM,OccurrenceFit,MixtureEM,MaximumLikelihood,AR1Fit}
+    BaumWelch,SpatialEM,OccurrenceFit,MixtureEM,MaximumLikelihood,AR1Fit,Shrink,TailGuard}
 
-const _SINGLETONS = Union{Monthly,AR1,Unstructured,PairwiseRank,PearsonResiduals,NoRegimes,Viterbi,Posterior,
+const _SINGLETONS = Union{Monthly,AR1,Unstructured,PairwiseRank,PearsonResiduals,NoRegimes,Independent,Viterbi,Posterior,
     LogitLeastSquares}
 
 # equality and hashing of field values (SPSM's `SliceEM` holds a vector, so `===` would not do)
@@ -118,7 +118,7 @@ Base.show(io::IO, x::_SINGLETONS) = print(io, nameof(typeof(x)), "()")
 
 # ---------------------------------------------------------------- spec types
 
-Base.show(io::IO, x::Occurrence) = _show_call(io, "Occurrence", (), _changed(x, Occurrence(), (:memory, :season, :copula)))
+Base.show(io::IO, x::Occurrence) = _show_call(io, "Occurrence", (), _changed(x, Occurrence(), (:memory, :season, :dependence)))
 
 function Base.show(io::IO, x::Mixture)
     d = Mixture(Exponential, 2)
@@ -131,18 +131,18 @@ function Base.show(io::IO, x::Mixture)
     end
 end
 
-Base.show(io::IO, x::Rain) = _show_call(io, "Rain", (), _changed(x, Rain(), (:occurrence, :amount, :copula)))
+Base.show(io::IO, x::Rain) = _show_call(io, "Rain", (), _changed(x, Rain(), (:occurrence, :amount, :dependence)))
 
 function Base.show(io::IO, x::Variable)
     d = Variable(Normal)
-    kws = _changed(x, d, (:dynamics, :season, :copula, :clip))
+    kws = _changed(x, d, (:dynamics, :season, :dependence, :clip))
     x.clip === nothing ? _show_call(io, "Temperature", (), kws) : _show_call(io, "Variable", (x.marginal,), kws)
 end
 
 function Base.show(io::IO, x::Difference)
     d = Difference(x.parent)
     args = x.marginal === Gamma ? (x.parent,) : (x.parent, x.marginal)
-    _show_call(io, "Difference", args, _changed(x, d, (:season, :coupling, :coupling_season, :copula)))
+    _show_call(io, "Difference", args, _changed(x, d, (:season, :coupling, :coupling_season, :dependence)))
 end
 
 Base.show(io::IO, x::MultisiteGaussian) = _show_call(io, "MultisiteGaussian", (),
@@ -186,8 +186,12 @@ Base.show(io::IO, x::MixtureEM) = _show_call(io, "MixtureEM", (),
     _changed(x, MixtureEM(), (:maxiter, :tol, :robust, :additional_loss)))
 
 Base.show(io::IO, x::MaximumLikelihood) = _show_call(io, "MaximumLikelihood", (), _changed(x, MaximumLikelihood(),
-    (:init, :solver, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :harmonic_shrinkage, :tolerance_scale,
-     :solve_kwargs, :additional_loss)))
+    (:init, :solver, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :tolerance_scale,
+     :solve_kwargs, :additional_loss, :guard)))
+
+Base.show(io::IO, x::Shrink) = _show_call(io, "Shrink", (x.λ,), isempty(x.extra) ? Pair{Symbol,Any}[] : [:extra => x.extra])
+
+Base.show(io::IO, x::TailGuard) = _show_call(io, "TailGuard", (), _changed(x, TailGuard(), (:ξmax, :p, :qmax)))
 
 Base.show(io::IO, x::AR1Fit) = _show_call(io, "AR1Fit", (), _changed(x, AR1Fit(), (:additional_loss,)))
 

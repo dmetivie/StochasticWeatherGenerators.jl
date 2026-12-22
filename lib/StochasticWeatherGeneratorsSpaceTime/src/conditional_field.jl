@@ -2,37 +2,10 @@
 # conditioned on the occurrence through the dry probability, as in HMM_Spatial_codepaper.
 
 # the checks of the specs
-function _check_count(name, v, lo)
-    (v isa Integer && !(v isa Bool) && v >= lo) ||
-        throw(ArgumentError("$name must be an integer of at least $lo, got $(repr(v))"))
-    return Int(v)
-end
-
-function _check_positive(name, v)
-    (v isa Real && !(v isa Bool) && isfinite(v) && v > 0) ||
-        throw(ArgumentError("$name must be a positive number, got $(repr(v))"))
-    return Float64(v)
-end
-
 function _check_vector6(name, v)
     (v isa AbstractVector{<:Real} && length(v) == 6 && all(isfinite, v)) ||
         throw(ArgumentError("$name must be 6 finite numbers [c, a, α, β, δ, ν], got $(repr(v))"))
     return Vector{Float64}(v)
-end
-
-# a matrix of distances between sites: square, finite, symmetric with a zero diagonal
-function _check_distances(h)
-    (h isa AbstractMatrix{<:Real} && size(h, 1) == size(h, 2) && size(h, 1) >= 1) || throw(ArgumentError(
-        "distances must be a square matrix of the distances between the sites, got " *
-        "$(h isa AbstractMatrix ? size(h) : typeof(h))"))
-    all(isfinite, h) || throw(ArgumentError("distances must be finite"))
-    all(iszero, diag(h)) || throw(ArgumentError("distances must have a zero diagonal"))
-    isapprox(h, h'; rtol=1e-12, atol=0) || throw(ArgumentError("distances must be symmetric"))
-    all(>=(0), h) || throw(ArgumentError("distances must be nonnegative"))
-    ij = _colocated(h)
-    ij === nothing || throw(ArgumentError(
-        "the sites $(ij[1]) and $(ij[2]) are at distance 0: the field of two sites at one place is singular"))
-    return Matrix{Float64}(h)
 end
 
 # the first two distinct sites at distance 0, or `nothing`
@@ -103,10 +76,10 @@ function PairwiseCensored(; maxdist=2 // 3, pairs=nothing, maxlag=10, start=noth
     if !any(x -> x isa NamedTuple, (start, lower, upper))
         _check_box(something(start, COV_START), something(lower, COV_LOWER), something(upper, COV_UPPER))
     end
-    reltol === nothing || (reltol = _check_positive("reltol", reltol))
-    return PairwiseCensored(maxdist, pairs, _check_count("maxlag", maxlag, 0), start, lower, upper, _check_positive("σ²", σ²),
-        _check_positive("threshold_clamp", threshold_clamp), _check_count("maxiters", maxiters, 1), reltol,
-        _check_count("nchunks", nchunks, 1), solver, adtype, given, bivariate_cdf, schedule)
+    reltol === nothing || (reltol = SWGC.check_positive(reltol, "reltol"))
+    return PairwiseCensored(maxdist, pairs, SWGC.check_count(maxlag, "maxlag", 0), start, lower, upper, SWGC.check_positive(σ², "σ²"),
+        SWGC.check_positive(threshold_clamp, "threshold_clamp"), SWGC.check_count(maxiters, "maxiters", 1), reltol,
+        SWGC.check_count(nchunks, "nchunks", 1), solver, adtype, given, bivariate_cdf, schedule)
 end
 
 # a start or a bound of the fit: `nothing`, 6 numbers `[c, a, α, β, δ, ν]`, or finite numbers by name
@@ -185,7 +158,7 @@ See [`simulate_latent_field_gibbs`](@ref).
 """
 struct GibbsSampler
     sweeps::Int
-    GibbsSampler(sweeps) = new(_check_count("sweeps", sweeps, 1))
+    GibbsSampler(sweeps) = new(SWGC.check_count(sweeps, "sweeps", 1))
 end
 GibbsSampler(; sweeps=3) = GibbsSampler(sweeps)
 
@@ -230,7 +203,7 @@ end
 
 function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampler(), season=0, by=:pooled,
     switch=:carryover, threshold=:pdry, ties=:none, resolution=0.1, clamp=1e-6, distances=nothing)
-    season = _check_count("season", season, 0)
+    season = SWGC.check_count(season, "season", 0)
     by in (:pooled, :regime) || throw(ArgumentError("by must be :pooled or :regime, got $(repr(by))"))
     switch in (:carryover, :transport) || throw(ArgumentError("switch must be :carryover or :transport, got $(repr(switch))"))
     switch === :transport && by !== :regime && throw(ArgumentError(
@@ -252,9 +225,9 @@ function ConditionalField(structure=GneitingMatern; lag=10, sampler=ForwardSampl
     ties in (:none, :jitter) || throw(ArgumentError("ties must be :none or :jitter, got $(repr(ties))"))
     (clamp isa Real && !(clamp isa Bool) && 0 < clamp < 0.5) ||
         throw(ArgumentError("clamp must be in (0, 0.5), got $(repr(clamp))"))
-    distances === nothing || (distances = _check_distances(distances))
-    return ConditionalField(structure, _check_count("lag", lag, 0), sampler, season, by, switch, threshold, ties,
-        _check_positive("resolution", resolution), Float64(clamp), distances)
+    distances === nothing || (distances = SWGC.check_distances(distances; what = "sites", colocated = false))
+    return ConditionalField(structure, SWGC.check_count(lag, "lag", 0), sampler, season, by, switch, threshold, ties,
+        SWGC.check_positive(resolution, "resolution"), Float64(clamp), distances)
 end
 
 # whether the covariance of a field changes with the regime or the season
@@ -358,7 +331,7 @@ end
 function Blocks.check_amount_dependence(c::ConditionalField, rain, data)
     rain.amount === nothing && throw(ArgumentError(
         "ConditionalField ties the amounts of a Rain block, which has no amount: give it one, " *
-        "e.g. Rain(amount = Spliced(…), copula = ConditionalField())"))
+        "e.g. Rain(amount = Spliced(…), dependence = ConditionalField())"))
     c.ties === :jitter && !(rain.amount isa Blocks.Spliced) && throw(ArgumentError(
         "ConditionalField(ties = :jitter) needs Rain(amount = Spliced(…)), got a $(nameof(typeof(rain.amount)))"))
     data === nothing || _field_distances(c, data, length(SWGC.stations(data)))

@@ -78,28 +78,28 @@
         field = ConditionalField(GneitingMatern; ties = :jitter, sampler = GibbsSampler(sweeps = 1))
         alg = TwoStage(RR = (amount = field_margins_estimator(maxiters = 40),
             dependence = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start)))
-        g = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = field_margins(), copula = field)), cp.wd, alg; seed = 1,
+        g = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = field_margins(), dependence = field)), cp.wd, alg; seed = 1,
             solver = LBFGS())
         θ = SWGC.params(g).blocks.RR.θ
-        @test θ.copula isa ST.ConditionalFieldParams
+        @test θ.dependence isa ST.ConditionalFieldParams
         io = IOBuffer()
         SWGC.save_generator(io, g)
         saved = String(take!(io))
         @test occursin("StochasticWeatherGeneratorsSpaceTime.ConditionalFieldParams", saved) && occursin("GneitingMatern", saved)
         g2 = SWGC.load_generator(IOBuffer(saved))
         θ2 = SWGC.params(g2).blocks.RR.θ
-        @test θ2.copula == θ.copula && θ2.copula.regressions == θ.copula.regressions
+        @test θ2.dependence == θ.dependence && θ2.dependence.regressions == θ.dependence.regressions
         # the loaded generator simulates the same members, and reads out the same field
         sims = SWGC.simulate(g, 2005; nsim = 2, seed = 3)
         @test SWGC.simulate(g2, 2005; nsim = 2, seed = 3)[:RR] == sims[:RR] && any(>(0), sims[:RR])
         C = SWGC.correlation(g, :RR; lag = 2)
-        @test C == ST.covariance(θ.copula.structure, θ.copula.distances, 2) && SWGC.correlation(g2, :RR; lag = 2) == C
-        @test θ.copula.distances ≈ h rtol = 1e-10     # the haversine distances of the coordinates, up to rounding
+        @test C == ST.covariance(θ.dependence.structure, θ.dependence.distances, 2) && SWGC.correlation(g2, :RR; lag = 2) == C
+        @test θ.dependence.distances ≈ h rtol = 1e-10     # the haversine distances of the coordinates, up to rounding
         # the solvers were not saved: the algorithm holds placeholders, and refitting asks for them
-        @test SWGC.spec(g2).blocks.RR.copula == field
+        @test SWGC.spec(g2).blocks.RR.dependence == field
         est2 = SWGC.fitalgorithm(g2).blocks.RR.dependence
         @test est2 isa PairwiseCensored && est2.solver == Blocks.Unsaved("LBFGS()") && est2.start == start
-        refit = ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), copula = ConditionalField(GneitingMatern)))
+        refit = ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), dependence = ConditionalField(GneitingMatern)))
         err = try SWGC.fit(refit, cp.wd, TwoStage(RR = (dependence = est2,)); seed = 1) catch e e end
         @test err isa ArgumentError && occursin("PairwiseCensored", err.msg) && occursin("not saved", err.msg) && occursin("LBFGS()", err.msg)
     end

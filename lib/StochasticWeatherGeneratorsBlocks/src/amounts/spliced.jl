@@ -187,3 +187,22 @@ function _fit_amounts(m::Spliced, est::NamedTuple, ctx::FitContext, RR::Matrix{F
     end
     return SplicedParams(weight, tails, tailcoef, pooled, p, laws, fallback), ll, nobs, K * D * (nw + ntail), npooled
 end
+
+# the cells (regime, station) of a fitted spliced amount beyond the guard `g`: a tail shape `ξ` above `g.ξmax`, or a
+# quantile of level `1 - g.p` above `g.qmax`, on some day
+function _tail_flags(m::Spliced, sp::SplicedParams, g::TailGuard, ids)
+    K, T, D = size(sp.laws)
+    hasξ = :ξ in _family_names(m.tail.family)
+    out = (regime = Int[], station = String[], ξ = Float64[], q = Float64[])
+    for s in 1:D
+        ξs = hasξ ? _tail_curve(sp, :ξ, s) : nothing
+        for k in 1:K
+            ξ = hasξ ? maximum(ξs[k, :]) : NaN
+            q = maximum(quantile(sp.laws[k, t, s], 1 - g.p) for t in 1:T)
+            if (hasξ && ξ > g.ξmax) || q > g.qmax
+                push!(out.regime, k), push!(out.station, string(ids[s])), push!(out.ξ, ξ), push!(out.q, q)
+            end
+        end
+    end
+    return out
+end

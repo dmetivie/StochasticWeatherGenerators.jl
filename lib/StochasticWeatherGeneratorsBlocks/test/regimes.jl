@@ -5,8 +5,13 @@
 
     @testset "Regimes constructor" begin
         r = Regimes()
-        @test r.K == 4 && r.season == 1 && r.order_by === :wetness && r.ref_station == 1 && r.emission === nothing
+        @test r.K == 4 && r.season == 1 && r.order_by === :wetness && r.ref_station == 1 && r.emission === Independent()
         @test Regimes(K = 3).K === 3 && Regimes(K = Int8(3)).K === 3
+        @test B.emission_variables(Independent()) == B.emission_variables(Spatial()) == (:occurrence,)
+        @test_throws ArgumentError Regimes(emission = nothing)
+        # the regimes are learned from the one block that produces the occurrence
+        @test B._emission_blocks(ProductGenerator(Regimes(); RR = Rain(), TX = Temperature())) == [:RR]
+        @test isempty(B._emission_blocks(ProductGenerator(Regimes(); TX = Temperature())))
 
         @test_throws ArgumentError Regimes(K = 1)
         @test_throws ArgumentError Regimes(K = 2.5)

@@ -5,7 +5,7 @@ function manual_wgen(P, Ω; order = round(Int, log2(size(P, 3))), spec = WGEN(or
     wd = rr_data()
     D = size(P, 2)
     cop = B.GaussianDependenceParams(:month, Ω)
-    occ = B.OccurrenceParams(nothing, P, quantile.(Normal(), P), cop, fill(0.4, D), false, false, true, 0.0, 0, 0)
+    occ = B.MonthlyOccurrenceParams(P, quantile.(Normal(), P), cop, fill(0.4, D), 0.0, 0, 0)
     θ = B.RainParams(occ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
     fb = B.FittedBlock(B.product(spec).blocks.RR, θ, nothing, 0, 0)
     R, _ = B.fit_regimes(B.NoRegimes(), nothing, wd, (;), nothing)

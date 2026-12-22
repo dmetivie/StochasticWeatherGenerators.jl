@@ -86,6 +86,16 @@ Return what `block` offers to its children besides its values, such as `:innovat
 derived_quantities(b::AbstractBlock) = (:innovations,)
 
 """
+    fitted_quantity(block, θ, q, values, ctx::FitContext)
+
+Return the derived quantity `q` of the fitted `block` with parameters `θ` on its training `values`, for a child whose
+input is `variable => q`.
+"""
+fitted_quantity(b::AbstractBlock, θ, q::Symbol, values, ctx) =
+    q === :innovations ? innovations(b, θ, values, ctx) :
+    not_available("the derived quantity $(repr(q)) of a $(nameof(typeof(b))) block at fit time")
+
+"""
     is_penalized(estimator)
     is_penalized(block, estimator)
 
@@ -254,7 +264,8 @@ end
 """
     parent_output(ctx::FitContext, v)
 
-Return `(values, innovations)` of the parent variable `v` of the block being fitted.
+Return `(values, innovations, derived)` of the parent variable `v` of the block being fitted; `derived` holds the
+quantity `q` of an input `v => q`.
 """
 function parent_output(ctx::FitContext, v::Symbol)
     haskey(ctx.parents, v) || throw(ArgumentError(

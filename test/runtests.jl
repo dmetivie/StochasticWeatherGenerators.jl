@@ -51,7 +51,7 @@ const EXPECTED_EXPORTS = Set([
     :Spliced, :Seasonal, :SeasonalProbability, :LogitLeastSquares, :MaximumLikelihood, :CurveTarget, :EGPD, :Spatial,
     :NearestSites,
     # estimators
-    :BaumWelch, :SpatialEM, :Viterbi, :OccurrenceFit, :MixtureEM, :AR1Fit,
+    :BaumWelch, :SpatialEM, :Viterbi, :OccurrenceFit, :MixtureEM, :AR1Fit, :Independent, :Shrink, :TailGuard,
     # classes
     :RegimeHMM, :WGEN,
     # data
@@ -395,7 +395,7 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
 
         # the emission of the regimes is the occurrence model of the rain block
         occ = g[:RR].occurrence
-        @test occ.reused && !occ.delegate && occ.dof == 0
+        @test occ isa Blocks.PeriodicOccurrenceParams && occ.reused && occ.dof == 0
         @test SWGC.stations(g) == PRETRAINED_IDS
         @test SWGC.nregimes(g) == 4 && SWGC.nobs(g) == length(window)
         @test Regimes(g) == fr

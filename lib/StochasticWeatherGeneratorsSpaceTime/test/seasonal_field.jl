@@ -186,16 +186,16 @@
 
     @testset "fit and simulation of a Rain block" begin
         est = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5])
-        rain(; kw...) = Rain(amount = field_margins(), copula = ConditionalField(GneitingMatern; ties = :jitter, distances = h, kw...))
+        rain(; kw...) = Rain(amount = field_margins(), dependence = ConditionalField(GneitingMatern; ties = :jitter, distances = h, kw...))
         ctx(b) = Blocks.FitContext(cp.wd; name = :RR, z, K = 2, past = cp.past, solver = LBFGS(), rng = Xoshiro(7),
             estimator = rain_estimator(b; amount = field_margins_estimator(maxiters = 60), dependence = est))
         fit_rain(; kw...) = (b = rain(; kw...); Blocks.fit_block(b, ctx(b)))
         θs = fit_rain()
         θ = fit_rain(season = 1, by = :regime, switch = :transport)
-        f = θ.copula
+        f = θ.dependence
         @test f isa ST.SeasonalFieldParams && f.season == 1 && f.by === :regime && size(f.β) == (18, 2)
         # the stationary fit starts it; the margins and the occurrence are the same
-        @test f.stationary == θs.copula.structure && f.npairs == θs.copula.npairs == (9, 24) && f.lag == 10
+        @test f.stationary == θs.dependence.structure && f.npairs == θs.dependence.npairs == (9, 24) && f.lag == 10
         @test θ.amounts.tailcoef == θs.amounts.tailcoef && θ.occurrence.P == θs.occurrence.P
         @test f.days == [count(==(1), z), count(==(2), z)] && all(f.iterations .> 0) && all(isfinite, f.loglik)
         # each regime does not lower the likelihood of its start
@@ -214,9 +214,9 @@
             @test f.loglik[g] >= ST._field_loglikelihood(P, F, β0)
         end
         # pooled over the regimes, constant per regime
-        fp = fit_rain(season = 1).copula
+        fp = fit_rain(season = 1).dependence
         @test size(fp.β) == (18, 1) && fp.days == [N] && fp.by === :pooled
-        fr = fit_rain(by = :regime).copula
+        fr = fit_rain(by = :regime).dependence
         @test size(fr.β) == (6, 2) && all(g -> all(==(fr.structures[g, 1]), fr.structures[g, :]), 1:2)
         # a regime without days takes the pooled fit
         f3 = ST._fit_seasonal_field(ConditionalField(season = 1, by = :regime), F, z, n2t, 3, m, lower, upper, h, (9, 24);

@@ -30,7 +30,7 @@
         θ = g[:RR]
         ref = readfix("rain_occurrence.json")
         θB = permutedims(nestedarray(ref["theta"]), (2, 1, 3, 4))   # K × station × h × coefficient
-        @test !θ.occurrence.reused && !θ.occurrence.delegate && !θ.occurrence.monthly
+        @test θ.occurrence isa B.PeriodicOccurrenceParams && !θ.occurrence.reused
         @test isapprox(B._hmm_coefs(θ.occurrence.model).B, θB; rtol = 1e-6, atol = 1e-8)
         @test isapprox(θ.occurrence.P, fixture_pcurves(); rtol = 1e-6)
         @test θ.occurrence.nobs == 3 * (N - 1) && θ.occurrence.dof == 2 * 3 * 2 * 3
@@ -52,8 +52,8 @@
         @test isapprox(θ.amount_loglik, sum(sum(Float64.(ref["loglikelihood"][s])) for s in 1:3); rtol = 1e-4)
     end
 
-    @testset "rain copula" begin
-        cop = g[:RR].copula
+    @testset "rain dependence" begin
+        cop = g[:RR].dependence
         ref = readfix("rain_cov.json")
         RR = Float64.(wd[:RR])
         cors, covs = nestedarray(ref["cor_RR"]), nestedarray(ref["cov_RR"])
@@ -97,18 +97,18 @@
             for k in 1:2
                 @test isapprox(cov(permutedims(εf[:, findall(==(k), z)])), nestedarray(covfix[iv])[k, :, :]; rtol = 1e-4)
                 S = cov(permutedims(εf[:, [n for n in findall(==(k), z) if n > 1]]))
-                @test isapprox(θ.copula.estimated[k], S ./ sqrt.(diag(S) * transpose(diag(S))); rtol = 1e-12)
-                @test SWGC.correlation(g, v; regime = k) == θ.copula.used[k]
+                @test isapprox(θ.dependence.estimated[k], S ./ sqrt.(diag(S) * transpose(diag(S))); rtol = 1e-12)
+                @test SWGC.correlation(g, v; regime = k) == θ.dependence.used[k]
             end
         end
     end
 
     @testset "TX with one regime" begin
-        g1 = fit(RegimeHMM(regimes = NoRegimes(), TX = Temperature(copula = nothing), others = :ignore), wd;
+        g1 = fit(RegimeHMM(regimes = NoRegimes(), TX = Temperature(dependence = nothing), others = :ignore), wd;
             solver = LBFGS(), seed = 1, verbose = false)
         θ = g1[:TX]
         μ, ρ, σ = fixture_ar1_curves("TX_no_z"; K = 1, D = 1)
-        @test SWGC.nregimes(g1) === nothing && size(θ.μ) == (1, 366, 3) && θ.copula === nothing
+        @test SWGC.nregimes(g1) === nothing && size(θ.μ) == (1, 366, 3) && θ.dependence === nothing
         @test isapprox(θ.μ[:, :, 1], μ[:, :, 1]; rtol = 1e-4, atol = 1e-6)
         @test isapprox(θ.ρ[:, :, 1], ρ[:, :, 1]; rtol = 1e-4, atol = 1e-6)
         @test isapprox(θ.σ[:, :, 1], σ[:, :, 1]; rtol = 1e-4)
@@ -145,7 +145,7 @@
 
     @testset "the learned regimes through RegimeHMM" begin
         ref = readfix("hmm_occurrence.json")
-        spec = RegimeHMM(K = 2, RR = Rain(amount = nothing, copula = nothing), others = :ignore)
+        spec = RegimeHMM(K = 2, RR = Rain(amount = nothing, dependence = nothing), others = :ignore)
         alg = TwoStage(regimes = BaumWelch(init = fixture_hmm("init"), maxiter = 1000, tol = 1e-8, robust = true))
         gl = fit(spec, wd, alg; solver = LBFGS(), seed = 1, verbose = false)
         c = B._hmm_coefs(SWGC.regime_model(gl))

@@ -86,7 +86,7 @@
     @testset "Regimes with an emission" begin
         r = Regimes(K = 3, emission = Spatial(range0 = 300.0))
         @test r.emission == Spatial(range0 = 300.0) && r.K == 3
-        @test Regimes().emission === nothing
+        @test Regimes().emission === Independent()
         @test r != Regimes(K = 3) && r == Regimes(K = 3, emission = Spatial(range0 = 300.0))
         @test hash(r) == hash(Regimes(K = 3, emission = Spatial(range0 = 300.0))) && hash(r) != hash(Regimes(K = 3))
         @test_throws ArgumentError Regimes(K = 2:4, emission = Spatial())

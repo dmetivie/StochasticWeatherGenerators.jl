@@ -53,10 +53,10 @@ field() = ConditionalField(GneitingMatern; lag = 10, ties = :jitter, resolution 
 # each model with the algorithm that fits it (`nothing`: its default)
 const MODELS = [
     "regimehmm" => () -> (RegimeHMM(K = 4, RR = Rain(occurrence = Occurrence(memory = 1, season = 1),
-        copula = MultisiteGaussian(by = :regime))), nothing),
+        dependence = MultisiteGaussian(by = :regime))), nothing),
     "wgen" => () -> (WGEN(), nothing),
     "paper_reduced" => () -> (RegimeHMM(regimes = Regimes(K = 4, emission = Spatial(range0 = 500)),
-            RR = Rain(amount = margins(), copula = field())),
+            RR = Rain(amount = margins(), dependence = field())),
         TwoStage(regimes = SpatialEM(QMC_m = 30, pair_fraction = 0.3, maxiter = 3, maxiters_R = 100),
             RR = (amount = (tail = tail(),), dependence = PairwiseCensored(maxdist = 2 // 3, maxlag = 10, maxiters = 20)))),
 ]

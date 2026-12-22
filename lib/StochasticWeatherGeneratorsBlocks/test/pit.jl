@@ -115,7 +115,7 @@
             @test dts == collect(dates(wd)) && size(U) == (3, N)
             @test all(isnan(U[s, n]) == (RR[s, n] == 0) for s in 1:3, n in 1:N)
             for n in 1:61:N, s in 1:3
-                RR[s, n] > 0 && @test U[s, n] == cdf(B.marginal(fb, s, z[n], t[n]), RR[s, n])
+                RR[s, n] > 0 && @test U[s, n] == cdf(B._marginal(fb, s, z[n], t[n]), RR[s, n])
             end
             @test all(0 .<= filter(!isnan, U) .<= 1)
             # data that is given has its regimes decoded: the first day has none
@@ -123,7 +123,7 @@
             dts2, U2 = B.pit(g, :RR, wd)
             @test dts2 == dts && all(isnan, U2[:, 1])
             for n in 2:61:N, s in 1:3
-                RR[s, n] > 0 && @test U2[s, n] == cdf(B.marginal(fb, s, d.regime[n-1], t[n]), RR[s, n])
+                RR[s, n] > 0 && @test U2[s, n] == cdf(B._marginal(fb, s, d.regime[n-1], t[n]), RR[s, n])
             end
         end
         # without regimes, with the stations of the data in another order, with ties broken
@@ -138,7 +138,7 @@
         small = [(s, n) for s in 1:3, n in 1:N if 0 < RR[s, n] <= 1.0]
         @test length(unique(Ujit[s, n] for (s, n) in small)) > length(unique(U1[s, n] for (s, n) in small))
         # a block without amounts has no probability integral transform
-        go = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = nothing, copula = nothing)), wd; seed = 1, solver = LBFGS(),
+        go = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = nothing, dependence = nothing)), wd; seed = 1, solver = LBFGS(),
             verbose = false)
         err = try B.pit(go, :RO) catch e e end
         @test err isa ArgumentError && occursin("amounts", err.msg)

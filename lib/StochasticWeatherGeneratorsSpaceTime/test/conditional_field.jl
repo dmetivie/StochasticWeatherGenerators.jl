@@ -69,7 +69,7 @@
         @test_throws ArgumentError ConditionalField(Float64)
         @test_throws ArgumentError ConditionalField("matern")
         # its estimator in the tree of the Rain: PairwiseCensored for the GneitingMatern type, none for an instance
-        rain(c) = Rain(amount = Mixture(Exponential, 2), copula = c)
+        rain(c) = Rain(amount = Mixture(Exponential, 2), dependence = c)
         @test Blocks._resolve_estimator(rain(c), nothing, "RR").dependence == PairwiseCensored()
         @test Blocks._resolve_estimator(rain(f), nothing, "RR").dependence === nothing
         e = PairwiseCensored(maxiters = 5)
@@ -141,21 +141,21 @@
         @test Blocks.dependence_objective(c) === :composite && Blocks.dependence_objective(f) === :conditional
         @test Blocks.dependence_capabilities(c) == (sequential_only = true, approximate_conditional = true)
         margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD); at = 1.0)
-        r = Rain(amount = margins, copula = c)
-        @test Blocks.likelihood_objective(r) === :composite && Blocks.likelihood_objective(Rain(amount = margins, copula = f)) === :conditional
+        r = Rain(amount = margins, dependence = c)
+        @test Blocks.likelihood_objective(r) === :composite && Blocks.likelihood_objective(Rain(amount = margins, dependence = f)) === :conditional
         @test SWGC.capabilities(r) == (sequential_only = true, approximate_conditional = true)
-        @test sprint(show, r) == "Rain(amount = " * sprint(show, margins) * ", copula = ConditionalField(GneitingMatern))"
+        @test sprint(show, r) == "Rain(amount = " * sprint(show, margins) * ", dependence = ConditionalField(GneitingMatern))"
         # the checks that run when the generator is resolved
         @test Blocks.check_amount_dependence(c, r, cp.wd) === nothing
         @test Blocks.check_amount_dependence(c, r, nothing) === nothing
         @test Blocks.check_amount_dependence(ConditionalField(ties = :jitter), r, cp.wd) === nothing
-        r0 = Rain(amount = nothing, copula = c)
+        r0 = Rain(amount = nothing, dependence = c)
         err = try Blocks.check_amount_dependence(c, r0, cp.wd) catch e e end
         @test err isa ArgumentError && occursin("no amount", err.msg)
-        rm = Rain(amount = Mixture(Exponential, 2), copula = ConditionalField(ties = :jitter))
-        err = try Blocks.check_amount_dependence(rm.copula, rm, cp.wd) catch e e end
+        rm = Rain(amount = Mixture(Exponential, 2), dependence = ConditionalField(ties = :jitter))
+        err = try Blocks.check_amount_dependence(rm.dependence, rm, cp.wd) catch e e end
         @test err isa ArgumentError && occursin("Spliced", err.msg) && occursin("Mixture", err.msg)
-        @test Blocks.check_amount_dependence(ConditionalField(), Rain(amount = Mixture(Exponential, 2), copula = c), cp.wd) === nothing
+        @test Blocks.check_amount_dependence(ConditionalField(), Rain(amount = Mixture(Exponential, 2), dependence = c), cp.wd) === nothing
         # coordinates or distances, in the order of the stations
         nocoords = SWGC.WeatherData((RR = cp.R,), cp.dates; stations = 1:D)
         err = try Blocks.check_amount_dependence(c, r, nocoords) catch e e end
@@ -165,7 +165,7 @@
         @test err isa ArgumentError && occursin("4×4", err.msg) && occursin("6 stations", err.msg)
         # a field resolves on the engine, with a K that it does not need
         res = Blocks._resolve_product(ProductGenerator(Regimes(K = 2); RR = r), cp.wd)
-        @test res.blocks.RR.copula == c
+        @test res.blocks.RR.dependence == c
         @test_throws ArgumentError Blocks._resolve_product(ProductGenerator(Regimes(K = 2); RR = r0), cp.wd)
         @test_throws ArgumentError Blocks._resolve_product(ProductGenerator(Regimes(K = 2); RR = r), nocoords)
         # the covariance of a structure for the Gaussian machinery
@@ -265,12 +265,12 @@
         margins = field_margins()
         est = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5])
         field = ConditionalField(GneitingMatern; ties = :jitter, distances = h)
-        b = Rain(amount = margins, copula = field)
+        b = Rain(amount = margins, dependence = field)
         ctx(b; rng = Xoshiro(7)) = Blocks.FitContext(cp.wd; name = :RR, z, K = 2, past = cp.past, solver = LBFGS(), rng,
             estimator = rain_estimator(b; amount = field_margins_estimator(maxiters = 60),
-                dependence = b.copula.structure isa Type ? est : nothing))
+                dependence = b.dependence.structure isa Type ? est : nothing))
         θ = Blocks.fit_block(b, ctx(b))
-        @test θ.copula isa ST.ConditionalFieldParams && θ.amounts isa Blocks.SplicedParams
+        @test θ.dependence isa ST.ConditionalFieldParams && θ.amounts isa Blocks.SplicedParams
         # the dry probabilities of the occurrence, the jittered amounts and the rebuilt field, by hand
         O = hcat(cp.Ypast, Y) |> Matrix{Bool}
         pd = Blocks.dry_probability(θ.occurrence.P, O, 1, z, n2t)
@@ -279,24 +279,24 @@
         Rj = Blocks.spread_small_amounts(Xoshiro(7), cp.R; a = 0.1, b = 1.0)
         X = ST.latent_field(Rj, Y, z, n2t, pd, laws)
         m = ST.fit_covariance(X, quantile.(Normal(), pd), h, est.start; lower = est.lower, upper = est.upper, maxiters = 3, solver = LBFGS())
-        @test θ.copula.structure == m && θ.copula.distances == h && θ.copula.lag == 10
-        @test θ.copula.npairs == (9, 24) && θ.copula.start == est.start && θ.copula.loglik isa Float64 && isfinite(θ.copula.loglik)
-        @test θ.copula.iterations > 0
+        @test θ.dependence.structure == m && θ.dependence.distances == h && θ.dependence.lag == 10
+        @test θ.dependence.npairs == (9, 24) && θ.dependence.start == est.start && θ.dependence.loglik isa Float64 && isfinite(θ.dependence.loglik)
+        @test θ.dependence.iterations > 0
         # without the jitter the rounded amounts are used as they are, and the rng is not read
-        bn = Rain(amount = margins, copula = ConditionalField(GneitingMatern; distances = h))
+        bn = Rain(amount = margins, dependence = ConditionalField(GneitingMatern; distances = h))
         θn = Blocks.fit_block(bn, ctx(bn; rng = Xoshiro(8)))
         Xn = ST.latent_field(cp.R, Y, z, n2t, pd, laws)
-        @test θn.copula.structure == ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower,
-            upper = est.upper, maxiters = 3, solver = LBFGS()) && θn.copula.structure != θ.copula.structure
+        @test θn.dependence.structure == ST.fit_covariance(Xn, quantile.(Normal(), pd), h, est.start; lower = est.lower,
+            upper = est.upper, maxiters = 3, solver = LBFGS()) && θn.dependence.structure != θ.dependence.structure
         # the log-likelihood of the block covers the margins and the occurrence only
         @test SWGC.loglikelihood(b, θ) == θ.occurrence.loglik + θ.amount_loglik && Blocks.nparams(b, θ) == θ.occurrence.dof + θ.amount_dof
 
         @testset "a given structure" begin
-            bf = Rain(amount = margins, copula = ConditionalField(truth; ties = :jitter, distances = h))
+            bf = Rain(amount = margins, dependence = ConditionalField(truth; ties = :jitter, distances = h))
             θf = Blocks.fit_block(bf, ctx(bf))
-            @test θf.copula.structure === truth && θf.copula.converged && θf.copula.iterations == 0 && θf.copula.npairs == (9, 24)
+            @test θf.dependence.structure === truth && θf.dependence.converged && θf.dependence.iterations == 0 && θf.dependence.npairs == (9, 24)
             c = clamp.(quantile.(Normal(), pd), -6, 6)
-            @test θf.copula.loglik == ST.pairwise_loglikelihood(truth, X, c, h)
+            @test θf.dependence.loglik == ST.pairwise_loglikelihood(truth, X, c, h)
             @test θf.amounts.tailcoef == θ.amounts.tailcoef
         end
 
@@ -307,7 +307,7 @@
             Ow = hcat(cp.Ypast, Y[:, w]) |> Matrix{Bool}
             pw = Blocks.dry_probability(θ.occurrence.P, Ow, 1, z[w], n2t[w])
             # an injected field, and the occurrence as noise
-            Xg = ST.simulate_latent_field(Xoshiro(11), θ.copula.structure, h, Y[:, w], pw; lag = 10)
+            Xg = ST.simulate_latent_field(Xoshiro(11), θ.dependence.structure, h, Y[:, w], pw; lag = 10)
             out = sim((occurrence = Y[:, w], amount = Xg))
             @test out.derived[:occurrence] == Y[:, w] && out.derived[:pdry] == pw
             Rw = out.values.RR
@@ -324,11 +324,11 @@
             @test all(isfinite, o3.values.RR) && size(o3.derived[:pdry]) == (D, 60) && all(0 .≤ o3.derived[:pdry] .≤ 1)
             @test all(o3.values.RR[.!o3.derived[:occurrence]] .== 0) && all(o3.values.RR[o3.derived[:occurrence]] .> 0)
             # the Gibbs sampler: the fitted field is the same, the spec chooses how it is drawn
-            bg = Rain(amount = margins, copula = ConditionalField(GneitingMatern; ties = :jitter, distances = h,
+            bg = Rain(amount = margins, dependence = ConditionalField(GneitingMatern; ties = :jitter, distances = h,
                 sampler = GibbsSampler(sweeps = 1)))
             outg = Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2,
                 noise = (occurrence = Y[:, w], amount = Xoshiro(11)))
-            Xgg = ST.simulate_latent_field_gibbs(Xoshiro(11), θ.copula.structure, h, Y[:, w], pw; lag = 10, sweeps = 1)
+            Xgg = ST.simulate_latent_field_gibbs(Xoshiro(11), θ.dependence.structure, h, Y[:, w], pw; lag = 10, sweeps = 1)
             @test outg.values.RR == sim((occurrence = Y[:, w], amount = Xgg)).values.RR && outg.values.RR != Rw
             @test all(outg.values.RR[.!Y[:, w]] .== 0) && all(outg.values.RR[Y[:, w]] .> 0)
             og = Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2)
@@ -338,12 +338,12 @@
             # together, draw the field of the function that builds its own
             @test Blocks.simulate_block_noise(bg, θ; dates = dts, z = z[w], past = cp.past, name = :RR, K = 2,
                 noise = (occurrence = Y[:, w], amount = Xoshiro(11))).values.RR == outg.values.RR
-            cold = ST.ConditionalFieldParams(θ.copula.structure, h, 10)
+            cold = ST.ConditionalFieldParams(θ.dependence.structure, h, 10)
             Xs = fetch.([Threads.@spawn ST._draw_field(Xoshiro(11), GibbsSampler(sweeps = 1), cold, Y[:, w], pw) for _ in 1:4])
             @test all(==(Xgg), Xs) && length(cold.two_sided.C) == 21
             # a regression depends on the days on each side, not on the lag: a cache of lag 10 serves lag 3, and one of
             # lag 3 cannot serve lag 10
-            gibbs(lag, cache) = ST.simulate_latent_field_gibbs(Xoshiro(2), θ.copula.structure, h, Y[:, w], pw; lag,
+            gibbs(lag, cache) = ST.simulate_latent_field_gibbs(Xoshiro(2), θ.dependence.structure, h, Y[:, w], pw; lag,
                 sweeps = 1, two_sided = cache)
             @test gibbs(3, cold.two_sided) == gibbs(3, nothing)
             c3 = ST._TwoSidedCache(Matrix{Float64}[])

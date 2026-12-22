@@ -10,7 +10,7 @@
     spem = SpatialEM(init = bw, QMC_m = 5, maxiter = 2, maxiters_R = 20)
     regs = Regimes(K = 2, order_by = :none, emission = sp)
     alg = TwoStage(regimes = spem)
-    rain0 = Rain(amount = nothing, copula = nothing)
+    rain0 = Rain(amount = nothing, dependence = nothing)
     spec = ProductGenerator(regs; RR = rain0)
     g = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd, alg; seed = 1, solver = LBFGS(),
         verbose = false)
@@ -39,7 +39,7 @@
         @test SWGC.nregimes(g) == 2 && SWGC.transitions(g) == R.A && SWGC.regime_model(g) === R.hmm
         # the occurrence of the block is the spatial HMM, sampled by SPSM
         oc = g[:RO].occurrence
-        @test oc.reused && oc.delegate && oc.model === R.hmm && oc.loglik == 0.0
+        @test oc isa B.DelegatedOccurrenceParams && oc.model === R.hmm && oc.loglik == 0.0
         @test size(oc.P) == (2, 3, 2, T) && oc.P == Array{Float64}(SPSM.curve(R.hmm, :p))
     end
 
@@ -175,14 +175,14 @@
         ga = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(ProductGenerator(regs; RR = rain), wd, alga;
             seed = 1, solver = LBFGS(), verbose = false)
         θ = ga[:RR]
-        @test θ.occurrence.delegate && θ.occurrence.reused && SWGC.params(ga).regimes.owns_occurrence
+        @test θ.occurrence isa B.DelegatedOccurrenceParams && SWGC.params(ga).regimes.owns_occurrence
         @test SPSM.coef(SWGC.params(ga).regimes.hmm) == SPSM.coef(R.hmm)
         sa = SWGC.simulate(ga, Date(2007, 1, 1):Day(1):Date(2007, 3, 1); nsim = 2, seed = 3)
         @test size(sa[:RR]) == (3, 60, 2) && all(>=(0), sa[:RR]) && any(>(0), sa[:RR])
         # with `from = :data` the occurrence is refitted given the regimes, with independent stations
         gd = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(spec, wd,
             TwoStage(regimes = spem, RR = OccurrenceFit(from = :data)); seed = 1, solver = LBFGS(), verbose = false)
-        @test !gd[:RO].occurrence.delegate && !SWGC.params(gd).regimes.owns_occurrence
+        @test !(gd[:RO].occurrence isa B.DelegatedOccurrenceParams) && !SWGC.params(gd).regimes.owns_occurrence
         @test SPSM.coef(SWGC.params(gd).regimes.hmm) == SPSM.coef(R.hmm)
     end
 
@@ -203,7 +203,7 @@
         @test err isa ArgumentError && occursin("at least two stations", err.msg)
         # a monthly occurrence is not learned by regimes
         @test_throws ArgumentError SWGC.fit(ProductGenerator(regs; RR = Rain(occurrence = Occurrence(season = Monthly()),
-            amount = nothing, copula = nothing)), wd, alg; seed = 1, solver = LBFGS(), verbose = false)
+            amount = nothing, dependence = nothing)), wd, alg; seed = 1, solver = LBFGS(), verbose = false)
         # the estimator of the regimes fits their emission
         for bad in (BaumWelch(), SpatialEM(maxiter = 0))
             err = try SWGC.fit(spec, wd, TwoStage(regimes = bad); seed = 1, solver = LBFGS(), verbose = false) catch e e end

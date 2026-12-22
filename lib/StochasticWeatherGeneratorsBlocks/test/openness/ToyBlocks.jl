@@ -16,7 +16,6 @@ struct AnalogParams
 end
 
 B.memory(::RegimeAnalog) = 0
-B.scope(::RegimeAnalog) = B.StateScope()
 
 function B.fit_block(::RegimeAnalog, ctx::B.FitContext)
     z = B.hard_regimes(ctx)

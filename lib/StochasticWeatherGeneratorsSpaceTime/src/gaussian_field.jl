@@ -108,7 +108,7 @@ Starts from [`simulate_latent_field`](@ref); each of the `sweeps` Gibbs sweeps t
 """
 function simulate_latent_field_gibbs(rng::AbstractRNG, model, distances, Y, pdry; lag=10, sweeps=10,
     regressions=_regressions(model, distances, lag), two_sided=nothing)   # SWG: `rng`, `regressions` of the forward draw, `two_sided`
-    _check_count("sweeps", sweeps, 0)   # SWG
+    SWGC.check_count(sweeps, "sweeps", 0)   # SWG
     X = simulate_latent_field(rng, model, distances, Y, pdry; lag, regressions)   # SWG: `rng`, `regressions`
     N = size(Y, 2)
     # SWG: the regressions on both sides come from a cache shared by the calls, or one of this call

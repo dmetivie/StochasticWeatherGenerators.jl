@@ -13,7 +13,7 @@ seasonal curve per regime fitted by [`SpatialEM`](@ref).
 `range0` is the starting range, `season` the degree of the range curve, by default that of the regimes, and
 `distances` the D×D distance matrix in the order of the stations, by default from the coordinates.
 """
-struct Spatial
+struct Spatial <: AbstractRegimeEmission
     range0::Float64
     season::Union{Nothing,Int}
     distances::Union{Nothing,Matrix{Float64}}
@@ -23,7 +23,7 @@ function Spatial(; range0 = 500.0, season = nothing, distances = nothing)
     (range0 isa Real && isfinite(range0) && range0 > 0) ||
         throw(ArgumentError("range0 must be a positive range in km, got $(repr(range0))"))
     season === nothing || (season = _check_degree(season, "season of Spatial"))
-    distances === nothing || (distances = _check_distances(distances))
+    distances === nothing || (distances = SWGC.check_distances(distances))
     return Spatial(Float64(range0), season, distances)
 end
 
@@ -38,15 +38,6 @@ function _check_finish(f)
 end
 
 # a matrix of distances between stations: square, finite, symmetric with a zero diagonal
-function _check_distances(h)
-    (h isa AbstractMatrix{<:Real} && size(h, 1) == size(h, 2) && size(h, 1) >= 1) || throw(ArgumentError(
-        "distances must be a square matrix of the distances between the stations, got $(h isa AbstractMatrix ? size(h) : typeof(h))"))
-    all(isfinite, h) || throw(ArgumentError("distances must be finite"))
-    all(iszero, diag(h)) || throw(ArgumentError("distances must have a zero diagonal"))
-    isapprox(h, h'; rtol = 1e-12, atol = 0) || throw(ArgumentError("distances must be symmetric"))
-    all(>=(0), h) || throw(ArgumentError("distances must be nonnegative"))
-    return Matrix{Float64}(h)
-end
 
 # the D×D distances of a spatial emission: those of the spec, else those of the coordinates of the data
 function _spatial_distances(sp::Spatial, data)

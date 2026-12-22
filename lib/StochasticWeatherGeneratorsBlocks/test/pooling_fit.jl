@@ -123,7 +123,7 @@ end
         @test fit_amounts(Mixture(Exponential, 2; season = 0, pool = NearestSites(min_values = 3)), nocoords)[3] > 0
         # the wet probabilities of the occurrence are the station's own
         function rain(a)
-            b = Rain(amount = a, copula = nothing)
+            b = Rain(amount = a, dependence = nothing)
             est = B._resolve_estimator(b, (amount = MixtureEM(maxiter = 50, tol = 2e-4, robust = true),), "RR")
             return B.fit_block(b, B.FitContext(pd.wd; name = :RR, z = pd.z, K = 2, solver = LBFGS(), estimator = est))
         end

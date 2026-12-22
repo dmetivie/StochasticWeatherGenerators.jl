@@ -58,7 +58,7 @@ end
         n2t = ctx.n2t
         @test θ.loglik ≈ sum(logpdf(Gamma(θ.shape[z[n], n2t[n], s], θ.scale[z[n], n2t[n], s]), Δ[s, n]) for s in 1:3, n in 1:N)
         fb = B.FittedBlock(Difference(:TX), θ, 0.0, 0, 0)
-        @test B.marginal(fb, 2, 1, 50) == Gamma(θ.shape[1, 50, 2], θ.scale[1, 50, 2])
+        @test B._marginal(fb, 2, 1, 50) == Gamma(θ.shape[1, 50, 2], θ.scale[1, 50, 2])
     end
 
     @testset "coupling with the parent" begin

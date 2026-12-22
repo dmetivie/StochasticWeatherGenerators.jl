@@ -112,7 +112,7 @@ B.dependence_objective(::FakeField) = :composite
 
     @testset "class hooks" begin
         a = RegimeHMM(K = 3, RR = Rain(), TX = Temperature(), kinds = (W = :positive,))
-        @test B.reports_likelihood(a) && B.likelihood_objective(Rain(copula = FakeField())) === :composite
+        @test B.reports_likelihood(a) && B.likelihood_objective(Rain(dependence = FakeField())) === :composite
         @test SWGC.declared_kinds(a) == (W = :positive,)
         @test SWGC.declared_kinds(RegimeHMM()) == (;)
         @test SWGC.timestep(a) == Day(1)
@@ -262,7 +262,7 @@ B.dependence_objective(::FakeField) = :composite
         err = try SWGC.resolve(RegimeHMM(K = 3), toy_data(:RR, :R2; kinds = (R2 = :rain,))) catch e e end
         @test err isa ArgumentError && occursin("exactly one Rain", err.msg)
         @test_throws ArgumentError SWGC.resolve(RegimeHMM(regimes = Regimes(ref_station = 3)), wd)
-        # the default Occurrence copula needs one regime, so a rain copula by regime resolves with K regimes
+        # the default Occurrence copula needs one regime, so a rain dependence by regime resolves with K regimes
         r = SWGC.resolve(RegimeHMM(K = 3), wd)
         @test r.blocks.RR == Rain()
     end
@@ -309,7 +309,7 @@ B.dependence_objective(::FakeField) = :composite
             RegimeHMM(kinds = (WIND = :positive, X = :custom)), RegimeHMM(RR = Rain(), TX = Temperature(), others = :ignore),
             RegimeHMM(K = 2, RR = Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 3)),
                 TX = Temperature(season = 2), TN = Difference(:TX; season = 2), QQ = Variable(Normal; clip = 0.0, season = 3)),
-            RegimeHMM(RR = Rain(amount = nothing, copula = nothing), TX = Temperature(copula = nothing)),
+            RegimeHMM(RR = Rain(amount = nothing, dependence = nothing), TX = Temperature(dependence = nothing)),
             RegimeHMM(RegimeHMM(K = 3, RR = Rain()); TX = Temperature(), K = 4),
             SWGC.resolve(RegimeHMM(), wd), SWGC.resolve(RegimeHMM(K = 2, others = :ignore, RR = Rain()), wd)]
         for s in specs

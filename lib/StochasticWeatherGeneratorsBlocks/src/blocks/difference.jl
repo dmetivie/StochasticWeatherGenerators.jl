@@ -1,7 +1,7 @@
 # Difference: a variable defined as a parent minus a positive difference, such as TN = TX - ΔT with ΔT Gamma.
 
 """
-    Difference(parent, marginal = Gamma; season = 1, coupling = :raw, coupling_season = 1, copula = nothing)
+    Difference(parent, marginal = Gamma; season = 1, coupling = :raw, coupling_season = 1, dependence = nothing)
 
 The block of a variable equal to its `parent` minus a positive difference with Gamma `marginal`, whose parameters have
 trigonometric degree `season` (an Int or a NamedTuple `(α, θ)`).
@@ -15,15 +15,15 @@ struct Difference{F,S} <: AbstractBlock
     season::S
     coupling::Symbol
     coupling_season::Int
-    copula::Nothing
+    dependence::Nothing
 end
 
 function Difference(parent::Symbol, marginal::Type = Gamma; season = 1, coupling = :raw, coupling_season = 1,
-        copula = nothing)
+        dependence = nothing)
     marginal === Gamma || not_available("Difference with the marginal $(nameof(marginal))")
     coupling === :innovation && not_available("Difference(coupling = :innovation)")
     coupling === :raw || throw(ArgumentError("coupling must be :raw, got $(repr(coupling))"))
-    copula === nothing || not_available("Difference(copula = …)")
+    dependence === nothing || not_available("Difference(dependence = …)")
     season = _check_season(season, "Difference"; names = (:α, :θ))
     cs = _check_degree(coupling_season, "coupling_season of Difference")
     return Difference(parent, marginal, season, coupling, cs, nothing)
@@ -36,7 +36,7 @@ default_estimator(::Difference) = MaximumLikelihood()
 # a difference takes the solver and the additional loss of a maximum-likelihood fit only
 function check_estimator(::Difference, est::MaximumLikelihood)
     d = MaximumLikelihood()
-    for f in (:init, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :harmonic_shrinkage, :tolerance_scale,
+    for f in (:init, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :guard, :tolerance_scale,
             :solve_kwargs)
         _eq(getfield(est, f), getfield(d, f)) || throw(ArgumentError(
             "a Difference uses the solver and the additional_loss of MaximumLikelihood: $f is not used, leave it at " *

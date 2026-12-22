@@ -20,7 +20,7 @@ roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
 
     @testset "printed forms" begin
         @test repr(Rain()) == "Rain()"
-        @test repr(Rain(amount = nothing, copula = nothing)) == "Rain(amount = nothing, copula = nothing)"
+        @test repr(Rain(amount = nothing, dependence = nothing)) == "Rain(amount = nothing, dependence = nothing)"
         @test repr(Occurrence(memory = 2, season = Monthly())) == "Occurrence(memory = 2, season = Monthly())"
         @test repr(Temperature()) == "Temperature()"
         @test repr(Temperature(season = 2)) == "Temperature(season = 2)"
@@ -37,7 +37,7 @@ roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
         @test repr(ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())) ==
               "ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())"
         @test repr(BaumWelch(starts = 2)) == "BaumWelch(starts = 2)"
-        @test repr(MaximumLikelihood(shrinkage = 0.5)) == "MaximumLikelihood(shrinkage = 0.5)"
+        @test repr(MaximumLikelihood(shrinkage = Shrink(0.5))) == "MaximumLikelihood(shrinkage = Shrink(0.5))"
         @test repr(TwoStage()) == "TwoStage()"
         @test repr(TwoStage(regimes = BaumWelch(), RR = (amount = MixtureEM(maxiter = 10),))) ==
               "TwoStage(regimes = BaumWelch(), RR = (amount = MixtureEM(maxiter = 10),))"
@@ -56,7 +56,7 @@ roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
         @test BaumWelch(init = SPSM.SliceEM([0], 2, 0.5)) == BaumWelch(init = SPSM.SliceEM([0], 2, 0.5))
         @test hash(BaumWelch(init = SPSM.SliceEM([0], 2, 0.5))) == hash(BaumWelch(init = SPSM.SliceEM([0], 2, 0.5)))
         @test BaumWelch(init = SPSM.SliceEM([0], 2, 0.5)) != BaumWelch()
-        @test TwoStage(RR = MixtureEM()) != TwoStage() && MaximumLikelihood(shrinkage = 0.5) != MaximumLikelihood()
+        @test TwoStage(RR = MixtureEM()) != TwoStage() && MaximumLikelihood(shrinkage = Shrink(0.5)) != MaximumLikelihood()
         @test Mixture(Exponential, 2) == Mixture(Exponential, Exponential) && Mixture(Exponential, 2) != Mixture(Gamma, 2)
         @test Temperature() == Variable(Normal) && Temperature() != Variable(Normal; clip = 0.0)
         @test ProductGenerator(NoRegimes(); RR = Rain()) == ProductGenerator(; RR = Rain())

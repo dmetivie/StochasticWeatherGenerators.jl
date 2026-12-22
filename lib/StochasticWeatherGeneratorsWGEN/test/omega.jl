@@ -9,7 +9,7 @@ function fit_logged(wd, spec, seed)
     return g, [string(l.message) for l in logger.logs]
 end
 
-omegas(g) = g[:RO].occurrence.copula.estimated
+omegas(g) = g[:RO].occurrence.dependence.estimated
 
 @testset "L1: Ω against the legacy fit" begin
     wd = rr_data()
@@ -22,7 +22,7 @@ omegas(g) = g[:RO].occurrence.copula.estimated
             Ωs = [omegas(g) for (g, _) in fits]
             # the tables are the legacy ones
             @test all(g[:RO].occurrence.P == Pleg for (g, _) in fits)
-            @test all(g[:RO].occurrence.monthly for (g, _) in fits)
+            @test all(g[:RO].occurrence isa B.MonthlyOccurrenceParams for (g, _) in fits)
             @test all(length(Ω) == 12 && all(C -> size(C) == (3, 3) && all(diag(C) .== 1) && issymmetric(C) && isposdef(C), Ω)
                       for Ω in Ωs)
 

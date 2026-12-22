@@ -32,7 +32,36 @@ end
 # ---------------------------------------------------------------- learned regimes
 
 """
-    Regimes(; K = 4, season = 1, order_by = :wetness, ref_station = 1, emission = nothing)
+    AbstractRegimeEmission
+
+The law of the observations given the regime, from which [`Regimes`](@ref) learns the regimes: [`Independent`](@ref)
+or [`Spatial`](@ref).
+"""
+abstract type AbstractRegimeEmission end
+
+"""
+    Independent()
+
+The emission of [`Regimes`](@ref) whose stations are independent given the regime.
+"""
+struct Independent <: AbstractRegimeEmission end
+
+"""
+    emission_variables(E::AbstractRegimeEmission)
+
+Return the derived quantities that a block must produce for the emission `E` to learn the regimes from it.
+"""
+emission_variables(::AbstractRegimeEmission) = (:occurrence,)
+
+# the names of the blocks of `p` that produce what the emission of its regimes learns from
+function _emission_blocks(p)
+    E = p.regimes isa Regimes ? p.regimes.emission : Independent()
+    qs = emission_variables(E)
+    return [name for (name, b) in pairs(p.blocks) if all(q -> q in derived_quantities(b), qs)]
+end
+
+"""
+    Regimes(; K = 4, season = 1, order_by = :wetness, ref_station = 1, emission = Independent())
     Regimes(hmm, path; stations = nothing)
     Regimes(frozen::FrozenRegimes)
     Regimes(g::FittedGenerator)
@@ -40,8 +69,8 @@ end
 Regime source learned from the rain occurrence by a periodic HMM with `K` regimes, whose transitions have
 trigonometric degree `season`.
 
-`emission = nothing` makes the stations independent given the regime, and a [`Spatial`](@ref) ties them by a latent
-Gaussian field. The regimes are sorted from the wettest (`order_by = :wetness`), and `ref_station` is the station that
+`emission = Independent()` makes the stations independent given the regime, and a [`Spatial`](@ref) ties them by a
+latent Gaussian field. The regimes are sorted from the wettest (`order_by = :wetness`), and `ref_station` is the station that
 orders the starts of the fit. `Regimes(hmm, path)` freezes the SmoothPeriodicStatsModels HMM `hmm` and its regime path
 (a table with a date and a `z` column, or `(dates, z)`); `Regimes(g)` freezes the regimes of a fitted generator.
 """
@@ -53,13 +82,13 @@ struct Regimes{S} <: SWGC.AbstractRegimeSource
     emission::S
 end
 
-function Regimes(; K = 4, season = 1, order_by = :wetness, ref_station = 1, emission = nothing)
+function Regimes(; K = 4, season = 1, order_by = :wetness, ref_station = 1, emission = Independent())
     (K isa Integer && !(K isa Bool)) || throw(ArgumentError(
         "K must be an integer of at least 2, got $(repr(K)); compare several K by fitting each one"))
     K >= 2 || throw(ArgumentError("K must be at least 2 (use NoRegimes() for one regime), got $K"))
     season = _check_season(season, "Regimes")
-    (emission === nothing || emission isa Spatial) || throw(ArgumentError(
-        "emission must be nothing or Spatial(…), got a $(typeof(emission))"))
+    emission isa AbstractRegimeEmission || throw(ArgumentError(
+        "emission must be Independent() or Spatial(…), got a $(typeof(emission))"))
     order_by in (:wetness, :none) ||
         throw(ArgumentError("order_by must be :wetness or :none, got $(repr(order_by))"))
     (ref_station isa Integer && ref_station >= 1) ||

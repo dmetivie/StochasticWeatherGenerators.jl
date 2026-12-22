@@ -46,7 +46,7 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         err = try resolve(ProductGenerator(; TN = Difference(:QQ))); nothing catch e; e end
         @test err isa ArgumentError && occursin("needs QQ", err.msg) && occursin("no block produces", err.msg)
         err = try resolve(ProductGenerator(; RR = Rain(), TN = Difference(:RR))); nothing catch e; e end
-        @test err isa ArgumentError && occursin("innovations of RR", err.msg)
+        @test err isa ArgumentError && occursin(":innovations of RR", err.msg) && occursin("offers :occurrence", err.msg)
         err = try resolve(ProductGenerator(; RR = Rain(amount = nothing), QQ = Rain(amount = nothing))); nothing catch e; e end
         @test err isa ArgumentError && occursin("RO", err.msg) && occursin("unique", err.msg)
         err = try resolve(ProductGenerator(; WIND = Temperature())); nothing catch e; e end
@@ -72,18 +72,18 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
     end
 
     @testset "independent = :last" begin
-        last_group(p, name) = getproperty(resolve(p).blocks, name).copula.independent
+        last_group(p, name) = getproperty(resolve(p).blocks, name).dependence.independent
         @test last_group(ProductGenerator(Regimes(K = 3); RR = Rain()), :RR) == (3,)
         @test last_group(ProductGenerator(frozen; RR = Rain()), :RR) == (2,)
         @test last_group(ProductGenerator(NoRegimes(); RR = Rain()), :RR) == ()
-        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(copula = MultisiteGaussian(independent = (1,)))), :RR) == (1,)
-        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature(copula = MultisiteGaussian(independent = :last))), :TX) == (4,)
+        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(dependence = MultisiteGaussian(independent = (1,)))), :RR) == (1,)
+        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature(dependence = MultisiteGaussian(independent = :last))), :TX) == (4,)
         @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature()), :TX) == ()
-        @test resolve(ProductGenerator(Regimes(K = 3); RR = Rain(copula = nothing))).blocks.RR.copula === nothing
+        @test resolve(ProductGenerator(Regimes(K = 3); RR = Rain(dependence = nothing))).blocks.RR.dependence === nothing
         # the spec itself is left as written
         p = ProductGenerator(Regimes(K = 3); RR = Rain())
         resolve(p)
-        @test p.blocks.RR.copula.independent === :last
+        @test p.blocks.RR.dependence.independent === :last
         # other fields are kept
         r = resolve(ProductGenerator(Regimes(K = 3); RR = Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 2))))
         @test r.blocks.RR.occurrence.memory == 2 && r.blocks.RR.amount == Mixture(Gamma, 2)
@@ -94,7 +94,7 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test err isa ArgumentError && occursin("fitting each one", err.msg)
 
         mm = MultisiteGaussian(by = :month)
-        wgen_rain = Rain(occurrence = Occurrence(season = Monthly(), copula = mm), amount = nothing, copula = nothing)
+        wgen_rain = Rain(occurrence = Occurrence(season = Monthly(), dependence = mm), amount = nothing, dependence = nothing)
         @test resolve(ProductGenerator(NoRegimes(); RR = wgen_rain)) isa ProductGenerator
         @test_throws ArgumentError resolve(ProductGenerator(Regimes(K = 2); RR = wgen_rain))
         @test_throws ArgumentError resolve(ProductGenerator(frozen; RR = wgen_rain))
@@ -151,9 +151,9 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test SWGC.loglikelihood(g) == -20.0 && SWGC.bic(g; by = :TX) ≈ 20.0 + 2 * log(100)
 
         # a shrinkage, a harmonic shrinkage or a pooled tail is a penalty too
-        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = 0.5))
-        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, harmonic_shrinkage = (α = 1.0,)))
-        @test !B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, harmonic_shrinkage = (α = 0.0,)))
+        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(0.5)))
+        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(0.0; extra = (α = 1.0,))))
+        @test !B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(0.0; extra = (α = 0.0,))))
         @test !B.is_penalized(MaximumLikelihood()) && !B.is_penalized(LogitLeastSquares())
         @test B.is_penalized(BaumWelch(additional_loss = identity)) && !B.is_penalized(BaumWelch())
         @test B.is_penalized(SpatialEM(init = BaumWelch(additional_loss = identity)))
@@ -163,7 +163,7 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
             B.is_penalized(r, B._resolve_estimator(r, (amount = (tail = nm, weight),), "RR"))
         @test penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites())))
         @test !penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)))
-        @test penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)), MaximumLikelihood(shrinkage = 0.1))
+        @test penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)), MaximumLikelihood(shrinkage = Shrink(0.1)))
         @test !penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)), LogitLeastSquares())
         @test B.is_penalized(Rain(), B._resolve_estimator(Rain(), MixtureEM(additional_loss = identity), "RR"))
     end

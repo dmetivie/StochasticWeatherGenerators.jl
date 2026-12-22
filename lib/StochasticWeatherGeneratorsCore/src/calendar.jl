@@ -26,14 +26,12 @@ struct NoLeap365 <: AbstractCalendar end
 """
     Day360()
 
-360-day calendar (twelve 30-day months) mapped on 366 indices by `round(Int, (30(m - 1) + d) * 366 / 360)`.
+360-day calendar (twelve 30-day months) mapped month by month on the 366 indices of a leap year: day `d` of month `m`
+goes to day `1 + round(Int, (d - 1) * (Lₘ - 1) / 29)` of month `m`, where `Lₘ` is its length in a leap year, so that
+each month keeps the indices of its month. The 15th and 16th of February share an index.
 It takes any date-like value with `year`, `month` and `day` methods, e.g. CFTime `DateTime360Day`.
 
-Not supported yet:
-- `save_generator` of a generator fitted on such dates: their type is not one it can write;
-- the month of the monthly parts of StochasticWeatherGeneratorsBlocks (monthly tables, `MomentMatching` months,
-  `by = :month` groups) comes from the period index, which puts the 30th of February, March, April, June, July and
-  November in the next month.
+`save_generator` of a generator fitted on such dates is not supported yet: their type is not one it can write.
 """
 struct Day360 <: AbstractCalendar end
 
@@ -82,12 +80,19 @@ function period_index(::Day360, d)
     _day360_index(_day360_doy(m, dd, d))
 end
 
+# the length of each month in a leap year
+const MONTHLEN_LEAP = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
 function _day360_doy(m, dd, d)
     1 <= m <= 12 || throw(ArgumentError("invalid month $m in date $d"))
     1 <= dd <= 30 || throw(ArgumentError("day $dd of $d does not exist under Day360(): months have 30 days"))
     return 30 * (m - 1) + dd
 end
-_day360_index(x::Integer) = round(Int, (366 * x) // 360)
+# the period index of day `x ∈ 1:360` of a 360-day year
+function _day360_index(x::Integer)
+    m, d = fld(x - 1, 30) + 1, mod1(x, 30)
+    return CUMDAYS_LEAP[m] + 1 + round(Int, (d - 1) * (MONTHLEN_LEAP[m] - 1) // 29)
+end
 
 # Consecutive model steps have consecutive step numbers.
 stepnumber(::Leap366, d::Date) = Dates.value(d)

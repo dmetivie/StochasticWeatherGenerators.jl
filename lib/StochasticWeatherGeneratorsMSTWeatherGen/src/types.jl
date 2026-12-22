@@ -253,8 +253,8 @@ struct MSTWeatherGen{R,S,V<:NamedTuple,T,E} <: SWGC.AbstractGenerator
         season isa NamedTuple && _expand_names(season, length(variables), "the model season")
         transitions isa Window || _season_value(transitions, "transitions")
         _check_estimator(estimator, length(variables))
-        _check_count(order, "order")
-        _check_count(nodes, "nodes")
+        SWGC.check_count(order, "order")
+        SWGC.check_count(nodes, "nodes")
         _check_switch(switch)
         return new{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes, switch)
     end
@@ -269,7 +269,7 @@ function MSTWeatherGen(regimes, season, variables, transitions, estimator, order
     s = _season_value(season, "the model"; names = :any)
     tr = transitions isa Window ? transitions : _season_value(transitions, "transitions")
     return MSTWeatherGen{typeof(path),typeof(s),typeof(variables),typeof(tr),typeof(estimator)}(path, s, variables, tr,
-        estimator, _check_count(order, "order"), _check_count(nodes, "nodes"), _check_switch(switch))
+        estimator, SWGC.check_count(order, "order"), SWGC.check_count(nodes, "nodes"), _check_switch(switch))
 end
 
 MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing, transitions = Window(30),
@@ -369,10 +369,6 @@ function _check_estimator(e, p::Integer)
     return e
 end
 
-function _check_count(n, what)
-    (n isa Integer && !(n isa Bool) && n >= 1) || throw(ArgumentError("$what must be an integer of at least 1, got $(repr(n))"))
-    return Int(n)
-end
 
 # the level of each period index of an indicator or constant basis, and the number of levels; `nothing` when smooth
 _levels(::SPSM.ConstantBasis) = (ones(Int, 366), 1)

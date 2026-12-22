@@ -70,7 +70,7 @@
     end
 
     @testset "M4: the margins of a Rain block given the true regimes" begin
-        b = Rain(amount = margins, copula = nothing)
+        b = Rain(amount = margins, dependence = nothing)
         θ = B.fit_block(b, rain_ctx(b, codepaper_estimator()))
         sp = θ.amounts
         @test size(sp.weight) == (K, D, 5) && size(sp.tailcoef) == (K, D, 15) && size(sp.pooled) == (D, 15)
@@ -117,13 +117,12 @@
     @testset "M6: the margins of the paper code at d025421: pooled starts, maximum likelihood, shrinkage" begin
         S = cpfix_d025421("margins.json")
         @test S["settings"]["maxiters"] == 10_000 && S["settings"]["maxiters_pooled"] == 5000
-        b = Rain(amount = margins, copula = nothing)
+        b = Rain(amount = margins, dependence = nothing)
         for name in ("none", "tame")
             λ, λξ = S["shrinkage"][name]["shrinkage"], S["shrinkage"][name]["ξ_shrinkage"]
             fix = S["fits"][name]
             ref, pref = fixmargins(fix["margins"]), fixmargins(fix["pooled"])
-            est = codepaper_estimator(; maxiters = 10_000, pooled_maxiters = 5000, shrinkage = λ,
-                harmonic_shrinkage = λξ == 0 ? (;) : (ξ = λξ,), weight = MaximumLikelihood(shrinkage = λ))
+            est = codepaper_estimator(; maxiters = 10_000, pooled_maxiters = 5000, shrinkage = Shrink(λ; extra = λξ == 0 ? (;) : (ξ = λξ,)), weight = MaximumLikelihood(shrinkage = Shrink(λ)))
             sp = B.fit_block(b, rain_ctx(b, est)).amounts
             @test isempty(sp.fallback)
             for s in 1:D

@@ -19,11 +19,11 @@
         model = RegimeHMM(
             regimes = frozen,
             RR = Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Exponential, Gamma),
-                copula = MultisiteGaussian(by = :regime)),
+                dependence = MultisiteGaussian(by = :regime)),
             TX = Temperature(season = (μ = 2, ρ = 0, σ = 1)),
             TN = Difference(:TX, Gamma; season = 1),
             QQ = Variable(Normal; dynamics = AR1(), clip = 0.0),
-            ETPP = Variable(Normal; dynamics = AR1(), clip = 0.0, copula = nothing))
+            ETPP = Variable(Normal; dynamics = AR1(), clip = 0.0, dependence = nothing))
         alg = TwoStage(RR = (amount = MixtureEM(maxiter = 2000), dependence = PairwiseRank()))
         swg = fit(model, wd, alg; solver = LBFGS(), seed = 1, verbose = false)
         s = SWGC.spec(swg)
@@ -38,9 +38,9 @@
         @test size(curve(swg, :TX, :μ; station = 2)) == (2, 366)
         @test size(curve(swg, :RR, :p; station = 1, regime = 1)) == (366,)
         @test size(SWGC.transitions(swg)) == (2, 2, 366) && all(sum(SWGC.transitions(swg); dims = 2) .≈ 1)
-        @test SWGC.correlation(swg, :RR; regime = 1) == swg[:RR].copula.used[1]
+        @test SWGC.correlation(swg, :RR; regime = 1) == swg[:RR].dependence.used[1]
         @test size(SWGC.correlation(swg, :TX; regime = 2)) == (3, 3)
-        @test_throws ArgumentError SWGC.correlation(swg, :ETPP; regime = 1)         # no copula
+        @test_throws ArgumentError SWGC.correlation(swg, :ETPP; regime = 1)         # no dependence
         @test_throws ArgumentError curve(swg, :TX, :θ; station = 1)
         @test SWGC.regime_model(swg) isa SPSM.SmoothARPeriodicHMM
         @test occursin("RegimeHMM(", sprint(show, MIME"text/plain"(), swg))
@@ -58,7 +58,7 @@
         @test a.blocks.RR.amount == MixtureEM(maxiter = 2000) && a.blocks.TN == MaximumLikelihood()
         swg2 = fit(s, wd, a; solver = LBFGS(), seed = 1, verbose = false)
         @test swg2[:TX].μ == swg[:TX].μ && swg2[:RR].expmix === swg[:RR].expmix === nothing || swg2[:RR].mixtures == swg[:RR].mixtures
-        @test swg2[:TN].shape == swg[:TN].shape && swg2[:QQ].copula.estimated == swg[:QQ].copula.estimated
+        @test swg2[:TN].shape == swg[:TN].shape && swg2[:QQ].dependence.estimated == swg[:QQ].dependence.estimated
         @test SWGC.fitinfo(swg2).likelihood == info.likelihood && SWGC.spec(swg2) == s
 
         # a station is added under the same frozen regimes: the other stations keep their parameters

@@ -383,7 +383,7 @@ The sweeps are an approximation: each uses the stationary law of its day, not th
 """
 function simulate_seasonal_field_gibbs(rng::AbstractRNG, θ::SeasonalFieldParams, Y, pdry, z, n2t; sweeps=10,
     switch::Symbol=:carryover)
-    _check_count("sweeps", sweeps, 0)
+    SWGC.check_count(sweeps, "sweeps", 0)
     X = simulate_seasonal_field(rng, θ, Y, pdry, z, n2t; switch)
     N, lag = size(Y, 2), θ.lag
     lower, upper = _truncation_bounds(Y, pdry)

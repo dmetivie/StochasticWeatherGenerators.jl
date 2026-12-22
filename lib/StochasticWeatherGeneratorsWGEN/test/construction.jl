@@ -2,10 +2,10 @@
     w = WGEN()
     @testset "defaults" begin
         @test w.order == 1 && w.season == Monthly() && w.amount === nothing && w.counting === :calendar
-        @test w.copula == MultisiteGaussian(by = :month)
+        @test w.dependence == MultisiteGaussian(by = :month)
         @test WGEN(order = 4) == WGEN(order = 4) && WGEN(order = 4) != WGEN(order = 3)
         @test hash(WGEN(order = 4)) == hash(WGEN(order = 4)) && hash(WGEN(order = 4)) != hash(WGEN(order = 3))
-        @test WGEN(copula = nothing) != WGEN()
+        @test WGEN(dependence = nothing) != WGEN()
         @test WGEN(order = 0x03).order === 3
     end
 
@@ -13,7 +13,7 @@
         @test repr(WGEN()) == "WGEN()"
         @test repr(WGEN(order = 4)) == "WGEN(order = 4)"
         @test repr(WGEN(order = 2, counting = :legacy)) == "WGEN(order = 2, counting = :legacy)"
-        specs = [WGEN(), WGEN(order = 4), WGEN(copula = nothing), WGEN(counting = :legacy, order = 3),
+        specs = [WGEN(), WGEN(order = 4), WGEN(dependence = nothing), WGEN(counting = :legacy, order = 3),
             WGEN(amount = Mixture(Exponential, 2)), WGEN(amount = Mixture(Gamma, 2; season = 2), order = 2)]
         m = Module(:ShowRoundTrip)
         Core.eval(m, :(using StochasticWeatherGeneratorsBlocks, StochasticWeatherGeneratorsWGEN, Distributions))
@@ -32,10 +32,10 @@
         end
         @test_throws ArgumentError WGEN(amount = Normal)
         @test_throws ArgumentError WGEN(amount = 1.0)
-        @test_throws ArgumentError WGEN(copula = 3)
-        @test_throws ArgumentError WGEN(copula = MultisiteGaussian())                         # by = :regime
-        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :pooled))
-        @test_throws ArgumentError WGEN(copula = MultisiteGaussian(by = :month, independent = (1,)))
+        @test_throws ArgumentError WGEN(dependence = 3)
+        @test_throws ArgumentError WGEN(dependence = MultisiteGaussian())                         # by = :regime
+        @test_throws ArgumentError WGEN(dependence = MultisiteGaussian(by = :pooled))
+        @test_throws ArgumentError WGEN(dependence = MultisiteGaussian(by = :month, independent = (1,)))
         # the estimator of the copula belongs to the algorithm
         @test_throws ArgumentError fit(WGEN(), rr_data(), TwoStage(RR = (occurrence = OccurrenceFit(from = :data,
             dependence = PairwiseRank()),)))
@@ -46,12 +46,12 @@
     end
 
     @testset "lowering to the product engine" begin
-        copula = MultisiteGaussian(by = :month)
+        dependence = MultisiteGaussian(by = :month)
         for (spec, memory, counting, amount) in ((WGEN(order = 4), 4, :calendar, nothing),
             (WGEN(order = 2, counting = :legacy), 2, :legacy, nothing),
             (WGEN(amount = Mixture(Exponential, 2)), 1, :calendar, Mixture(Exponential, 2)))
             expected = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(memory = memory, season = Monthly(),
-                    copula = copula), amount = amount, copula = nothing))
+                    dependence = dependence), amount = amount, dependence = nothing))
             @test B.product(spec) == expected
             @test SWGC.default_algorithm(spec) == TwoStage(RR = (occurrence = OccurrenceFit(from = :data, counting = counting,
                 dependence = MomentMatching(nsim = 2000)),))
@@ -61,11 +61,11 @@
                 $(Meta.parse(repr(expand(spec))))
             end) == expected
         end
-        p = B.product(WGEN(copula = nothing))
-        @test p.blocks.RR.occurrence.copula === nothing && p.regimes isa NoRegimes
+        p = B.product(WGEN(dependence = nothing))
+        @test p.blocks.RR.occurrence.dependence === nothing && p.regimes isa NoRegimes
         @test B.memory(p.blocks.RR) == 1
         @test B.outputs(p.blocks.RR, :RR) == (:RO,)
-        @test SWGC.default_algorithm(WGEN(copula = nothing)) == TwoStage(RR = (occurrence = OccurrenceFit(from = :data),))
+        @test SWGC.default_algorithm(WGEN(dependence = nothing)) == TwoStage(RR = (occurrence = OccurrenceFit(from = :data),))
         @test B.outputs(B.product(WGEN(amount = Mixture(Exponential, 2))).blocks.RR, :RR) == (:RR,)
     end
 
@@ -78,7 +78,7 @@
     end
 
     @testset "spec round trip through JSON" begin
-        for s in (WGEN(), WGEN(order = 4, counting = :legacy), WGEN(copula = nothing),
+        for s in (WGEN(), WGEN(order = 4, counting = :legacy), WGEN(dependence = nothing),
             WGEN(amount = Mixture(Exponential, 2), order = 3))
             back = SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(s))))
             @test back == s && typeof(back) == typeof(s)

@@ -51,8 +51,8 @@ function pairwise_loglikelihood(model::Union{MultivariateGneitingMatern,Abstract
     group=nothing, given=:none, bivariate_cdf=:tsay_ke, nchunks=16)
     kernel = _kernel(given)
     _cdf_constants(bivariate_cdf)
-    _check_count("maxlag", maxlag, 0)
-    _check_count("nchunks", nchunks, 1)
+    SWGC.check_count(maxlag, "maxlag", 0)
+    SWGC.check_count(nchunks, "nchunks", 1)
     models = model isa AbstractVector ? model : [model]
     isempty(models) && throw(ArgumentError("give at least one structure"))
     p = nvariables(first(models))

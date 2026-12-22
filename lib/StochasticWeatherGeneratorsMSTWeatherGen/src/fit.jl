@@ -155,11 +155,11 @@ Base.show(io::IO, d::MarginLaw) = print(io, "MarginLaw(", d.margin.spec, "; labe
     ", station = ", d.station, ")")
 
 """
-    marginal(g, v; label = 1, station, t) -> MarginLaw
+    marginal(g, v; station, regime = 1, t) -> MarginLaw
 
-Return the law of variable `v` of `g` at `station` (its id), for `label` and period index `t`.
+Return the law of variable `v` of `g` at `station` (its id), for the label `regime` and period index `t`.
 """
-function Blocks.marginal(g::_MSTFit, v; label = 1, station, t)
+function Blocks.marginal(g::_MSTFit, v; station, regime = 1, t)
     margins = SWGC.params(g).margins
     name = Symbol(v)
     haskey(margins, name) || throw(ArgumentError(
@@ -167,5 +167,5 @@ function Blocks.marginal(g::_MSTFit, v; label = 1, station, t)
     ids = String[string(s) for s in SWGC.stations(g)]
     s = findfirst(==(string(station)), ids)
     s === nothing && throw(ArgumentError("no station $(repr(station)); the stations are $(join(ids, ", "))"))
-    return MarginLaw(margins[name], _label(g, label), _period_index(t), s)
+    return MarginLaw(margins[name], _label(g, regime), _period_index(t), s)
 end

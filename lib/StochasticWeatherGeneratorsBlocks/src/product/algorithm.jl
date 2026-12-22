@@ -9,9 +9,9 @@ default_estimator(::AR1) = AR1Fit()
 # the parts of a model whose estimators form a NamedTuple, by slot; `nothing` for a model fitted by one estimator
 _parts(x) = nothing
 _parts(r::Rain) = (occurrence = r.occurrence, amount = r.amount,
-    dependence = r.amount === nothing ? nothing : r.copula)
+    dependence = r.amount === nothing ? nothing : r.dependence)
 _parts(m::Spliced) = (tail = m.tail, weight = m.weight)
-_parts(v::Variable) = (dynamics = v.dynamics, dependence = v.copula)
+_parts(v::Variable) = (dynamics = v.dynamics, dependence = v.dependence)
 
 _estname(x) = x === nothing ? "nothing" : string(nameof(typeof(x)))
 
@@ -28,7 +28,7 @@ check_estimator(part, est) = nothing
 
 function check_estimator(occ::Occurrence, est::OccurrenceFit)
     occ.season isa Monthly && est.additional_loss !== nothing && not_available("additional_loss with Monthly() tables")
-    est.dependence === nothing || occ.copula !== nothing || throw(ArgumentError(
+    est.dependence === nothing || occ.dependence !== nothing || throw(ArgumentError(
         "OccurrenceFit(dependence = …) fits the copula of an Occurrence, and this one has none"))
     est.dependence === nothing || est.dependence isa MomentMatching || not_available(
         "an Occurrence copula fitted by $(_estname(est.dependence)) (MomentMatching() only)")

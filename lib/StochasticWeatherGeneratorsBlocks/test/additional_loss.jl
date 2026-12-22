@@ -8,7 +8,7 @@ if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :CurvePenalty) && isdefined
         ref = readfix("hmm_occurrence.json")
         hmm = SPSM.SmoothARPeriodicHMM(Float64.(ref["a"]), nestedarray(ref["theta_A"]), nestedarray(ref["theta_B"]), 366)
         frozen = Regimes(hmm, (DATE = dts, z = z); stations = ["1", "2", "3"])
-        tx = Temperature(copula = nothing)
+        tx = Temperature(dependence = nothing)
         ctx(loss = nothing) = B.FitContext(wd; name = :TX, z, K = 2, solver = LBFGS(),
             estimator = B._resolve_estimator(tx, AR1Fit(additional_loss = loss), "TX"))
         plain = B.fit_block(tx, ctx())
@@ -35,11 +35,11 @@ if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :CurvePenalty) && isdefined
 
         @testset "the information criteria are refused, per block and for the regimes" begin
             ridge = SPSM.RidgePenalty(1.0)
-            rain0 = Rain(amount = nothing, copula = nothing)
+            rain0 = Rain(amount = nothing, dependence = nothing)
             cases = [
                 "RR occurrence" => (ProductGenerator(frozen; RR = rain0),
                     TwoStage(RR = OccurrenceFit(from = :data, additional_loss = ridge))),
-                "RR amount" => (ProductGenerator(frozen; RR = Rain(copula = nothing)),
+                "RR amount" => (ProductGenerator(frozen; RR = Rain(dependence = nothing)),
                     TwoStage(RR = (occurrence = OccurrenceFit(from = :data),
                         amount = MixtureEM(maxiter = 30, tol = 1e-3, additional_loss = ridge)))),
                 "TX" => (ProductGenerator(frozen; TX = tx), TwoStage(TX = AR1Fit(additional_loss = ridge))),
@@ -61,10 +61,10 @@ if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :CurvePenalty) && isdefined
                 @test isfinite(SWGC.loglikelihood(g; by = name))
             end
             # shrinkage of a seasonal amount penalizes its term, an unpenalized tree none
-            spl = Rain(amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1); at = 1.0), copula = nothing)
+            spl = Rain(amount = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1); at = 1.0), dependence = nothing)
             g = SWGC.fit(ProductGenerator(frozen; RR = spl), wd, TwoStage(RR = (amount = (tail = MaximumLikelihood(
                     init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 50, pooled_maxiters = 50,
-                    shrinkage = 0.5),),)); solver = LBFGS(), seed = 1, verbose = false)
+                    shrinkage = Shrink(0.5)),),)); solver = LBFGS(), seed = 1, verbose = false)
             @test SWGC.fitinfo(g).likelihood.RR.penalized
             g0 = SWGC.fit(ProductGenerator(frozen; RR = rain0, TX = tx), wd; solver = LBFGS(), seed = 1, verbose = false)
             @test !any(t -> t.penalized, SWGC.fitinfo(g0).likelihood) && isfinite(SWGC.bic(g0))
@@ -91,7 +91,7 @@ if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :CurvePenalty) && isdefined
 
         @testset "reserved combinations" begin
             monthly = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(season = Monthly()), amount = nothing,
-                copula = nothing))
+                dependence = nothing))
             err = try SWGC.fit(monthly, wd, TwoStage(RR = OccurrenceFit(additional_loss = SPSM.RidgePenalty(1.0)));
                 solver = LBFGS(), seed = 1, verbose = false); nothing catch e; e end
             @test err isa ArgumentError && occursin("Monthly", err.msg)

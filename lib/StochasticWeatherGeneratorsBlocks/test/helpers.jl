@@ -39,15 +39,15 @@ end
 function spec_examples()
     return Any[
         Occurrence(), Occurrence(memory = 2, season = 3),
-        Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :month)),
+        Occurrence(season = Monthly(), dependence = MultisiteGaussian(by = :month)),
         Mixture(Exponential, 2), Mixture(Gamma, 3; season = 2), Mixture(Exponential, Gamma; season = 2),
         Mixture(Weibull, LogNormal, Exponential),
-        Rain(), Rain(amount = nothing, copula = nothing), Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 2)),
-        Rain(copula = MultisiteGaussian(by = :month, independent = (1, 3))),
+        Rain(), Rain(amount = nothing, dependence = nothing), Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 2)),
+        Rain(dependence = MultisiteGaussian(by = :month, independent = (1, 3))),
         Temperature(), Temperature(season = 2), Temperature(season = (μ = 2, ρ = 1, σ = 1)),
         Temperature(season = (μ = 2, ρ = 0, σ = 1)), Temperature(season = 0), Occurrence(memory = 0, season = 0),
         Regimes(season = 0), Difference(:TX; season = 0, coupling_season = 0), Mixture(Exponential, 2; season = 0),
-        Temperature(copula = nothing), Variable(Normal; clip = 0.0), Variable(Normal; clip = 0.0, season = 3),
+        Temperature(dependence = nothing), Variable(Normal; clip = 0.0), Variable(Normal; clip = 0.0, season = 3),
         Difference(:TX), Difference(:TN, Gamma; season = 2, coupling_season = 2),
         Difference(:TX; season = (α = 1, θ = 2)),
         MultisiteGaussian(), MultisiteGaussian(by = :month), MultisiteGaussian(by = :pooled),
@@ -62,7 +62,7 @@ function spec_examples()
         OccurrenceFit(), OccurrenceFit(from = :data, counting = :legacy, dependence = MomentMatching(nsim = 100)),
         MixtureEM(), MixtureEM(maxiter = 50, tol = 1e-3, robust = false), AR1Fit(), AR1Fit(additional_loss = SPSM.RidgePenalty(1.0)),
         MaximumLikelihood(), MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), maxiters = 50, pooled_maxiters = 20,
-            shrinkage = 0.5, harmonic_shrinkage = (ξ = 2.0,), additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)),
+            shrinkage = Shrink(0.5; extra = (ξ = 2.0,)), additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)),
         LogitLeastSquares(),
         TwoStage(regimes = BaumWelch(starts = 2), RR = (amount = MixtureEM(maxiter = 10),)),
         TwoStage(RR = (occurrence = OccurrenceFit(from = :data), amount = (tail = MaximumLikelihood(maxiters = 10),
@@ -145,7 +145,6 @@ end
 codepaper_margins() = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2); at = 1.0, weight = SeasonalProbability(season = 2))
 
 # their estimator with the settings of the fixtures: 2000 iterations, 1000 pooled
-codepaper_estimator(; maxiters = 2000, pooled_maxiters = 1000, weight = LogitLeastSquares(), shrinkage = 0.0,
-        harmonic_shrinkage = (;)) =
+codepaper_estimator(; maxiters = 2000, pooled_maxiters = 1000, weight = LogitLeastSquares(), shrinkage = nothing) =
     (tail = MaximumLikelihood(; init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters, pooled_maxiters,
-        shrinkage, harmonic_shrinkage, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)), weight)
+        shrinkage, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)), weight)

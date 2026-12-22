@@ -11,7 +11,7 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
     spec = ProductGenerator(frozen; RR = Rain(), TX = Temperature(), TN = Difference(:TX))
     g = SWGC.fit(spec, wd; solver = LBFGS(), seed = 7, verbose = false)
     # the same generator with learned regimes
-    gl = SWGC.fit(ProductGenerator(Regimes(K = 2); RR = Rain(amount = nothing, copula = nothing)), wd,
+    gl = SWGC.fit(ProductGenerator(Regimes(K = 2); RR = Rain(amount = nothing, dependence = nothing)), wd,
         TwoStage(regimes = BaumWelch(init = hmm, maxiter = 8, tol = 1e-3, robust = true)); solver = LBFGS(), seed = 1,
         verbose = false)
     prm = SWGC.params(g)
@@ -52,9 +52,9 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
     end
 
     @testset "correlation" begin
-        @test correlation_of(g, :RR, 1) == prm.blocks.RR.θ.copula.used[1]
+        @test correlation_of(g, :RR, 1) == prm.blocks.RR.θ.dependence.used[1]
         @test correlation_of(g, :RR, 2) == Matrix(1.0I, 3, 3)             # the driest regime is independent
-        @test correlation_of(g, :TX, 2) == prm.blocks.TX.θ.copula.estimated[2]
+        @test correlation_of(g, :TX, 2) == prm.blocks.TX.θ.dependence.estimated[2]
         for f in (() -> SWGC.correlation(g, :RR), () -> SWGC.correlation(g, :TN; regime = 1), () -> SWGC.correlation(g, :TX; regime = 3),
                   () -> SWGC.correlation(g, :TX; regime = 1.5))
             @test_throws ArgumentError f()
@@ -131,13 +131,13 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
             @test p2.blocks[name].dof == prm.blocks[name].dof && p2.blocks[name].nobs == prm.blocks[name].nobs
         end
         r1, r2 = prm.blocks.RR.θ, p2.blocks.RR.θ
-        @test r2.occurrence.P == r1.occurrence.P && r2.occurrence.pwet == r1.occurrence.pwet && r2.occurrence.reused
-        @test r2.expmix == r1.expmix && r2.mixtures === nothing && r2.copula.used == r1.copula.used
-        @test r2.copula.independent == r1.copula.independent && r2.copula.by === r1.copula.by
-        @test B.factor(r2.copula, 1) == B.factor(r1.copula, 1)
+        @test r2.occurrence.P == r1.occurrence.P && r2.occurrence.pwet == r1.occurrence.pwet && r2.occurrence.reused && r2.occurrence isa B.PeriodicOccurrenceParams
+        @test r2.expmix == r1.expmix && r2.mixtures === nothing && r2.dependence.used == r1.dependence.used
+        @test r2.dependence.independent == r1.dependence.independent && r2.dependence.by === r1.dependence.by
+        @test B.factor(r2.dependence, 1) == B.factor(r1.dependence, 1)
         @test [SPSM.coef(m) for m in r2.amounts] == [SPSM.coef(m) for m in r1.amounts]
         a1, a2 = prm.blocks.TX.θ, p2.blocks.TX.θ
-        @test a2.μ == a1.μ && a2.ρ == a1.ρ && a2.σ == a1.σ && a2.init == a1.init && a2.copula.used == a1.copula.used
+        @test a2.μ == a1.μ && a2.ρ == a1.ρ && a2.σ == a1.σ && a2.init == a1.init && a2.dependence.used == a1.dependence.used
         @test [SPSM.coef(m) for m in a2.models] == [SPSM.coef(m) for m in a1.models] && a2.nobs == a1.nobs
         d1, d2 = prm.blocks.TN.θ, p2.blocks.TN.θ
         @test d2.shape == d1.shape && d2.scale == d1.scale && d2.u == d1.u && d2.ρ == d1.ρ

@@ -51,9 +51,9 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
             SpatialEM(tol = 1e-4, robust = true), Spatial(distances = [0.0 1.5 3.0; 1.5 0.0 2.0; 3.0 2.0 0.0]),
             Regimes(K = 3, emission = Spatial()), SpatialEM(maxiter = 3),
             SWGC.Chain(SpatialEM(), SPSM.DirectLoglikelihood()), SWGC.Chain(SpatialEM(maxiter = 0), direct),
-            Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0), copula = nothing),
+            Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0), dependence = nothing),
             ProductGenerator(Regimes(K = 2, emission = Spatial(range0 = 300.0)); RR = Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD;
-                at = 1.0), copula = MultisiteGaussian(by = :pooled))),
+                at = 1.0), dependence = MultisiteGaussian(by = :pooled))),
             TwoStage(regimes = SWGC.Chain(SpatialEM(maxiter = 0), direct),
                 RR = (amount = (tail = mlfit, weight = MaximumLikelihood()),)),
         ]
@@ -100,7 +100,7 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         @test size(θ2.laws) == size(θ.laws)
         @test all(quantile.(Ref(θ2.laws[1, t, s]), qs) == quantile.(Ref(θ.laws[1, t, s]), qs) for t in (1, 100, 366), s in 1:3)
         @test all(SPSM.coef(θ2.tails[k, s]) == SPSM.coef(θ.tails[k, s]) for k in 1:1, s in 1:3)
-        @test B.marginal(g2[:RR], 2, 1, 200) == B.marginal(g[:RR], 2, 1, 200)
+        @test B._marginal(g2[:RR], 2, 1, 200) == B._marginal(g[:RR], 2, 1, 200)
         @test SWGC.simulate(g2, days; nsim = 3, seed = 5)[:RR] == SWGC.simulate(g, days; nsim = 3, seed = 5)[:RR]
         @test SWGC.loglikelihood(g2) == SWGC.loglikelihood(g) && SWGC.dof(g2) == SWGC.dof(g)
         @test curve(g2, :RR, :κ; station = 2) == curve(g, :RR, :κ; station = 2)
@@ -138,6 +138,14 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         end
         @test_throws ArgumentError curve(g, :RR, :κ; station = 9)
         @test_throws ArgumentError curve(g, :RR, :κ; station = 1, regime = 2)
+        # the law of the wet-day amounts, by period index or by date
+        laws = θ.laws
+        @test B.marginal(g, :RR; station = 2, t = 200) === laws[1, 200, 2]
+        day = Date(2003, 7, 19)
+        @test B.marginal(g, :RR; station = 3, regime = 1, t = day) === laws[1, SWGC.period_index(SWGC.Leap366(), day), 3]
+        for bad in ((station = 9, t = 1), (station = 1, regime = 2, t = 1), (station = 1, t = 0), (station = 1, t = 367))
+            @test_throws ArgumentError B.marginal(g, :RR; bad...)
+        end
         # a mixture keeps its parameters
         gm = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2))), wd, mixfit; seed = 1,
             solver = LBFGS(), verbose = false)
@@ -146,7 +154,7 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
     end
 
     @testset "the correlation of a dependence in time, and the composite likelihood" begin
-        bg = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = margins, copula = _FitCompDep())),
+        bg = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = margins, dependence = _FitCompDep())),
             wd[dates(wd)[1]:Day(1):dates(wd)[400]], alg; seed = 1, solver = LBFGS(), verbose = false)
         @test SWGC.fitalgorithm(bg).blocks.RR.dependence === nothing
         @test SWGC.fitinfo(bg).likelihood.RR.objective === :composite
@@ -160,7 +168,7 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         @test err isa ArgumentError && occursin("composite", err.msg)
         # the Gaussian copula has no lag
         gg = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
-            copula = MultisiteGaussian(by = :pooled))), wd, mixfit; seed = 1, solver = LBFGS(), verbose = false)
+            dependence = MultisiteGaussian(by = :pooled))), wd, mixfit; seed = 1, solver = LBFGS(), verbose = false)
         @test SWGC.correlation(gg, :RR) == SWGC.correlation(gg, :RR; lag = 0) && size(SWGC.correlation(gg, :RR)) == (3, 3)
         err = try SWGC.correlation(gg, :RR; lag = 1) catch e e end
         @test err isa ArgumentError && occursin("not available", err.msg)

@@ -60,8 +60,8 @@ function SWGC.correlation(g::_ProductFit, v; regime = nothing, month = nothing, 
 end
 
 # the dependence model of a fitted block: the amounts of a Rain, else its occurrence copula
-_dependence_of(θ::RainParams) = θ.amounts === nothing ? θ.occurrence.copula : θ.copula
-_dependence_of(θ::AR1Params) = θ.copula
+_dependence_of(θ::RainParams) = θ.amounts === nothing ? _occ_dependence(θ.occurrence) : θ.dependence
+_dependence_of(θ::AR1Params) = θ.dependence
 _dependence_of(θ) = nothing
 
 """
@@ -86,18 +86,18 @@ function _decode_data(g, data; rng = nothing)
     info = SWGC.fitinfo(g)
     wd = _noise_past(g, data)
     wd isa WeatherData || throw(ArgumentError("decode needs data: a WeatherData or a table, got a $(typeof(data))"))
-    rains = [(n, fb) for (n, fb) in pairs(prm.blocks) if fb.spec isa Rain]
-    isempty(rains) && throw(ArgumentError("decoding needs a Rain block: the regimes follow its occurrence"))
-    name, fb = first(rains)
+    emitters = [(n, fb) for (n, fb) in pairs(prm.blocks) if :occurrence in derived_quantities(fb.spec)]
+    isempty(emitters) && throw(ArgumentError("decoding needs a Rain block: the regimes follow its occurrence"))
+    name, fb = first(emitters)
     gids = String[string(s) for s in SWGC.stations(g)]
     occ = fb.θ.occurrence
-    if _is_trig_hmm(R.hmm) && occ.model !== nothing && _is_trig_hmm(occ.model)
+    if _is_trig_hmm(R.hmm) && occ isa PeriodicOccurrenceParams && occ.model !== nothing && _is_trig_hmm(occ.model)
         Hc, Oc = _hmm_coefs(R.hmm), _hmm_coefs(occ.model)
         B = Oc.B
         if occ.reused && src isa FrozenRegimes && src.stations !== nothing && src.stations != gids
             B = B[:, Int[findfirst(==(s), src.stations) for s in gids], :, :]
         end
-        model = _hmm_build(_hmm_a(R.hmm), Hc.A, B, 366; basis_A = R.hmm.basis_A, basis_B = occ.model.basis_B)
+        model = _hmm_build(_hmm_a(R.hmm), Hc.A, B, size(R.A, 3); basis_A = R.hmm.basis_A, basis_B = occ.model.basis_B)
         ids = gids
     elseif src isa Regimes
         model, ids = R.hmm, gids      # learned spatial regimes: their HMM on the stations of the generator
@@ -127,7 +127,7 @@ Return the seasonal curve of parameter `par` of the block of `var` at `station`:
 else a K×T matrix.
 
 Rain has `:p` (keyword `h`), `:α` and `:θ` (keyword `component`) of a mixture or `:splice` and the parameters of the tail
-of a spliced amount; a Variable has `:μ`, `:ρ`, `:σ`; a Difference has `:α`,
+of a spliced amount; a Variable has `:μ`, `:ρ`, `:σ` and `:mean`, the stationary mean `μ / (1 - ρ)`; a Difference has `:α`,
 `:θ` and `:ρ`.
 """
 function curve(g::_ProductFit, var::Symbol, par::Symbol; station, regime = :, history::Bool = false, h::Integer = 1,
@@ -148,7 +148,8 @@ _bad_parameter(b, par, valid) = throw(ArgumentError(
     "no parameter $(repr(par)) in a $(nameof(typeof(b))) block; the parameters are $(join(repr.(valid), ", "))"))
 
 function _curve_of(b::Variable, θ::AR1Params, par::Symbol, s, h, component)
-    par in (:μ, :ρ, :σ) || _bad_parameter(b, par, (:μ, :ρ, :σ))
+    par in (:μ, :ρ, :σ, :mean) || _bad_parameter(b, par, (:μ, :ρ, :σ, :mean))
+    par === :mean && return Matrix{Float64}(θ.μ[:, :, s] ./ (1 .- θ.ρ[:, :, s]))
     return Matrix{Float64}(getproperty(θ, par)[:, :, s])
 end
 
@@ -186,13 +187,28 @@ function _curve_of(b::Rain, θ::RainParams, par::Symbol, s, h, component)
 end
 
 """
-    marginal(fb::FittedBlock, s, k, t)
+    marginal(g, var; station, regime = 1, t)
 
-Return the univariate law of the block at station index `s`, regime `k` and period index `t`: the amount mixture of a
-Rain block or the Gamma of a Difference block.
+Return the univariate law of variable `var` of `g` at `station` (its id), `regime` and `t`, a period index or a date:
+the law of the wet-day amounts of a Rain block or the Gamma of a Difference block.
 """
-marginal(fb::FittedBlock{<:Difference}, s::Int, k::Int, t::Int) = Gamma(fb.θ.shape[k, t, s], fb.θ.scale[k, t, s])
-marginal(fb::FittedBlock{<:Variable}, s::Int, k::Int, t::Int) =
+function marginal(g::_ProductFit, var::Symbol; station, regime::Integer = 1, t)
+    fb = g[var]
+    ids = String[string(s) for s in SWGC.stations(g)]
+    s = findfirst(==(string(station)), ids)
+    s === nothing && throw(ArgumentError("no station $(repr(station)); the stations are $(join(ids, ", "))"))
+    K = something(SWGC.nregimes(g), 1)
+    1 <= regime <= K || throw(ArgumentError("regime must be in 1:$K, got $regime"))
+    cal = SWGC.fitinfo(g).calendar
+    ti = t isa Dates.TimeType ? SWGC.period_index(cal, t) : t
+    (ti isa Integer && 1 <= ti <= SWGC.period(cal)) ||
+        throw(ArgumentError("t must be a date or a period index in 1:$(SWGC.period(cal)), got $(repr(t))"))
+    return _marginal(fb, s, Int(regime), Int(ti))
+end
+
+# the law of a fitted block at station index `s`, regime `k` and period index `t`
+_marginal(fb::FittedBlock{<:Difference}, s::Int, k::Int, t::Int) = Gamma(fb.θ.shape[k, t, s], fb.θ.scale[k, t, s])
+_marginal(fb::FittedBlock{<:Variable}, s::Int, k::Int, t::Int) =
     not_available("the marginal of a Variable (its law is conditional on the previous day)")
 
 # ---------------------------------------------------------------- information criteria
@@ -211,7 +227,7 @@ function SWGC.icl(g::_ProductFit)
     return h.complete_loglikelihood - R.dof * log(length(R.path)) / 2
 end
 
-function marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
+function _marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
     θ = fb.θ
     θ.amounts isa SplicedParams && return θ.amounts.laws[k, t, s]
     if θ.expmix !== nothing

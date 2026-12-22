@@ -1,7 +1,7 @@
 @testset "rain" begin
     @testset "Occurrence" begin
         o = Occurrence()
-        @test o.memory == 1 && o.season == 1 && o.copula === nothing
+        @test o.memory == 1 && o.season == 1 && o.dependence === nothing
         @test Occurrence(memory = 4, season = 2).memory == 4
         @test Occurrence(season = Monthly()).season isa Monthly
         @test Occurrence(memory = Int8(2)).memory === 2
@@ -11,14 +11,14 @@
         @test_throws ArgumentError Occurrence(memory = 1.5)
         @test_throws ArgumentError Occurrence(memory = true)
         @test_throws ArgumentError Occurrence(season = -1)
-        @test_throws ArgumentError Occurrence(copula = :gaussian)
+        @test_throws ArgumentError Occurrence(dependence = :gaussian)
 
         mm = MultisiteGaussian(by = :month)
-        @test Occurrence(season = Monthly(), copula = mm).copula === mm
+        @test Occurrence(season = Monthly(), dependence = mm).dependence === mm
         # the copula only exists for Monthly() tables, by month (D22)
-        @test_throws ArgumentError Occurrence(copula = mm)
-        @test_throws ArgumentError Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :regime))
-        @test_throws ArgumentError Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :month, independent = (1,)))
+        @test_throws ArgumentError Occurrence(dependence = mm)
+        @test_throws ArgumentError Occurrence(season = Monthly(), dependence = MultisiteGaussian(by = :regime))
+        @test_throws ArgumentError Occurrence(season = Monthly(), dependence = MultisiteGaussian(by = :month, independent = (1,)))
     end
 
     @testset "OccurrenceFit" begin
@@ -30,11 +30,11 @@
         @test_throws ArgumentError OccurrenceFit(counting = :both)
         @test_throws ArgumentError OccurrenceFit(dependence = :gaussian)
 
-        res(occ, est) = B._resolve_estimator(Rain(occurrence = occ, amount = nothing, copula = nothing),
+        res(occ, est) = B._resolve_estimator(Rain(occurrence = occ, amount = nothing, dependence = nothing),
             (occurrence = est,), "RR")
-        monthly = Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :month))
+        monthly = Occurrence(season = Monthly(), dependence = MultisiteGaussian(by = :month))
         @test res(monthly, OccurrenceFit(dependence = MomentMatching(nsim = 100))).occurrence.dependence == MomentMatching(nsim = 100)
-        # the copula is estimated by MomentMatching only, and an occurrence without copula takes no dependence
+        # the copula is estimated by MomentMatching only, and an occurrence without dependence takes no dependence
         @test_throws ArgumentError res(monthly, OccurrenceFit(dependence = PairwiseRank()))
         @test_throws ArgumentError res(Occurrence(season = Monthly()), OccurrenceFit(dependence = MomentMatching()))
         # additional_loss does not apply to Monthly() tables (D31)
@@ -70,19 +70,19 @@
     @testset "Rain" begin
         r = Rain()
         @test r.occurrence == Occurrence() && r.amount == Mixture(Exponential, 2)
-        @test r.copula == MultisiteGaussian(by = :regime, independent = :last)
-        @test r.copula.independent === :last
-        @test MultisiteGaussian().independent == ()                # an explicit copula is not independent (D14)
+        @test r.dependence == MultisiteGaussian(by = :regime, independent = :last)
+        @test r.dependence.independent === :last
+        @test MultisiteGaussian().independent == ()                # an explicit dependence is not independent (D14)
         @test Rain(amount = nothing).amount === nothing
-        @test Rain(copula = nothing).copula === nothing
+        @test Rain(dependence = nothing).dependence === nothing
         @test_throws ArgumentError Rain(occurrence = :wet)
         @test_throws ArgumentError Rain(amount = Exponential)
-        @test_throws ArgumentError Rain(copula = 1)
+        @test_throws ArgumentError Rain(dependence = 1)
 
         d = B.default_estimator(r)
         @test d == (occurrence = OccurrenceFit(), amount = MixtureEM(), dependence = PairwiseRank())
         @test B.default_estimator(Rain(amount = nothing)) == (occurrence = OccurrenceFit(), amount = nothing, dependence = nothing)
-        # the amount copula is estimated by PairwiseRank only
+        # the amount dependence is estimated by PairwiseRank only
         @test_throws ArgumentError B._resolve_estimator(r, (dependence = PearsonResiduals(),), "RR")
         @test_throws ArgumentError B._resolve_estimator(r, (dependence = MomentMatching(),), "RR")
         @test !B.is_penalized(r, d)

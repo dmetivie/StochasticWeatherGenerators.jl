@@ -61,8 +61,8 @@ end
             @test B.fit_egpd(y, t, θ1, T; maxiters = 5000, solver = NelderMead(), reference = refθ, shrinkage = λ) == pref.u
         end
         m1 = Seasonal(EGPD; season = 1)
-        est1 = MaximumLikelihood(solver = NelderMead(), maxiters = 5000, pooled_maxiters = 100, shrinkage = 1.0,
-            harmonic_shrinkage = (ξ = 10.0,), additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1))
+        est1 = MaximumLikelihood(solver = NelderMead(), maxiters = 5000, pooled_maxiters = 100,
+            shrinkage = Shrink(1.0; extra = (ξ = 10.0,)), additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1))
         @test B._shrinkage_weights(m1, est1) == wts
         @test first(B._fit_tail(m1, est1, y, t, θ1, T; maxiters = 5000, solver = nothing, shrink = B._Shrinkage(wts, refθ))) ==
               paper_fit_egpd(y, t, θ1, T; maxiters = 5000, reference = refθ, shrinkage = wts).u

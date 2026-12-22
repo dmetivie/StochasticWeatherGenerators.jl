@@ -57,17 +57,17 @@ end
 Seasonal(F::Type{<:Distribution}; season = 1) =
     Seasonal(F, _check_season(season, "Seasonal"; names = _family_names(F)))
 
-# the checks of a maximum-likelihood fit of `m`: the names of `init` and of `harmonic_shrinkage`, the pooled fit that
+# the checks of a maximum-likelihood fit of `m`: the names of `init` and of the extra weights of `shrinkage`, the pooled fit that
 # the shrinkage pulls toward, and the solver of a family without derivatives
 function check_estimator(m::Seasonal, est::MaximumLikelihood)
     names = _family_names(m.family)
     est.init isa NamedTuple && Set(keys(est.init)) != Set(names) && throw(ArgumentError(
         "init must name exactly $(join(repr.(names), ", ")), got $(join(repr.(keys(est.init)), ", "))"))
-    for nm in keys(est.harmonic_shrinkage)
+    for nm in keys(_extra(est.shrinkage))
         nm in names || throw(ArgumentError(
-            "harmonic_shrinkage names $(repr(nm)), which is not a parameter of $(nameof(m.family)) ($(join(repr.(names), ", ")))"))
+            "Shrink(extra) names $(repr(nm)), which is not a parameter of $(nameof(m.family)) ($(join(repr.(names), ", ")))"))
     end
-    (est.shrinkage > 0 || any(>(0), values(est.harmonic_shrinkage))) && est.pooled_maxiters === nothing &&
+    _shrinks(est.shrinkage) && est.pooled_maxiters === nothing &&
         throw(ArgumentError("shrinkage pulls each regime toward the pooled fit of its station: set pooled_maxiters"))
     est.solver === nothing && derivative_free(m.family) && throw(ArgumentError(
         "Seasonal($(nameof(m.family))) has no derivative in its parameters: pass a derivative-free solver, " *
@@ -78,10 +78,12 @@ end
 # a seasonal probability takes the shrinkage of a maximum-likelihood fit only
 function check_estimator(::SeasonalProbability, est::MaximumLikelihood)
     d = MaximumLikelihood()
-    for f in (:init, :solver, :adtype, :maxiters, :pooled_maxiters, :harmonic_shrinkage, :tolerance_scale,
-            :solve_kwargs, :additional_loss)
+    isempty(_extra(est.shrinkage)) || throw(ArgumentError(
+        "a SeasonalProbability takes a Shrink(λ) without extra, got $(repr(est.shrinkage))"))
+    for f in (:init, :solver, :adtype, :maxiters, :pooled_maxiters, :tolerance_scale, :solve_kwargs, :additional_loss,
+            :guard)
         _eq(getfield(est, f), getfield(d, f)) || throw(ArgumentError(
-            "a SeasonalProbability is fitted by MaximumLikelihood(shrinkage = …) by Newton's method: " *
+            "a SeasonalProbability is fitted by MaximumLikelihood(shrinkage = Shrink(λ)) by Newton's method: " *
             "$f is not used, leave it at its default"))
     end
     return nothing
@@ -180,7 +182,8 @@ _add_loss(a, b) = _SumLoss(a, b)
 
 # the weight of each coefficient of `m` in its pull toward the pooled fit, or `nothing` when there is none
 function _shrinkage_weights(m::Seasonal, est::MaximumLikelihood)
-    w = Float64[j == 1 ? est.shrinkage : est.shrinkage + get(est.harmonic_shrinkage, nm, 0.0)
+    λ, extra = _λ(est.shrinkage), _extra(est.shrinkage)
+    w = Float64[j == 1 ? λ : λ + get(extra, nm, 0.0)
                 for nm in _family_names(m.family) for j in 1:_ncoef_of(m, nm)]
     return all(iszero, w) ? nothing : w
 end
@@ -262,4 +265,4 @@ end
 # the probability of the body of a regime by `est`, from and toward `reference`, the fit over all regimes
 _fit_body(w::SeasonalProbability, est::LogitLeastSquares, r, t, T, at, _) = _fit_weight(est, r, t, T, w.season; at)
 _fit_body(w::SeasonalProbability, est::MaximumLikelihood, r, t, T, at, reference) =
-    _fit_weight(est, r, t, T, w.season; at, reference, shrinkage = est.shrinkage)
+    _fit_weight(est, r, t, T, w.season; at, reference, shrinkage = _λ(est.shrinkage))

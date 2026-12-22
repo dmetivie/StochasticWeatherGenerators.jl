@@ -39,7 +39,7 @@ struct BareBlock <: B.AbstractBlock end
         @test B.inputs(Difference(:TX)) == (:TX => :innovations,)
         @test B.derived_quantities(Rain()) == (:occurrence, :pdry)
         @test B.default_estimator(Rain()) == (occurrence = OccurrenceFit(), amount = MixtureEM(), dependence = PairwiseRank())
-        @test B.default_estimator(Rain(amount = nothing, copula = nothing)).amount === nothing
+        @test B.default_estimator(Rain(amount = nothing, dependence = nothing)).amount === nothing
         @test B.default_estimator(Temperature()) == (dynamics = AR1Fit(), dependence = PearsonResiduals())
         @test B.default_estimator(Difference(:TX)) == MaximumLikelihood()
     end

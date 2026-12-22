@@ -12,9 +12,9 @@ struct OtherStructure <: B.AbstractStructure end
             "LatentAR1" => () -> B.LatentAR1(),
             "LatentAR1(1)" => () -> B.LatentAR1(1),
             "clip = (0, 1)" => () -> Temperature(clip = (0.0, 1.0)),
-            "PairwiseRank copula of a Variable" => () -> B._resolve_estimator(Temperature(), (dependence = PairwiseRank(),), "TX"),
+            "PairwiseRank dependence of a Variable" => () -> B._resolve_estimator(Temperature(), (dependence = PairwiseRank(),), "TX"),
             "Difference(coupling = :innovation)" => () -> Difference(:TX; coupling = :innovation),
-            "Difference(copula = ...)" => () -> Difference(:TX; copula = MultisiteGaussian()),
+            "Difference(dependence = ...)" => () -> Difference(:TX; dependence = MultisiteGaussian()),
             "Difference(:TX, Normal)" => () -> Difference(:TX, Normal),
             "Difference(:TX, Exponential)" => () -> Difference(:TX, Exponential),
             "Monthly for a Difference" => () -> Difference(:TX; season = Monthly()),
@@ -27,15 +27,15 @@ struct OtherStructure <: B.AbstractStructure end
             "pit" => () -> B.pit(),
             "soft weights in FitContext" => () -> B.FitContext(fd.wd; name = :RR, weights = ones(length(fd.z), 2)),
             "Monthly() with additional_loss" => () -> B.check_estimator(Occurrence(season = Monthly()), OccurrenceFit(additional_loss = identity)),
-            "Occurrence copula by PairwiseRank" => () -> B.check_estimator(Occurrence(season = Monthly(), copula = MultisiteGaussian(by = :month)),
+            "Occurrence copula by PairwiseRank" => () -> B.check_estimator(Occurrence(season = Monthly(), dependence = MultisiteGaussian(by = :month)),
                 OccurrenceFit(dependence = PairwiseRank())),
-            "Occurrence copula" => () -> Occurrence(copula = MultisiteGaussian()),
+            "Occurrence copula" => () -> Occurrence(dependence = MultisiteGaussian()),
             "clip is not a Real" => () -> Temperature(clip = "zero"),
             "Seasons" => () -> Temperature(season = B.Seasons(A = 1:6, B = 7:12)),
             "Seasons in Regimes" => () -> Regimes(season = B.Seasons(A = 1:6, B = 7:12)),
             "Monthly for a Variable" => () -> Temperature(season = Monthly()),
             "logdensities!" => () -> B.logdensities!(nothing, Rain(), nothing, nothing),
-            "marginal of a Variable" => () -> B.marginal(B.FittedBlock(Temperature(), (;), nothing, 0, 0), 1, 1, 1),
+            "marginal of a Variable" => () -> B._marginal(B.FittedBlock(Temperature(), (;), nothing, 0, 0), 1, 1, 1),
             "curve(history = true)" => () -> curve(manual_fit(ProductGenerator(; TX = Temperature()),
                 (TX = Temperature(),)), :TX, :μ; station = "1", history = true),
             "a Mixture family without a starting point" => () -> Mixture(Normal, 2),
@@ -58,14 +58,15 @@ struct OtherStructure <: B.AbstractStructure end
                   () -> SpatialEM(pair_fraction = 0.0), () -> SpatialEM(pair_fraction = 1.5), () -> SpatialEM(maxiter = -1),
                   () -> OccurrenceFit(from = :file), () -> OccurrenceFit(counting = :week), () -> OccurrenceFit(dependence = :mm),
                   () -> MixtureEM(maxiter = 0), () -> MaximumLikelihood(init = "x"), () -> MaximumLikelihood(init = (κ = "1",)),
-                  () -> MaximumLikelihood(shrinkage = -0.1), () -> MaximumLikelihood(shrinkage = Inf),
-                  () -> MaximumLikelihood(harmonic_shrinkage = 1.0), () -> MaximumLikelihood(harmonic_shrinkage = (ξ = -1.0,)),
+                  () -> Shrink(-0.1), () -> Shrink(Inf), () -> MaximumLikelihood(shrinkage = 0.5),
+                  () -> Shrink(0.0; extra = 1.0), () -> Shrink(0.0; extra = (ξ = -1.0,)), () -> MaximumLikelihood(guard = 0.5),
+                  () -> TailGuard(ξmax = 0.0), () -> TailGuard(p = 1.0), () -> TailGuard(qmax = -1.0),
                   () -> MaximumLikelihood(tolerance_scale = :max), () -> MaximumLikelihood(pooled_maxiters = 0),
                   () -> TwoStage(decode = 1), () -> Regimes(K = 2:4), () -> Regimes(K = 1))
             @test_throws ArgumentError f()
         end
         @test SpatialEM(maxiter = 0).maxiter == 0 && SpatialEM(pair_fraction = 1).pair_fraction === 1.0
-        @test MaximumLikelihood(init = [1, 2]).init == [1.0, 2.0] && MaximumLikelihood(harmonic_shrinkage = (ξ = 1,)).harmonic_shrinkage === (ξ = 1.0,)
+        @test MaximumLikelihood(init = [1, 2]).init == [1.0, 2.0] && Shrink(0.0; extra = (ξ = 1,)).extra === (ξ = 1.0,)
         for bad in (0, -1, 1.5, true, "x", (1, 0), (2.5,), :first)
             @test_throws ArgumentError MultisiteGaussian(independent = bad)
         end
@@ -76,7 +77,7 @@ struct OtherStructure <: B.AbstractStructure end
         for by in (:month, :pooled)
             @test_throws ArgumentError MultisiteGaussian(by = by, independent = :last)
         end
-        @test_throws ArgumentError Temperature(copula = MultisiteGaussian(by = :month, independent = :last))
+        @test_throws ArgumentError Temperature(dependence = MultisiteGaussian(by = :month, independent = :last))
         I2 = Matrix(1.0I, 2, 2)
         @test_throws ArgumentError B.GaussianDependenceParams(:pooled, [I2], (2,))
         @test_throws ArgumentError B.GaussianDependenceParams(:regime, [I2, I2], (3,))

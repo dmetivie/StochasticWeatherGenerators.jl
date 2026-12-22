@@ -2,7 +2,7 @@
 
 # a class whose default algorithm refits the occurrence from the data
 struct AlgToy <: B.AbstractProductClass end
-B.product(::AlgToy) = ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), copula = nothing))
+B.product(::AlgToy) = ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), dependence = nothing))
 SWGC.default_algorithm(::AlgToy) = TwoStage(RR = (occurrence = OccurrenceFit(from = :data, counting = :legacy),))
 
 @testset "algorithm" begin
@@ -28,7 +28,7 @@ SWGC.default_algorithm(::AlgToy) = TwoStage(RR = (occurrence = OccurrenceFit(fro
         @test a.blocks.TN == MaximumLikelihood()
         @test resolve(spatial, TwoStage()).regimes == SpatialEM()
         # parts absent from the model take no estimator
-        dry = ProductGenerator(NoRegimes(); RR = Rain(amount = nothing), TX = Temperature(copula = nothing))
+        dry = ProductGenerator(NoRegimes(); RR = Rain(amount = nothing), TX = Temperature(dependence = nothing))
         b = resolve(dry, TwoStage())
         @test b.regimes === nothing
         @test b.blocks.RR == (occurrence = OccurrenceFit(), amount = nothing, dependence = nothing)
@@ -111,12 +111,12 @@ SWGC.default_algorithm(::AlgToy) = TwoStage(RR = (occurrence = OccurrenceFit(fro
 
     @testset "penalties come from the estimators" begin
         @test !B.is_penalized(nothing) && !B.is_penalized(BaumWelch()) && !B.is_penalized(MaximumLikelihood())
-        @test B.is_penalized(MaximumLikelihood(shrinkage = 0.1))
-        @test !B.is_penalized(MaximumLikelihood(harmonic_shrinkage = (ξ = 0.0,)))
-        @test B.is_penalized(MaximumLikelihood(harmonic_shrinkage = (ξ = 1.0,)))
+        @test B.is_penalized(MaximumLikelihood(shrinkage = Shrink(0.1)))
+        @test !B.is_penalized(MaximumLikelihood(shrinkage = Shrink(0.0; extra = (ξ = 0.0,))))
+        @test B.is_penalized(MaximumLikelihood(shrinkage = Shrink(0.0; extra = (ξ = 1.0,))))
         @test B.is_penalized(SpatialEM(init = BaumWelch(additional_loss = SPSM.RidgePenalty(1.0))))
         @test B.is_penalized(SWGC.Chain(SpatialEM(), SPSM.DirectLoglikelihood())) == false
-        @test B.is_penalized((occurrence = OccurrenceFit(), amount = (tail = MaximumLikelihood(shrinkage = 1.0),
+        @test B.is_penalized((occurrence = OccurrenceFit(), amount = (tail = MaximumLikelihood(shrinkage = Shrink(1.0)),
             weight = LogitLeastSquares()), dependence = nothing))
         # pooled amounts are penalized whatever their estimator
         pooled = Rain(amount = Mixture(Exponential, 2; pool = NearestSites()))

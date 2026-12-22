@@ -21,11 +21,12 @@ function _fit_parents(p::ProductGenerator, b::AbstractBlock, data, producer, the
         v, need = entry isa Pair ? (first(entry), last(entry)) : (entry, nothing)
         vals = v in SWGC.variables(data) ? Matrix{Float64}(data[v]) : nothing
         pname = producer[v]
-        innov = nothing
-        if need === :innovations
-            innov = innovations(p.blocks[pname], thetas[pname], (; v => vals), ctxs[pname])
+        innov, derived = nothing, (;)
+        if need !== nothing
+            x = fitted_quantity(p.blocks[pname], thetas[pname], need, (; v => vals), ctxs[pname])
+            need === :innovations ? (innov = x) : (derived = NamedTuple{(need,)}((x,)))
         end
-        push!(out, v => (values = vals, innovations = innov))
+        push!(out, v => (values = vals, innovations = innov, derived))
     end
     return (; out...)
 end
@@ -66,8 +67,8 @@ function SWGC.fit_generator(gen::AbstractProductClass, data, alg::TwoStage; past
     producer, _ = _block_graph(p)
     maxmem = _maxmemory(p)
     pastnt = _past_namedtuple(past, maxmem)
-    rains = [name => b for (name, b) in pairs(p.blocks) if b isa Rain]
-    rain = length(rains) == 1 ? only(rains) : nothing
+    emitters = _emission_blocks(p)
+    rain = length(emitters) == 1 ? (only(emitters) => p.blocks[only(emitters)]) : nothing
     occurrence_fit = rain === nothing ? OccurrenceFit() : alg.blocks[first(rain)].occurrence
     R, idx = fit_regimes(p.regimes, alg.regimes, data, pastnt, rain; seed, solver, verbose, occurrence_fit)
     N = length(SWGC.dates(data))
@@ -92,7 +93,19 @@ function SWGC.fit_generator(gen::AbstractProductClass, data, alg::TwoStage; past
     rh = R.history === nothing ? (converged = true, iterations = 0, loglikelihood = R.loglikelihood) : R.history
     bh = NamedTuple{Tuple(declared)}(Tuple((loglikelihood = fb.loglik, dof = fb.dof, nobs = fb.nobs) for fb in values(blocks)))
     history = (regimes = rh, blocks = bh)
+    ids = SWGC.stations(data2)
+    flagged = Pair{Symbol,Any}[]
+    for name in declared
+        f = _fit_flags(blocks[name].spec, blocks[name].θ, alg.blocks[name], ids)
+        isempty(f) && continue
+        push!(flagged, name => f)
+        if haskey(f, :tail)
+            g = alg.blocks[name].amount.tail.guard
+            @warn "$name: $(length(f.tail.regime)) cells (regime, station) of the tail have ξ > $(g.ξmax) or a " *
+                  "quantile of level 1 - $(g.p) above $(g.qmax); see fitinfo(g).flags.$name"
+        end
+    end
     info = SWGC.FitInfo(data2; likelihood = _likelihood_terms(gen, R, blocks, alg), nobs = length(SWGC.dates(data2)),
-        history)
+        history, flags = (; flagged...))
     return SWGC.FittedGenerator(gen, ProductParams(R, blocks, order, maxmem, data2), info)
 end

@@ -27,8 +27,9 @@ public AbstractGenerator, AbstractCalendar, AbstractRegimeSource, AbstractFitAlg
     declared_kinds, capabilities, CAPABILITY_KEYS, timestep, regime_source, nregimes, component, simulated_variables, FitInfo,
     SimContext, SimBuffer, period, period_index, period_indices, calendar, kinds, sites, stream, RNG_DERIVATION,
     default_window, Haversine, partitions, member, provenance, regimes, nsteps, nburnin, past, given, to_plain,
-    from_plain, register_type, default_solver
+    from_plain, register_type, default_solver, check_count, check_positive, check_distances
 
+include("validation.jl")
 include("calendar.jl")
 include("rng.jl")
 include("variables.jl")

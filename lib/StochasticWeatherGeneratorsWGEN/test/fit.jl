@@ -14,19 +14,19 @@
         a = fit(spec, wd; seed = 7, verbose = false)
         b = fit(spec, wd; seed = 7, verbose = false)
         c = fit(spec, wd; seed = 8, verbose = false)
-        @test a[:RO].occurrence.copula.estimated == b[:RO].occurrence.copula.estimated
-        @test a[:RO].occurrence.copula.estimated != c[:RO].occurrence.copula.estimated
+        @test a[:RO].occurrence.dependence.estimated == b[:RO].occurrence.dependence.estimated
+        @test a[:RO].occurrence.dependence.estimated != c[:RO].occurrence.dependence.estimated
         @test a[:RO].occurrence.P == c[:RO].occurrence.P            # the tables do not depend on the seed
         @test SWGC.spec(a) == spec
     end
 
     @testset "tables on the window" begin
-        spec = WGEN(order = 2, copula = nothing)
+        spec = WGEN(order = 2, dependence = nothing)
         # no data before the window: the first two days only serve as lags
         g = fit(spec, wd; seed = 1, verbose = false)
         P, _ = quiet(() -> B._fit_monthly_table(Y[:, 3:end], Y[:, 1:2], ones(Int, N - 2), 1, n2t[3:end], 2, :calendar))
         @test g[:RO].occurrence.P == P
-        @test g[:RO].occurrence.copula === nothing
+        @test g[:RO].occurrence.dependence === nothing
         # data before the window: every window day is counted, with the true previous days as lags
         window = Date(2001, 3, 1):Day(1):Date(2006, 12, 31)
         g = fit(spec, wd; window, seed = 1, verbose = false)
@@ -34,15 +34,15 @@
         P, _ = quiet(() -> B._fit_monthly_table(Y[:, i0:end], Y[:, i0-2:i0-1], ones(Int, N - i0 + 1), 1, n2t[i0:end], 2, :calendar))
         @test g[:RO].occurrence.P == P
         # the legacy counting joins the days before the window to the sequences of their months
-        g = fit(WGEN(order = 1, counting = :legacy, copula = nothing), wd; window, seed = 1, verbose = false)
+        g = fit(WGEN(order = 1, counting = :legacy, dependence = nothing), wd; window, seed = 1, verbose = false)
         P, _ = quiet(() -> B._fit_monthly_table(Y[:, i0:end], Y[:, i0-1:i0-1], ones(Int, N - i0 + 1), 1, n2t[i0:end], 1, :legacy))
         @test g[:RO].occurrence.P == P
     end
 
     @testset "the lowered product generator gives the same tables" begin
-        spec = WGEN(order = 1, copula = nothing, counting = :calendar)
+        spec = WGEN(order = 1, dependence = nothing, counting = :calendar)
         lowered = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(memory = 1, season = Monthly()),
-            amount = nothing, copula = nothing))
+            amount = nothing, dependence = nothing))
         a = fit(spec, wd; seed = 1, verbose = false)
         b = fit(lowered, wd, TwoStage(RR = (occurrence = OccurrenceFit(from = :data),)); seed = 1, verbose = false)
         @test a[:RO].occurrence.P == b[:RO].occurrence.P
@@ -81,7 +81,7 @@
         h = SWGC.load_generator(IOBuffer(take!(io)))
         @test SWGC.spec(h) == SWGC.spec(g)
         @test h[:RO].occurrence.P == g[:RO].occurrence.P
-        @test h[:RO].occurrence.copula.estimated == g[:RO].occurrence.copula.estimated
+        @test h[:RO].occurrence.dependence.estimated == g[:RO].occurrence.dependence.estimated
         dts = Date(2007, 1, 1):Day(1):Date(2007, 6, 30)
         @test simulate(h, dts; nsim = 3, seed = 3)[:RO] == simulate(g, dts; nsim = 3, seed = 3)[:RO]
     end

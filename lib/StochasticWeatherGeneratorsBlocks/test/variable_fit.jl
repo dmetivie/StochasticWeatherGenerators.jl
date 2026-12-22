@@ -41,7 +41,7 @@ end
     for (iv, v) in enumerate((:TX, :QQ, :ETPP))
         ctx = B.FitContext(wd; name = v, z, K = 2, solver = LBFGS())
         θ = B.fit_block(Temperature(), ctx)
-        @test θ isa B.AR1Params && θ.clip === nothing && θ.copula.by === :regime && θ.copula.independent == ()
+        @test θ isa B.AR1Params && θ.clip === nothing && θ.dependence.by === :regime && θ.dependence.independent == ()
         μ, ρ, σ = fixture_ar1_curves(String(v))
         @test isapprox(θ.μ, μ; rtol = 1e-4, atol = 1e-6) && isapprox(θ.ρ, ρ; rtol = 1e-4, atol = 1e-6)
         @test isapprox(θ.σ, σ; rtol = 1e-4)
@@ -71,15 +71,15 @@ end
         for k in 1:2
             days = [n for n in findall(==(k), z) if n > 1]
             S = cov(permutedims(εf[:, days]))
-            @test isapprox(θ.copula.estimated[k], S ./ sqrt.(diag(S) * transpose(diag(S))); rtol = 1e-12)
+            @test isapprox(θ.dependence.estimated[k], S ./ sqrt.(diag(S) * transpose(diag(S))); rtol = 1e-12)
         end
     end
 
     @testset "TX_no_z: one state" begin
         ctx = B.FitContext(wd; name = :TX, K = 1, solver = LBFGS())
-        θ = B.fit_block(Temperature(copula = nothing), ctx)
+        θ = B.fit_block(Temperature(dependence = nothing), ctx)
         μ, ρ, σ = fixture_ar1_curves("TX_no_z"; K = 1, D = 1)
-        @test size(θ.μ) == (1, 366, 3) && θ.copula === nothing
+        @test size(θ.μ) == (1, 366, 3) && θ.dependence === nothing
         @test isapprox(θ.μ[:, :, 1], μ[:, :, 1]; rtol = 1e-4, atol = 1e-6) && isapprox(θ.ρ[:, :, 1], ρ[:, :, 1]; rtol = 1e-4, atol = 1e-6)
         @test isapprox(θ.σ[:, :, 1], σ[:, :, 1]; rtol = 1e-4)
     end
@@ -88,24 +88,24 @@ end
         d = dates(wd)
         win = B.FitContext(wd[d[11]:Day(1):d[end]]; name = :TX, z = z[11:end], K = 2, solver = LBFGS(),
             past = (TX = Float64.(wd[:TX][:, 10:10]),))
-        θw = B.fit_block(Temperature(copula = nothing), win)
+        θw = B.fit_block(Temperature(dependence = nothing), win)
         @test θw.nobs == 3 * (N - 10)
         nopast = B.FitContext(wd[d[11]:Day(1):d[end]]; name = :TX, z = z[11:end], K = 2, solver = LBFGS())
-        @test B.fit_block(Temperature(copula = nothing), nopast).nobs == 3 * (N - 11)
+        @test B.fit_block(Temperature(dependence = nothing), nopast).nobs == 3 * (N - 11)
     end
 
     @testset "season as a NamedTuple, degree 2, and a regime without days (D10)" begin
         ctx = B.FitContext(wd; name = :TX, z, K = 2, solver = LBFGS())
-        θ = B.fit_block(Temperature(season = (μ = 2, ρ = 1, σ = 1), copula = nothing), ctx)
+        θ = B.fit_block(Temperature(season = (μ = 2, ρ = 1, σ = 1), dependence = nothing), ctx)
         @test length(SPSM.coef(θ.models[1]).μ) == 5 * 2 && length(SPSM.coef(θ.models[1]).ρ) == 3 * 2 && θ.dof == 3 * (10 + 6 + 6)
         z3 = [k == 2 ? 3 : 1 for k in z]
         ctx3 = B.FitContext(wd; name = :TX, z = z3, K = 3, solver = LBFGS())
         θ3 = @test_logs (:warn, r"regime\(s\) 2 have fewer than 2 days") match_mode = :any B.fit_block(Temperature(), ctx3)
         # the regime without days takes the fit of all days
-        θp = B.fit_block(Temperature(copula = nothing), B.FitContext(wd; name = :TX, K = 1, solver = LBFGS()))
+        θp = B.fit_block(Temperature(dependence = nothing), B.FitContext(wd; name = :TX, K = 1, solver = LBFGS()))
         @test isapprox(θ3.μ[2, :, :], θp.μ[1, :, :]; rtol = 1e-6, atol = 1e-8)
         @test isapprox(θ3.ρ[2, :, :], θp.ρ[1, :, :]; rtol = 1e-6, atol = 1e-8)
-        @test size(θ3.copula.estimated[2]) == (3, 3) && all(isfinite, θ3.copula.estimated[2])
+        @test size(θ3.dependence.estimated[2]) == (3, 3) && all(isfinite, θ3.dependence.estimated[2])
     end
 end
 
@@ -120,7 +120,7 @@ end
         X = sim.col(v)
         y1 = reshape(Float64.(ref["y1"][String(v)]), 3, 1)
         dts = sim.dates[2:end]
-        out = B.simulate_block_noise(Temperature(clip = v === :TX ? nothing : 0.0, copula = nothing), θ; dates = dts,
+        out = B.simulate_block_noise(Temperature(clip = v === :TX ? nothing : 0.0, dependence = nothing), θ; dates = dts,
             z = sim.z[2:end], past = NamedTuple{(v,)}((y1,)), noise = eps[:, 2:end], name = v)
         @test isapprox(out.values[v], max.(X[:, 2:end], v === :TX ? -Inf : 0.0); rtol = 1e-12)
         @test out.innovations == eps[:, 2:end]
@@ -132,9 +132,9 @@ end
         dts = Date(2007, 1, 2):Day(1):Date(2007, 1, 2) + Day(L - 1)
         ε = randn(Random.Xoshiro(1), 3, L)
         past = (TX = fill(-3.0, 3, 1),)
-        free = B.simulate_block_noise(Temperature(copula = nothing), θ; dates = dts, z = ones(Int, L), past, noise = ε, name = :TX)
+        free = B.simulate_block_noise(Temperature(dependence = nothing), θ; dates = dts, z = ones(Int, L), past, noise = ε, name = :TX)
         c = median(free.values.TX)
-        clipped = B.simulate_block_noise(Temperature(clip = c, copula = nothing), fixture_ar1_params(1; clip = c); dates = dts, z = ones(Int, L), past,
+        clipped = B.simulate_block_noise(Temperature(clip = c, dependence = nothing), fixture_ar1_params(1; clip = c); dates = dts, z = ones(Int, L), past,
             noise = ε, name = :TX)
         @test clipped.values.TX == max.(free.values.TX, c) && any(free.values.TX .< c)
         @test clipped.innovations == ε && free.innovations == ε
@@ -152,7 +152,7 @@ end
         function first_value(k, i)
             core = SWGC.SimContext([Date(2007, 1, 2)], [2], 0, 1, UInt64(i), nothing, (;), [1], SWGC.Leap366())
             ctx = B.BlockSimContext(core, [2], [k], 2, (;), (;), nothing)
-            o = B.simulate_block!(SWGC.stream(core, "TX"), B.BlockOutput((TX = fill(NaN, 1, 1),)), Temperature(copula = nothing), θ, ctx)
+            o = B.simulate_block!(SWGC.stream(core, "TX"), B.BlockOutput((TX = fill(NaN, 1, 1),)), Temperature(dependence = nothing), θ, ctx)
             return o.values.TX[1]
         end
         for k in 1:2

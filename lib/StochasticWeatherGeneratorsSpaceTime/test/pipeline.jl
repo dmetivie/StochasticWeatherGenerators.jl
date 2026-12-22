@@ -37,7 +37,7 @@
     # the rain block with the true parameters of the codepaper: the dry probabilities, the amount laws and the field
     truth_params(lag) = begin
         P = permutedims(fixarray(readfix("pdry.json")["B"]), (1, 3, 4, 2))            # K×T×D×2 to K×D×2×T
-        occ = Blocks.OccurrenceParams(nothing, P, nothing, nothing, vec(mean(Y; dims = 2)), false, false, false, 0.0, 0, 0)
+        occ = Blocks.PeriodicOccurrenceParams(nothing, P, vec(mean(Y; dims = 2)), false, 0.0, 0, 0)
         laws = permutedims(Blocks.rain_distributions(fixmargins(cp.meta["truth"]["margins"]), T; a = 0.1, b = 1.0), (1, 3, 2))
         amounts = Blocks.SplicedParams(zeros(K, D, 5), fill(nothing, K, D), zeros(K, D, 15), nothing, zeros(K, T, D), laws,
             Tuple{Int,Int}[])
@@ -45,7 +45,7 @@
     end
 
     @testset "the sampler through a Rain block (X1, X2)" begin
-        b = Rain(amount = margins, copula = ConditionalField(truth; distances = h))
+        b = Rain(amount = margins, dependence = ConditionalField(truth; distances = h))
         for run in readfix("sampler.json")["runs"]
             w = run["first"]:run["last"]
             θ = truth_params(run["lag"])
@@ -75,7 +75,7 @@
         pdry_hat = Blocks.dry_probability(Array{Float64}(SPSM.curve(hmm, :p)), [Ypast Y], 1, ẑ, n2t)
         @test isapprox(pdry_hat, fixarray(S7["pdry_hat"]); rtol = 1e-14)
         # the margins given the path
-        b0 = Rain(amount = margins, copula = nothing)
+        b0 = Rain(amount = margins, dependence = nothing)
         θm = Blocks.fit_block(b0, Blocks.FitContext(cp.wd; name = :RR, z = ẑ, K, past = cp.past, solver = LBFGS(),
             estimator = rain_estimator(b0; amount = margins_estimator)))
         sp = θm.amounts
@@ -130,7 +130,7 @@
     @testset "the Gibbs sampler through a Rain block (G1, d025421)" begin
         for run in readfix_d025421("gibbs.json")["runs"]
             w = run["first"]:run["last"]
-            b = Rain(amount = margins, copula = ConditionalField(truth; distances = h, sampler = GibbsSampler(sweeps = run["sweeps"])))
+            b = Rain(amount = margins, dependence = ConditionalField(truth; distances = h, sampler = GibbsSampler(sweeps = run["sweeps"])))
             past = w.start == 1 ? cp.past : (RR = Float64.(Y[:, w.start-1:w.start-1]),)
             out = Blocks.simulate_block_noise(b, truth_params(run["lag"]); dates = cp.dates[w], z = z[w], past,
                 noise = (occurrence = Y[:, w], amount = seeded(run["seed"])), name = :RR, K)

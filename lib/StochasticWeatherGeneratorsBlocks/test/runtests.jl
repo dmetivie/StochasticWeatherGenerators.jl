@@ -26,6 +26,7 @@ using .ToyBlocks
     include("difference_fit.jl")
     include("product.jl")
     include("algorithm.jl")
+    include("derived_inputs.jl")
     include("engine.jl")
     include("persistence.jl")
     include("persistence_fit.jl")

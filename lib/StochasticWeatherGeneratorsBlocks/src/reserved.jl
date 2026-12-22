@@ -43,9 +43,9 @@ Reserved: the latent state a block derives from the observed `past`; the default
 function latent_past end
 
 """
-    marginal(fb::FittedBlock, s, k, t)
+    marginal(g, var; station, regime = 1, t)
 
-Return the univariate marginal law of block `fb` at station index `s`, regime `k` and period index `t`.
+Return the univariate law of variable `var` of the fitted generator `g` at `station`, `regime` and period index or date `t`.
 """
 function marginal end
 

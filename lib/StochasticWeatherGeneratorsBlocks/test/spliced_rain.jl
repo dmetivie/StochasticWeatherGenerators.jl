@@ -29,7 +29,7 @@
         @test sp.pooled === nothing && isempty(sp.fallback) && size(sp.tails) == (2, 3)
         @test θ.amount_dof == 2 * 3 * (3 + 9)
         @test θ.amount_nobs == count(RR[:, F] .>= 0.1)
-        @test θ.copula isa B.GaussianDependenceParams
+        @test θ.dependence isa B.GaussianDependenceParams
         for k in 1:2, s in 1:3
             idx = [n for n in F if z[n] == k && RR[s, n] >= 0.1]
             r, t = RR[s, idx], n2t[idx]
@@ -51,7 +51,7 @@
             @test sp.p[k, t, s] ≈ B.logistic(X[t, :]' * sp.weight[k, s, :]) rtol = 1e-12
             @test d.at == 1.0 && d.body == Uniform(0.1, 1.0)
         end
-        @test B.marginal(fb, 2, 1, 50) === sp.laws[1, 50, 2]
+        @test B._marginal(fb, 2, 1, 50) === sp.laws[1, 50, 2]
         # the log-likelihood of the amounts is the sum over the wet days of the law of their cell
         ll = sum(logpdf(sp.laws[z[n], n2t[n], s], RR[s, n]) for n in F, s in 1:3 if RR[s, n] >= 0.1)
         @test θ.amount_loglik ≈ ll rtol = 1e-12
@@ -76,7 +76,7 @@
         for i in wet
             s, n = Tuple(i)
             @test R[i] == B._quantile(θ.amounts.laws[zs[n], t[n], s], cdf(Normal(), X[s, n]))
-            @test R[i] ≈ quantile(B.marginal(fb, s, zs[n], t[n]), cdf(Normal(), X[s, n])) rtol = 1e-10
+            @test R[i] ≈ quantile(B._marginal(fb, s, zs[n], t[n]), cdf(Normal(), X[s, n])) rtol = 1e-10
         end
         # some amounts fall in the body and some in the tail
         @test any(R[wet] .<= 1.0) && any(R[wet] .> 1.0)
@@ -108,7 +108,7 @@
     end
 
     @testset "estimators of the probability" begin
-        bm = Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, weight = SeasonalProbability(season = 2)), copula = nothing)
+        bm = Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, weight = SeasonalProbability(season = 2)), dependence = nothing)
         θm = fit_rain(bm, (tail = te, weight = MaximumLikelihood()))
         @test size(θm.amounts.weight) == (2, 3, 5) && θm.amount_dof == 2 * 3 * (5 + 9)
         idx = [n for n in F if z[n] == 2 && RR[2, n] >= 0.1]
@@ -123,9 +123,9 @@
     @testset "shrinkage toward the pooled fits" begin
         λ, λξ, λp = 2.0, 5.0, 3.0
         ps = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
-            pooled_maxiters = 80, shrinkage = λ, harmonic_shrinkage = (ξ = λξ,), additional_loss = CurveTarget(:κ))
-        bs = Rain(amount = margins, copula = nothing)
-        sp = fit_rain(bs, (tail = ps, weight = MaximumLikelihood(shrinkage = λp))).amounts
+            pooled_maxiters = 80, shrinkage = Shrink(λ; extra = (ξ = λξ,)), additional_loss = CurveTarget(:κ))
+        bs = Rain(amount = margins, dependence = nothing)
+        sp = fit_rain(bs, (tail = ps, weight = MaximumLikelihood(shrinkage = Shrink(λp)))).amounts
         w = [fill(λ, 7); fill(λ + λξ, 2)]
         for s in 1:3
             all_idx = [n for n in F if RR[s, n] >= 0.1]
@@ -146,7 +146,7 @@
         end
         # a large weight keeps each regime at the fit of its station
         sb = fit_rain(bs, (tail = MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 120,
-            pooled_maxiters = 80, shrinkage = 1e6, additional_loss = CurveTarget(:κ)), weight = MaximumLikelihood(shrinkage = 1e9))).amounts
+            pooled_maxiters = 80, shrinkage = Shrink(1e6), additional_loss = CurveTarget(:κ)), weight = MaximumLikelihood(shrinkage = Shrink(1e9)))).amounts
         for s in 1:3, k in 1:2
             @test maximum(abs, sb.tailcoef[k, s, :] .- sb.pooled[s, :]) < 1e-2
             @test sb.weight[k, s, :] ≈ sb.weight[3 - k, s, :] atol = 1e-5
@@ -175,7 +175,7 @@
     end
 
     @testset "cells with a few excesses, and amounts below the body" begin
-        bn = Rain(amount = margins, copula = nothing)
+        bn = Rain(amount = margins, dependence = nothing)
         # station 1 has no amount above `at` in regime 2, and one in regime 1
         M = copy(RR)
         for n in 1:N
@@ -223,6 +223,22 @@
         g2 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0))), wd,
             alg((tail = MaximumLikelihood(solver = NelderMead(), maxiters = 60),)); seed = 1, solver = LBFGS(), verbose = false)
         @test isfinite(SWGC.bic(g2))
+        # a TailGuard flags the cells beyond it, warns, and the flags are saved; without a guard, nothing is flagged
+        gspec = ProductGenerator(NoRegimes(); RR = Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)))
+        tight(guard) = alg((tail = MaximumLikelihood(solver = NelderMead(), maxiters = 60, guard = guard),))
+        g3 = @test_logs (:warn, r"RR: 3 cells") match_mode = :any SWGC.fit(gspec, wd, tight(TailGuard(qmax = 0.5));
+            seed = 1, solver = LBFGS(), verbose = false)
+        f = SWGC.fitinfo(g3).flags.RR.tail
+        @test f.regime == [1, 1, 1] && f.station == string.(stations(wd)) && all(>(0.5), f.q) && all(isfinite, f.ξ)
+        @test f.q ≈ [maximum(quantile(g3[:RR].θ.amounts.laws[1, t, s], 1 - 1e-4) for t in 1:366) for s in 1:3]
+        # the default guard flags the shapes above 0.5 of this short fit; no guard, no flags
+        @test all(>(0.5), SWGC.fitinfo(g2).flags.RR.tail.ξ)
+        @test SWGC.fitinfo(SWGC.fit(gspec, wd, tight(nothing); seed = 1, solver = LBFGS(), verbose = false)).flags == (;)
+        io = IOBuffer(); SWGC.save_generator(io, g3); seekstart(io)
+        @test SWGC.fitinfo(SWGC.load_generator(io)).flags == SWGC.fitinfo(g3).flags
+        # ξ alone trips it
+        g4 = SWGC.fit(gspec, wd, tight(TailGuard(ξmax = 1e-9, qmax = 1e9)); seed = 1, solver = LBFGS(), verbose = false)
+        @test SWGC.fitinfo(g4).flags.RR.tail.ξ == [maximum(B._tail_curve(g4[:RR].θ.amounts, :ξ, s)) for s in 1:3]
         # the curves of a spliced amount are not read out by the mixture parameters
         @test_throws ArgumentError curve(g, :RR, :α; station = 1)
     end

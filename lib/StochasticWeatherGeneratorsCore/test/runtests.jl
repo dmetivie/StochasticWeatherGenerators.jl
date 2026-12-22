@@ -10,6 +10,7 @@ include("toy_class.jl")
 using .ToyGenerators
 
 @testset "StochasticWeatherGeneratorsCore" begin
+    include("validation.jl")
     include("solver.jl")
     include("calendar.jl")
     include("rng.jl")

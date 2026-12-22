@@ -65,9 +65,15 @@ SWGC.regime_source(alg::AbstractProductClass) = product(alg).regimes
 
 SWGC.default_algorithm(::AbstractProductClass) = TwoStage()
 
-# the variables of the blocks and of their parents
+# the data variables of the blocks, their outputs, and those of their parents
 function SWGC.requested_variables(p::ProductGenerator)
-    vars = collect(keys(p.blocks))
+    vars = Symbol[]
+    for (name, b) in pairs(p.blocks)
+        fitted = [o for o in outputs(b, name) if o !== :RO]
+        for v in (isempty(fitted) ? [name] : fitted)
+            v in vars || push!(vars, v)
+        end
+    end
     for (name, b) in pairs(p.blocks), entry in inputs(b)
         v = entry isa Pair ? first(entry) : entry
         v in vars || push!(vars, v)

@@ -26,7 +26,7 @@ end
     old = JSON.parse(JSON.json(SWGC.to_plain(PairwiseCensored(start = ST.COV_START, lower = ST.COV_LOWER, upper = ST.COV_UPPER,
         given = :occurrence))))["fields"]
     # the estimator of a ConditionalField as the fit resolves it, checked against the field
-    resolved(e) = Blocks._resolve_estimator(Rain(amount = Mixture(Exponential, 2), copula = ConditionalField()), e, "RR").dependence
+    resolved(e) = Blocks._resolve_estimator(Rain(amount = Mixture(Exponential, 2), dependence = ConditionalField()), e, "RR").dependence
 
     @testset "pair design, conditioning, start and bounds" begin
         e = PairwiseCensored()
@@ -78,7 +78,7 @@ end
 
     @testset "a design or a start by name fits as the codepaper's settings" begin
         fitted(est) = SWGC.params(SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
-            copula = ConditionalField(GneitingMatern; lag = 2))), cp.wd, TwoStage(RR = (dependence = est,)); seed = 1)).blocks.RR.θ.copula
+            dependence = ConditionalField(GneitingMatern; lag = 2))), cp.wd, TwoStage(RR = (dependence = est,)); seed = 1)).blocks.RR.θ.dependence
         θ = fitted(PairwiseCensored(maxdist = 0.4, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5], lower = ST.COV_LOWER,
             solver = LBFGS(), maxiters = 3, given = :occurrence))
         θ2 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3))
@@ -160,7 +160,7 @@ end
         # a fitted generator loads and simulates as before
         start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]
         field = ConditionalField(GneitingMatern; lag = 3)
-        g = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), copula = field)), cp.wd,
+        g = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), dependence = field)), cp.wd,
             TwoStage(RR = (dependence = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start),)); seed = 1)
         io = IOBuffer()
         SWGC.save_generator(io, g)
@@ -168,7 +168,7 @@ end
         oldfile = JSON.json(as_old_file!(JSON.parse(saved), old))
         @test oldfile != saved && !occursin("\"pairs\"", oldfile)
         g2 = SWGC.load_generator(IOBuffer(oldfile))
-        @test SWGC.params(g2).blocks.RR.θ.copula == SWGC.params(g).blocks.RR.θ.copula
+        @test SWGC.params(g2).blocks.RR.θ.dependence == SWGC.params(g).blocks.RR.θ.dependence
         @test SWGC.simulate(g2, 2005; nsim = 2, seed = 3)[:RR] == SWGC.simulate(g, 2005; nsim = 2, seed = 3)[:RR]
         estimator = SWGC.fitalgorithm(g2).blocks.RR.dependence
         @test estimator == PairwiseCensored(solver = Blocks.Unsaved("LBFGS()"), maxiters = 3, start = start) &&

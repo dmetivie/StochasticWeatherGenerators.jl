@@ -144,7 +144,7 @@ const FAST = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3),
         @test MST.covariance(g, 1, 10) ≈ ST.lag_covariances(MultivariateGneitingMatern(map(x -> x[10], MST.parameters(g, 1))),
             SWGC.distances(g), 0)[1]
         st = SWGC.stations(g)[3]
-        d = MST.marginal(g, :RR; label = 2, station = st, t = 200)
+        d = MST.marginal(g, :RR; regime = 2, station = st, t = 200)
         p0 = SWGC.params(g).margins.RR.p0[2, 200, 3]
         @test cdf(d, -1.0) == 0 && cdf(d, 0.0) == p0 && 0.0 < p0 < 1
         @test quantile(d, p0 / 2) == 0 && cdf(d, quantile(d, 0.9)) ≈ 0.9 && cdf(d, quantile(d, (1 + p0) / 2)) ≈ (1 + p0) / 2

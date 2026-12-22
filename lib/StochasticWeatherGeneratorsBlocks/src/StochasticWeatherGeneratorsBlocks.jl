@@ -25,16 +25,16 @@ export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthl
 export ProductGenerator, expand, curve
 export Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, CurveTarget, EGPD, Spatial
 export NearestSites
-export BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit
+export BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit, Independent, Shrink, TailGuard
 
 # block protocol, engine, dependence, reserved slots and test hooks
-public AbstractBlock, AbstractPart, StateScope, EdgeScope, outputs, inputs, memory, scope, fit_block, simulate_block!,
-    innovations, nparams, logdensities!, FitContext, BlockSimContext, BlockOutput, hard_regimes, weights, observations,
+public AbstractBlock, AbstractPart, outputs, inputs, memory, fit_block, simulate_block!,
+    innovations, nparams, FitContext, BlockSimContext, BlockOutput, hard_regimes, weights, observations,
     past_observations, parent_output, noise_for, is_penalized, default_estimator, accepts_estimator, check_estimator, likelihood_objective,
-    derived_quantities, AbstractProductClass, reports_likelihood, product, with_regimes, FittedBlock, ProductParams, FittedRegimes, FrozenRegimes,
+    derived_quantities, fitted_quantity, AbstractProductClass, reports_likelihood, product, with_regimes, FittedBlock, ProductParams, FittedRegimes, FrozenRegimes,
     AbstractDependence, AbstractStructure, Unstructured, AbstractDependenceEstimator, cov!, draw!, fit_dependence,
     GaussianDependenceParams, factor, FactorCache,
-    Seasons, season_basis, season_of_index, Posterior, LatentAR1, latent_past, marginal,
+    Seasons, season_basis, season_of_index, marginal, AbstractRegimeEmission, emission_variables,
     pit, register_family, not_available, encode_field, decode_field,
     simulate_noise, simulate_block_noise, pooled_values
 # spliced amounts, the amount-dependence protocol and the spatial emission

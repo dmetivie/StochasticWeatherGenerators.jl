@@ -7,7 +7,7 @@ function fixture_generator()
     θ = (TX = fixture_ar1_params(1), TN = fixture_difference_params(), QQ = fixture_ar1_params(2; clip = 0.0),
         ETPP = fixture_ar1_params(3; clip = 0.0))
     # the fitted copulas stay: given the legacy noise they are not used, in an ensemble they couple the stations
-    withcopula(θ::B.AR1Params, old) = B.AR1Params(θ.models, θ.μ, θ.ρ, θ.σ, θ.init, old.copula, θ.clip, θ.loglik, θ.nobs, θ.dof)
+    withcopula(θ::B.AR1Params, old) = B.AR1Params(θ.models, θ.μ, θ.ρ, θ.σ, θ.init, old.dependence, θ.clip, θ.loglik, θ.nobs, θ.dof)
     withcopula(θ, old) = θ
     blocks = map(keys(p.blocks)) do v
         fb = p.blocks[v]

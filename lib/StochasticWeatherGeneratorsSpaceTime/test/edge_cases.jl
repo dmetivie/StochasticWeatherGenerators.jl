@@ -324,12 +324,12 @@
         quick(; kw...) = ConditionalField(GneitingMatern; kw...)
         quick_alg = TwoStage(RR = (dependence = PairwiseCensored(solver = LBFGS(), maxiters = 5, start = start),))
         rain(field; occurrence = Occurrence(), amount = Mixture(Exponential, 2)) =
-            ProductGenerator(NoRegimes(); RR = Rain(; occurrence, amount, copula = field))
+            ProductGenerator(NoRegimes(); RR = Rain(; occurrence, amount, dependence = field))
 
         @testset "Monthly occurrence and one regime" begin
             g = SWGC.fit(rain(quick(); occurrence = Occurrence(season = Monthly())), cp.wd, quick_alg; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
-            @test θ.occurrence.monthly && θ.copula isa ST.ConditionalFieldParams && isfinite(θ.copula.loglik)
+            @test θ.occurrence isa Blocks.MonthlyOccurrenceParams && θ.dependence isa ST.ConditionalFieldParams && isfinite(θ.dependence.loglik)
             sims = SWGC.simulate(g, 2005; nsim = 2, seed = 2)
             R = sims[:RR]
             @test size(R) == (D, 365, 2) && all(isfinite, R) && all(R .≥ 0) && any(>(0), R)
@@ -341,7 +341,7 @@
             wd1 = SWGC.WeatherData((RR = cp.R[1:1, :],), cp.dates; stations = [1], coords = (LAT = [47.0], LON = [2.0]))
             g = SWGC.fit(rain(quick()), wd1, quick_alg; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
-            @test θ.copula.distances == zeros(1, 1) && θ.copula.npairs == (0, 1) && isfinite(θ.copula.loglik)
+            @test θ.dependence.distances == zeros(1, 1) && θ.dependence.npairs == (0, 1) && isfinite(θ.dependence.loglik)
             R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
             @test size(R) == (1, 365, 2) && all(isfinite, R) && any(>(0), R)
         end
@@ -353,7 +353,7 @@
                 calendar = SWGC.NoLeap365())
             g = SWGC.fit(rain(quick()), wd, quick_alg; seed = 1)
             θ = SWGC.params(g).blocks.RR.θ
-            @test isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
+            @test isfinite(θ.dependence.loglik) && θ.dependence.npairs == (9, 24)
             R = SWGC.simulate(g, 2005; nsim = 2, seed = 2)[:RR]
             @test size(R) == (D, 365, 2) && all(isfinite, R)
         end
@@ -368,11 +368,11 @@
             wd = SWGC.WeatherData((RR = R,), cp.dates; stations = collect(1:D), coords = (LAT = Float64.(cp.meta["sites"]["LAT"]),
                 LON = Float64.(cp.meta["sites"]["LON"])))
             alg = ProductGenerator(Regimes(hmm, (cp.dates, cp.z); stations = 1:D);
-                RR = Rain(amount = field_margins(), copula = quick(ties = :jitter)))
+                RR = Rain(amount = field_margins(), dependence = quick(ties = :jitter)))
             est = TwoStage(RR = (amount = field_margins_estimator(maxiters = 40), dependence = quick_alg.blocks.RR.dependence))
             g = @test_logs (:warn, r"regime 2 has 0 wet day") match_mode = :any SWGC.fit(alg, wd, est; seed = 1, solver = LBFGS())
             θ = SWGC.params(g).blocks.RR.θ
-            @test (2, 1) in θ.amounts.fallback && isfinite(θ.copula.loglik) && θ.copula.npairs == (9, 24)
+            @test (2, 1) in θ.amounts.fallback && isfinite(θ.dependence.loglik) && θ.dependence.npairs == (9, 24)
             @test θ.amounts.laws[2, 100, 1] == θ.amounts.laws[1, 100, 1]
         end
     end

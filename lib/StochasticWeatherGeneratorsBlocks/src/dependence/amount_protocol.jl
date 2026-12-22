@@ -41,7 +41,7 @@ end
 """
     amount_dependence(x)
 
-Return `true` when `x` can be the `copula` of a [`Rain`](@ref) block, a dependence between the amounts of the stations.
+Return `true` when `x` can be the `dependence` of a [`Rain`](@ref) block, a dependence between the amounts of the stations.
 """
 amount_dependence(x) = false
 amount_dependence(::MultisiteGaussian) = true

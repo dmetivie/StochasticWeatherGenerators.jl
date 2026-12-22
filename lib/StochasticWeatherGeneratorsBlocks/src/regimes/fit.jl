@@ -110,6 +110,7 @@ function fit_regimes(src::Regimes, est, data, past, rain; seed, solver = nothing
         "Regimes(K = …) learns the regimes from rain occurrence: add an RR column, or use NoRegimes() or " *
         "Regimes(pretrained(...))"))
     name, r = rain
+    r isa Rain || not_available("Regimes learned from a $(nameof(typeof(r))) block (a Rain block only)")
     occ = r.occurrence
     occ.season isa Integer || not_available("learned Regimes with Occurrence(season = Monthly())")
     solver = solver === nothing ? SWGC.default_solver() : solver

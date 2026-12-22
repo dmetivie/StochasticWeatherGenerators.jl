@@ -8,7 +8,7 @@ The dynamics of a [`Variable`](@ref): a seasonal AR(1), `y[n] = μ + ρ y[n-1] +
 struct AR1 end
 
 """
-    Variable(marginal; dynamics = AR1(), season = 1, copula = MultisiteGaussian(...), clip = nothing)
+    Variable(marginal; dynamics = AR1(), season = 1, dependence = MultisiteGaussian(...), clip = nothing)
     Temperature(; kw...)
 
 The block of a continuous variable with a Normal `marginal` and seasonal AR(1) `dynamics` whose parameters have
@@ -21,28 +21,28 @@ struct Variable{F,D,S,C,X} <: AbstractBlock
     marginal::Type{F}
     dynamics::D
     season::S
-    copula::C
+    dependence::C
     clip::X
 end
 
-function Variable(marginal::Type; dynamics = AR1(), season = 1, copula = MultisiteGaussian(by = :regime),
+function Variable(marginal::Type; dynamics = AR1(), season = 1, dependence = MultisiteGaussian(by = :regime),
         clip = nothing)
     marginal === Normal || not_available("Variable($(nameof(marginal)))")
     dynamics isa AR1 || not_available("Variable(dynamics = $(repr(dynamics)))")
     season = _check_season(season, "Variable"; names = (:μ, :ρ, :σ))
-    if copula !== nothing
-        copula isa MultisiteGaussian ||
-            throw(ArgumentError("copula must be a MultisiteGaussian or nothing, got a $(typeof(copula))"))
+    if dependence !== nothing
+        dependence isa MultisiteGaussian ||
+            throw(ArgumentError("dependence must be a MultisiteGaussian or nothing, got a $(typeof(dependence))"))
     end
     clip === nothing || clip isa Real || not_available("Variable(clip = $(repr(clip)))")
-    return Variable(marginal, dynamics, season, copula, clip === nothing ? nothing : Float64(clip))
+    return Variable(marginal, dynamics, season, dependence, clip === nothing ? nothing : Float64(clip))
 end
 
 Temperature(; kw...) = Variable(Normal; kw...)
 
 memory(::Variable) = 1
 default_estimator(v::Variable) =
-    (dynamics = AR1Fit(), dependence = v.copula === nothing ? nothing : PearsonResiduals())
+    (dynamics = AR1Fit(), dependence = v.dependence === nothing ? nothing : PearsonResiduals())
 
 """
     AR1Params
@@ -55,7 +55,7 @@ struct AR1Params{M}
     ρ::Array{Float64,3}
     σ::Array{Float64,3}
     init::Vector{Any}                 # the _ar1_init starts
-    copula::Union{Nothing,GaussianDependenceParams}
+    dependence::Union{Nothing,GaussianDependenceParams}
     clip::Union{Nothing,Float64}
     loglik::Float64
     nobs::Int
@@ -124,15 +124,19 @@ function fit_block(b::Variable, ctx::FitContext)
         dof += length(_coef(m))
     end
     ε, mask = _ar1_residuals(μ, ρ, σ, X, pm, ctx.z, ctx.n2t)
-    ll = -0.5 * sum(abs2, ε[mask]) - sum(log(σ[ctx.z[n], ctx.n2t[n], s]) for s in 1:D, n in 1:N if mask[s, n]) -
-         0.5 * log(2π) * count(mask)
+    ll = _ar1_loglik(ε, mask, σ, ctx.z, ctx.n2t)
     cop = nothing
-    if b.copula !== nothing
-        groups = _dependence_groups(b.copula.by, ctx.z, ctx.n2t, K)
-        cop = _gaussian_params(b.copula, fit_dependence(b.copula, est.dependence, ε, mask, groups; rng = ctx.rng), K)
+    if b.dependence !== nothing
+        groups = _dependence_groups(b.dependence.by, ctx.z, ctx.n2t, K)
+        cop = _gaussian_params(b.dependence, fit_dependence(b.dependence, est.dependence, ε, mask, groups; rng = ctx.rng), K)
     end
     return AR1Params(models, μ, ρ, σ, inits, cop, b.clip, ll, count(mask), dof)
 end
+
+# the Gaussian log-likelihood of the standardized residuals `ε` of the days in `mask`, of standard deviations `σ[k, t, s]`
+_ar1_loglik(ε::AbstractMatrix, mask::AbstractMatrix{Bool}, σ::Array{Float64,3}, z, n2t) =
+    -0.5 * sum(abs2, ε[mask]) - sum(log(σ[z[n], n2t[n], s]) for s in axes(ε, 1), n in axes(ε, 2) if mask[s, n]) -
+    0.5 * log(2π) * count(mask)
 
 SWGC.loglikelihood(::Variable, θ::AR1Params) = θ.loglik
 SWGC.nobs(::Variable, θ::AR1Params) = θ.nobs
@@ -162,7 +166,7 @@ function simulate_block!(rng, out::BlockOutput, b::Variable, θ::AR1Params, ctx:
     Y = out.values[name]
     ε = zeros(size(Y))
     y0 = _previous_day(get(ctx.past, name, nothing))
-    _ar1_kernel!(rng, Y, ε, θ, θ.copula, ctx.z, ctx.n2t, y0, ctx.noise)
+    _ar1_kernel!(rng, Y, ε, θ, θ.dependence, ctx.z, ctx.n2t, y0, ctx.noise)
     return BlockOutput(out.values, ε, out.derived)
 end
 

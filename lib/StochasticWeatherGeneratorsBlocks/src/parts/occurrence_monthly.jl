@@ -18,7 +18,7 @@ function _fit_monthly_table(Y::AbstractMatrix{Bool}, Ypast::Union{Nothing,Abstra
     (length(z) == N && length(n2t) == N) || throw(DimensionMismatch(
         "Y has $N days, but z has $(length(z)) and n2t has $(length(n2t)) entries"))
     all(k -> 1 <= k <= K, z) || throw(ArgumentError("the regimes must lie in 1:$K"))
-    all(t -> 1 <= t <= 366, n2t) || throw(ArgumentError("the period indices must lie in 1:366"))
+    all(t -> 1 <= t <= _PERIOD, n2t) || throw(ArgumentError("the period indices must lie in 1:$_PERIOD"))
     H = 1 << memory
     wet = zeros(Int, K, D, H, 12)
     total = zeros(Int, K, D, H, 12)
@@ -69,7 +69,7 @@ function _count_legacy!(wet, total, Y0, Ypast, n2t0, M)
         size(Ypast, 1) == D || throw(DimensionMismatch("Ypast has $(size(Ypast, 1)) stations, Y has $D"))
         size(Ypast, 2) >= M || throw(ArgumentError("Ypast has $(size(Ypast, 2)) days, but the memory is $M"))
         Y = hcat(Ypast[:, end-M+1:end], Y0)
-        n2t = vcat([mod1(first(n2t0) - (M - k + 1), 366) for k in 1:M], n2t0)
+        n2t = vcat([mod1(first(n2t0) - (M - k + 1), _PERIOD) for k in 1:M], n2t0)
     else
         Y, n2t = Y0, n2t0
     end
