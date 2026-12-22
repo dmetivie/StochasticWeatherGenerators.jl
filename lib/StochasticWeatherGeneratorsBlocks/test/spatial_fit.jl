@@ -53,6 +53,46 @@
         @test SPSM.coef(direct.model) == SPSM.coef(R.hmm) && direct.history.logtots == R.history.logtots
     end
 
+    @testset "the direct fit of the loglikelihood after the EM" begin
+        fin = SPSM.DirectLoglikelihood(maxiters = 5)
+        spf = Spatial(R0 = 100.0, QMC_m = 5, maxiter = 2, maxiters_R = 20, distances = M, finish = fin)
+        regsf = Regimes(K = 2, init = SPSM.SliceEM([0], 1, 0.8), em = em, order_by = :none, emission = spf)
+        gf = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(wd, ProductGenerator(regsf; RR = rain0);
+            seed = 1, solver = LBFGS(), verbose = false)
+        Rf = SWGC.params(gf).regimes
+        hf = Rf.history
+        # the EM of the fit without finish, then the loglikelihood of the direct fit
+        @test hf.iterations == R.history.iterations && hf.logtots[1:end-1] == R.history.logtots
+        @test length(hf.logtots) == hf.iterations + 1 && hf.best_iteration == length(hf.logtots)
+        @test hf.loglikelihood == hf.logtots[end] == Rf.loglikelihood && isfinite(Rf.loglikelihood)
+        @test SPSM.coef(Rf.hmm) != SPSM.coef(R.hmm) && Rf.dof == R.dof
+        @test size(Rf.A) == (2, 2, T) && all(isapprox.(sum(Rf.A; dims = 2), 1)) && all(in(1:2), Rf.path)
+        # the wiring: the direct fit of SPSM after the EM of the same stream
+        Yfit, Ypast = Y[:, 2:end], Y[:, 1:1]
+        rng2 = SWGC.stream(1, :fit, "regimes/K=2")
+        init = B._regimes_start(rng2, regsf, 2, D, T, 1, Occurrence(), Yfit, n2t, Ypast)
+        ind = SPSM.fit(SPSM.SeasonalFit, init, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 30, tol = 1e-3,
+            robust = true)
+        start = B._spatial_start(ind.model, 2, T, M, spf, 1)
+        direct = SPSM.fit(SPSM.SeasonalFit, start, Yfit; n2t, past = (; Y = Ypast), solver = LBFGS(), maxiter = 2, tol = 1e-3,
+            robust = false, tdist = 0.3, QMC_E = 1, maxiters_R = 20, rng = rng2, finish = fin)
+        @test SPSM.coef(direct.model) == SPSM.coef(Rf.hmm) && direct.history.logtots == hf.logtots
+
+        # with `maxiter = 0` the direct fit replaces the EM, here from a spatial `init`
+        sp0 = Spatial(R0 = 100.0, QMC_m = 5, maxiter = 0, maxiters_R = 20, distances = M, finish = fin)
+        g0 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(wd, ProductGenerator(Regimes(K = 2,
+            init = R.hmm, em = em, order_by = :none, emission = sp0); RR = rain0); seed = 1, solver = LBFGS(), verbose = false)
+        R0f = SWGC.params(g0).regimes
+        @test R0f.history.iterations == 0 && length(R0f.history.logtots) == 1 && R0f.history.independent === nothing
+        @test SPSM.coef(R0f.hmm) != SPSM.coef(R.hmm)
+        # a fitted generator with a finish is saved and loaded with it
+        io = IOBuffer()
+        SWGC.save_generator(io, gf)
+        g2 = SWGC.load_generator(IOBuffer(String(take!(io))))
+        @test SWGC.spec(g2).regimes.emission.finish == fin
+        @test SWGC.params(g2).regimes.history.logtots == hf.logtots && SWGC.params(g2).regimes.path == Rf.path
+    end
+
     @testset "another seed gives another fit" begin
         g3 = @test_logs (:warn, r"weakly identified") match_mode = :any SWGC.fit(wd, spec; seed = 2, solver = LBFGS(), verbose = false)
         @test SPSM.coef(SWGC.params(g3).regimes.hmm) != SPSM.coef(R.hmm)

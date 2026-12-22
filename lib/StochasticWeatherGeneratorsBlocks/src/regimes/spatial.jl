@@ -6,7 +6,7 @@
 
 """
     Spatial(; R0 = 500.0, QMC_m = 30, tdist = 0.3, maxiter = 20, maxiters_R = 100, tol = 1e-3, QMC_E = 1,
-            robust = false, season = nothing, distances = nothing, solver = nothing)
+            robust = false, season = nothing, distances = nothing, solver = nothing, finish = nothing)
 
 The emission of [`Regimes`](@ref) that ties the stations of each regime by a latent Gaussian field of range `R` km,
 fitted by EM from the independent-station HMM.
@@ -16,8 +16,11 @@ E-step, `tdist` the fraction of the largest distance below which pairs enter the
 limits and `maxiters_R` the solver iterations of the range fit. `season` is the degree of the range curve, by default
 that of the regimes, and `distances` the D×D distance matrix in the order of the stations, by default from the
 coordinates. `solver = nothing` takes the solver of the fit.
+
+`finish = DirectLoglikelihood(; maxiters, rounds)` then maximizes the loglikelihood of the HMM in all its coefficients
+at once, with the solver; with `maxiter = 0` it replaces the EM.
 """
-struct Spatial{S}
+struct Spatial{S,F}
     R0::Float64
     QMC_m::Int
     tdist::Float64
@@ -29,12 +32,16 @@ struct Spatial{S}
     season::Union{Nothing,Int}
     distances::Union{Nothing,Matrix{Float64}}
     solver::S
+    finish::F
 end
 
 function Spatial(; R0 = 500.0, QMC_m = 30, tdist = 0.3, maxiter = 20, maxiters_R = 100, tol = 1e-3, QMC_E = 1,
-        robust = false, season = nothing, distances = nothing, solver = nothing)
+        robust = false, season = nothing, distances = nothing, solver = nothing, finish = nothing)
+    finish === nothing || _check_finish(finish)
     (R0 isa Real && isfinite(R0) && R0 > 0) || throw(ArgumentError("R0 must be a positive range in km, got $(repr(R0))"))
-    for (name, v, lo) in ((:QMC_m, QMC_m, 1), (:maxiter, maxiter, 1), (:maxiters_R, maxiters_R, 1), (:QMC_E, QMC_E, 1))
+    # without the EM, the direct fit starts from the independent HMM, or from `init`
+    lo_maxiter = finish === nothing ? 1 : 0
+    for (name, v, lo) in ((:QMC_m, QMC_m, 1), (:maxiter, maxiter, lo_maxiter), (:maxiters_R, maxiters_R, 1), (:QMC_E, QMC_E, 1))
         (v isa Integer && !(v isa Bool) && v >= lo) ||
             throw(ArgumentError("$name must be an integer of at least $lo, got $(repr(v))"))
     end
@@ -44,7 +51,18 @@ function Spatial(; R0 = 500.0, QMC_m = 30, tdist = 0.3, maxiter = 20, maxiters_R
     season === nothing || (season = _check_degree(season, "season of Spatial"))
     distances === nothing || (distances = _check_distances(distances))
     return Spatial(Float64(R0), Int(QMC_m), Float64(tdist), Int(maxiter), Int(maxiters_R), Float64(tol), Int(QMC_E), robust,
-        season, distances, solver)
+        season, distances, solver, finish)
+end
+
+# a finish of the spatial HMM: a `DirectLoglikelihood` whose objective is a `FixedQMC`, the one with a gradient
+function _check_finish(f)
+    HAS_DIRECT || throw(ArgumentError(
+        "Spatial(finish = …) needs SmoothPeriodicStatsModels with `DirectLoglikelihood`, after version 4.2.0"))
+    _is_direct(f) || throw(ArgumentError("finish must be nothing or a DirectLoglikelihood(…), got a $(typeof(f))"))
+    (f.emission === nothing || f.emission isa SPSM.FixedQMC) || throw(ArgumentError(
+        "the direct fit of the spatial HMM needs a FixedQMC objective, got DirectLoglikelihood(emission = " *
+        "$(nameof(typeof(f.emission)))(…))"))
+    return f
 end
 
 # a matrix of distances between stations: square, finite, symmetric with a zero diagonal
@@ -108,7 +126,7 @@ function fit_occurrences(rng::AbstractRNG, src::Regimes, sp::Spatial, occ::Occur
     end
     spatial = _fit_spatial_hmm(start, Y; n2t, past = (; Y = Ypast), solver = something(sp.solver, solver),
         maxiter = sp.maxiter, tol = sp.tol, robust = sp.robust, tdist = sp.tdist, QMC_E = sp.QMC_E,
-        maxiters_R = sp.maxiters_R, rng, additional_loss = src.additional_loss)
+        maxiters_R = sp.maxiters_R, rng, additional_loss = src.additional_loss, finish = sp.finish)
     return (spatial = spatial, independent = ind)
 end
 

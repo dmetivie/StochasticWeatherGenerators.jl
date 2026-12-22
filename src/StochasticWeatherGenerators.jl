@@ -40,6 +40,11 @@ const HAS_PENALTIES = all(n -> isdefined(SPSM, n), (:RidgePenalty, :DifferencePe
 @static if HAS_PENALTIES
     using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
 end
+# the direct fit of the loglikelihood, the `finish` of `Spatial`
+const HAS_DIRECT = isdefined(SPSM, :DirectLoglikelihood)
+@static if HAS_DIRECT
+    using SmoothPeriodicStatsModels: DirectLoglikelihood
+end
 
 # Plot functions, defined by the Makie and GeoMakie extensions
 include("plot_recipes.jl")
@@ -78,6 +83,9 @@ export Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 # ## Penalties
 @static if HAS_PENALTIES
     export RidgePenalty, DifferencePenalty, CurvePenalty
+end
+@static if HAS_DIRECT
+    export DirectLoglikelihood
 end
 
 # ## Plot

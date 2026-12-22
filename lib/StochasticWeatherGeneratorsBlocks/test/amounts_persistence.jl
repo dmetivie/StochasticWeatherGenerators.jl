@@ -47,6 +47,9 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
             Seasonal(EGPD), SeasonalProbability(season = 3), Spatial(), Spatial(R0 = 250.0, season = 2, tol = 1e-4, robust = true),
             Spatial(distances = [0.0 1.5 3.0; 1.5 0.0 2.0; 3.0 2.0 0.0]),
             Regimes(K = 3, emission = Spatial(maxiter = 3)),
+            Spatial(finish = SPSM.DirectLoglikelihood()),
+            Regimes(K = 2, emission = Spatial(maxiter = 0, finish = SPSM.DirectLoglikelihood(maxiters = 5, rounds = 2,
+                emission = SPSM.FixedQMC(points = 50, seed = 3)))),
             Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0), copula = nothing),
             ProductGenerator(Regimes(K = 2, emission = Spatial(R0 = 300.0)); RR = Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD;
                 at = 1.0), copula = MultisiteGaussian(by = :pooled))),
@@ -66,6 +69,10 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         tree = JSON.parse(JSON.json(SWGC.to_plain(Regimes(K = 3, season = 2))))
         delete!(tree["fields"], "emission")
         @test SWGC.from_plain(tree) == Regimes(K = 3, season = 2)
+        # a spatial emission saved before it had a finish has none
+        tree = JSON.parse(JSON.json(SWGC.to_plain(Spatial(R0 = 250.0))))
+        delete!(tree["fields"], "finish")
+        @test SWGC.from_plain(tree) == Spatial(R0 = 250.0)
         # a spatial HMM as `init` is saved with its data
         rng = Random.Xoshiro(3)
         K, D = 2, 3

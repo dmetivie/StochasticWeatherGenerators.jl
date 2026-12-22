@@ -36,6 +36,34 @@
         @test hash(Spatial(distances = h)) == hash(Spatial(distances = h)) && Spatial(distances = h) != Spatial()
     end
 
+    @testset "Spatial finish" begin
+        @test Spatial().finish === nothing
+        f = SPSM.DirectLoglikelihood(maxiters = 5)
+        @test Spatial(finish = f).finish === f
+        # without the EM, the direct fit starts from the independent HMM or from `init`
+        @test Spatial(maxiter = 0, finish = f).maxiter == 0
+        @test_throws ArgumentError Spatial(maxiter = -1, finish = f)
+        @test Spatial(finish = SPSM.DirectLoglikelihood(emission = SPSM.FixedQMC(points = 50))).finish.emission.points == 50
+        # only a FixedQMC objective has a gradient
+        for e in (SPSM.EPOrthant(), SPSM.RandomQMC())
+            err = try Spatial(finish = SPSM.DirectLoglikelihood(emission = e)) catch e e end
+            @test err isa ArgumentError && occursin("FixedQMC", err.msg)
+        end
+        @test_throws ArgumentError Spatial(finish = :direct)
+        @test_throws ArgumentError Spatial(finish = SPSM.FixedQMC())
+        @test Spatial(finish = f) == Spatial(finish = SPSM.DirectLoglikelihood(maxiters = 5)) && Spatial(finish = f) != Spatial()
+        @test Spatial(finish = f) != Spatial(finish = SPSM.DirectLoglikelihood(maxiters = 6))
+        @test hash(Spatial(finish = f)) == hash(Spatial(finish = SPSM.DirectLoglikelihood(maxiters = 5)))
+        # printed as the call that builds it
+        @test repr(Spatial(finish = SPSM.DirectLoglikelihood())) == "Spatial(finish = DirectLoglikelihood())"
+        long = Spatial(maxiter = 0, finish = SPSM.DirectLoglikelihood(maxiters = 5, rounds = 2,
+            emission = SPSM.FixedQMC(points = 50, seed = 3)))
+        @test repr(long) == "Spatial(maxiter = 0, finish = DirectLoglikelihood(maxiters = 5, rounds = 2, " *
+                            "emission = FixedQMC(points = 50, seed = 3)))"
+        @test Core.eval(Module(), Meta.parse("using SmoothPeriodicStatsModels: DirectLoglikelihood, FixedQMC; " *
+                                             "using StochasticWeatherGeneratorsBlocks: Spatial; " * repr(long))) == long
+    end
+
     @testset "Regimes with an emission" begin
         r = Regimes(K = 3, emission = Spatial(R0 = 300.0))
         @test r.emission == Spatial(R0 = 300.0) && r.K == 3

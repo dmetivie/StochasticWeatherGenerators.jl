@@ -41,6 +41,8 @@ version 1 is removed.
   [`StochasticWeatherGeneratorsBlocks`](lib/StochasticWeatherGeneratorsBlocks) 1.1 are exported: `Spliced`, `Seasonal`,
   `SeasonalProbability`, `LogitLeastSquares`, `MaximumLikelihood`, `CurveTarget`, `EGPD` and `Spatial`, with `Uniform`
   from Distributions. Requires Blocks 1.1.
+- `DirectLoglikelihood` of SmoothPeriodicStatsModels is exported when its version has it (after 4.2.0): the `finish`
+  of `Spatial`.
 - [`StochasticWeatherGeneratorsSpaceTime`](lib/StochasticWeatherGeneratorsSpaceTime) (`ConditionalField`,
   `PairwiseCensored`, `GneitingMatern`, `ForwardSampler`, `GibbsSampler`) is not a dependency of this package: load it next to it with
   `using StochasticWeatherGenerators, StochasticWeatherGeneratorsSpaceTime`. It keeps the nonlinear solvers and the

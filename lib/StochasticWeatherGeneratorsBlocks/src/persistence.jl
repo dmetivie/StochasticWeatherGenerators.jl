@@ -128,6 +128,8 @@ SWGC.from_plain(::Type{SeasonalProbability}, fields::NamedTuple, version::Versio
     _spec_from_fields(SeasonalProbability, merge((shrinkage = 0.0,), fields), version)
 SWGC.from_plain(::Type{Mixture}, fields::NamedTuple, version::VersionNumber) =
     _spec_from_fields(Mixture, merge((pool = nothing,), fields), version)
+SWGC.from_plain(::Type{Spatial}, fields::NamedTuple, version::VersionNumber) =
+    _spec_from_fields(Spatial, merge((finish = nothing,), fields), version)
 SWGC.from_plain(::Type{Spliced}, fields::NamedTuple, version::VersionNumber) =
     _spec_from_fields(Spliced, merge((pool = nothing,), fields), version)
 
@@ -304,6 +306,11 @@ function _register_types()
             BaumWelch, ProductGenerator, ProductParams, FittedBlock, FittedRegimes, OccurrenceParams, RainParams,
             AR1Params, DifferenceParams, GaussianDependenceParams)
         SWGC.register_type(T)
+    end
+    # the finish of `Spatial`
+    if HAS_DIRECT
+        SWGC.register_type(SPSM.DirectLoglikelihood)
+        SWGC.register_type(SPSM.FixedQMC)
     end
     return nothing
 end

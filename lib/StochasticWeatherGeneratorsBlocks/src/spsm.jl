@@ -176,10 +176,15 @@ _solve_unconstrained(ℓ, u0, data; solver) = SPSM.solve_unconstrained(ℓ, u0, 
 _new_spatial_hmm(a, θA, θB, θR, T::Integer, h; QMC_m::Integer, basis_A, basis_B, basis_R) =
     SPSM.SmoothARPeriodicHMMSpatial(a, θA, θB, θR, T, h; QMC_m, basis_A, basis_B, basis_R)
 _is_spatial_hmm(m) = m isa SPSM.SmoothARPeriodicHMMSpatial
-# `rng` seeds the quasi-Monte-Carlo estimates of the E-steps, which makes the fit independent of the number of threads
-_fit_spatial_hmm(start, Y; n2t, past, solver, maxiter, tol, robust, tdist, QMC_E, maxiters_R, rng, additional_loss = nothing) =
+# `rng` seeds the quasi-Monte-Carlo estimates of the E-steps, which makes the fit independent of the number of threads;
+# `finish` is passed only when set, so that an SPSM without it fits as before
+_fit_spatial_hmm(start, Y; n2t, past, solver, maxiter, tol, robust, tdist, QMC_E, maxiters_R, rng, additional_loss = nothing,
+        finish = nothing) =
     SPSM.fit(SPSM.SeasonalFit, start, Y; n2t, past, solver, maxiter, tol, robust, tdist, QMC_E, maxiters_R, rng,
-        _aloss(additional_loss)...)
+        _aloss(additional_loss)..., (finish === nothing ? (;) : (; finish))...)
+# the direct fit of the loglikelihood after the EM, `SPSM.DirectLoglikelihood`, comes after SPSM 4.2.0
+const HAS_DIRECT = isdefined(SPSM, :DirectLoglikelihood)
+_is_direct(f) = HAS_DIRECT && f isa SPSM.DirectLoglikelihood
 # the trigonometric degree of the range curve of a spatial HMM
 _hmm_degree_R(m) = (SPSM.nbasis(m.basis_R) - 1) ÷ 2
 # the coefficients and the data of a spatial HMM: initial law, A, B, R, distances and quasi-Monte-Carlo budget

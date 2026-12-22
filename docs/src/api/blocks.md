@@ -82,7 +82,7 @@ Viterbi
 
 ## Spatial regimes
 
-`Regimes(; emission = Spatial(...))` learns the regimes of a seasonal hidden Markov model whose stations are tied inside each regime by a latent Gaussian field, with a range per regime.
+`Regimes(; emission = Spatial(...))` learns the regimes of a seasonal hidden Markov model whose stations are tied inside each regime by a latent Gaussian field, with a range per regime. `Spatial(finish = DirectLoglikelihood())` follows the EM with the direct maximization of the loglikelihood of the HMM.
 
 ```@docs
 Spatial

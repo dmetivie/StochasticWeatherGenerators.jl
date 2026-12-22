@@ -14,9 +14,12 @@
   likelihood, `SeasonalProbability` with the estimators `LogitLeastSquares` and `MaximumLikelihood` is the probability of
   the body, and `CurveTarget(name; target, scale, weights)` is an `additional_loss` that pulls a seasonal parameter
   towards a target. `EGPD` and `SplicedDistribution` are the laws.
-- `Spatial(; R0, QMC_m, tdist, maxiter, maxiters_R, tol, QMC_E, robust, season, distances, solver)`, the emission of
-  `Regimes(emission = Spatial())` that ties the stations by a latent Gaussian field; `Regimes` takes a
-  `SmoothARPeriodicHMMSpatial` as `init` with it.
+- `Spatial(; R0, QMC_m, tdist, maxiter, maxiters_R, tol, QMC_E, robust, season, distances, solver, finish)`, the
+  emission of `Regimes(emission = Spatial())` that ties the stations by a latent Gaussian field; `Regimes` takes a
+  `SmoothARPeriodicHMMSpatial` as `init` with it. `finish = DirectLoglikelihood(; maxiters, rounds)` (SPSM after
+  4.2.0) maximizes the loglikelihood of the HMM in all its coefficients after the EM, or in its place with
+  `maxiter = 0`; the loglikelihood of the regimes, and so their BIC and ICL, is then its fixed quasi-Monte-Carlo
+  estimate. A `Spatial` saved without `finish` loads with none.
 - The amount-dependence protocol, so that a package can supply the dependence between the amounts of the stations of a
   `Rain` block: `amount_dependence`, `needs_pdry`, `check_amount_dependence`, `fit_amount_dependence`,
   `simulate_amount_levels!`, `dependence_likelihood_kind`, `dependence_capabilities`, `dependence_correlation`,

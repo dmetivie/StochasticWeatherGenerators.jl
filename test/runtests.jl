@@ -58,6 +58,8 @@ const EXPECTED_EXPORTS = Set([
     :Normal, :Gamma, :Exponential, :Weibull, :LogNormal, :Uniform,
     # penalties
     :RidgePenalty, :DifferencePenalty, :CurvePenalty,
+    # the finish of Spatial
+    :DirectLoglikelihood,
     # plots
     :errorline, :errorline!, :errorscatter, :errorscatter!, :errorlinehist, :errorlinehist!,
     :errorscatterhist, :errorscatterhist!, :map_with_stations,
@@ -88,6 +90,7 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test M.RidgePenalty === SPSM.RidgePenalty
         @test M.DifferencePenalty === SPSM.DifferencePenalty
         @test M.CurvePenalty === SPSM.CurvePenalty
+        @test M.DirectLoglikelihood === SPSM.DirectLoglikelihood
         @test M.Normal === Distributions.Normal
         @test M.Gamma === Distributions.Gamma
         @test M.LogNormal === Distributions.LogNormal

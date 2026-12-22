@@ -61,6 +61,13 @@ _show_value(io::IO, d::Uniform) = print(io, "Uniform(", d.a, ", ", d.b, ")")
 _show_value(io::IO, d::Truncated) =
     print(io, "truncated(", sprint(_show_value, d.untruncated), ", ", d.lower, ", ", d.upper, ")")
 _show_value(io::IO, d::UnivariateDistribution) = print(io, nameof(typeof(d)), "(", join(params(d), ", "), ")")
+# the finish of `Spatial`, as the keyword call that builds it
+@static if HAS_DIRECT
+    _show_value(io::IO, f::SPSM.DirectLoglikelihood) = _show_call(io, "DirectLoglikelihood", (),
+        _changed(f, SPSM.DirectLoglikelihood(), (:maxiters, :rounds, :emission)))
+    _show_value(io::IO, e::SPSM.FixedQMC) = _show_call(io, "FixedQMC", (),
+        [k => (k === :seed ? Int(v) : v) for (k, v) in _changed(e, SPSM.FixedQMC(), (:points, :seed))])
+end
 
 function _show_loss(io::IO, f)
     f isa CurveTarget && return show(io, f)
@@ -187,7 +194,8 @@ function Base.show(io::IO, x::Seasons)
 end
 
 Base.show(io::IO, x::Spatial) = _show_call(io, "Spatial", (),
-    _changed(x, Spatial(), (:R0, :QMC_m, :tdist, :maxiter, :maxiters_R, :tol, :QMC_E, :robust, :season, :distances, :solver)))
+    _changed(x, Spatial(), (:R0, :QMC_m, :tdist, :maxiter, :maxiters_R, :tol, :QMC_E, :robust, :season, :distances, :solver,
+        :finish)))
 
 function Base.show(io::IO, x::Regimes)
     kws = _changed(x, Regimes(), (:K, :season, :init, :em, :order_by, :criterion, :estimator, :ref_station,
