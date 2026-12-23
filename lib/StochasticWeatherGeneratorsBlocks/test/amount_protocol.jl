@@ -31,7 +31,7 @@ function levels_of_1_0(rng, O, M, cop, z, n2t)
     x, U = zeros(D), fill(NaN, D, L)
     for n in 1:L
         any(view(O, :, M + n)) || continue
-        cop !== nothing ? B.draw!(rng, x, cop, B.group_index(cop, z[n], n2t[n])) : randn!(rng, x)
+        cop !== nothing ? B.draw!(rng, x, cop; regime = z[n], t = n2t[n]) : randn!(rng, x)
         for s in 1:D
             O[s, M+n] && (U[s, n] = cdf(Normal(), x[s]))
         end

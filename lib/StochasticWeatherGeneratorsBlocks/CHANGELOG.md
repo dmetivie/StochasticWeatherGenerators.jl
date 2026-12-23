@@ -2,6 +2,27 @@
 
 ## [1.1.0] - Unreleased
 
+### Changed before the first release
+These changes supersede the names below.
+- The estimators left the models for the algorithm `TwoStage(; regimes, decode = Viterbi(), blocks...)`, whose block
+  entries mirror the slots of the block, as `RR = (occurrence = OccurrenceFit(…), amount = (tail = MaximumLikelihood(…),),
+  dependence = …)`. `default_estimator`, `accepts_estimator` and `check_estimator` check the tree when the fit
+  starts. The estimators are `BaumWelch`, `SpatialEM`, `OccurrenceFit`, `MixtureEM`, `MaximumLikelihood`, `AR1Fit`,
+  `LogitLeastSquares`, `PairwiseRank`, `PearsonResiduals` and `MomentMatching`.
+- `Regimes(; K::Int, season, order_by, ref_station, emission = Independent())`: no range of `K`, `criterion`, `init`,
+  `em` or `additional_loss`. `Spatial(; range0, season, distances)`: the settings of the EM are those of `SpatialEM`, and
+  `finish` is `Chain(SpatialEM(…), DirectLoglikelihood(…))`. `ProductGenerator` and `RegimeHMM` have no `estimation`.
+- `copula` is `dependence` everywhere. `marginal(g, var; station, regime = 1, t)`; `curve(g, :TX, :mean)`.
+- `inputs` take `v => q` for any quantity that the producer derives (`derived_quantities`, `fitted_quantity`).
+- `Shrink(λ; extra)` replaces `shrinkage` and `harmonic_shrinkage`. `TailGuard(; ξmax = 0.5, p = 1e-4, qmax = 1000.0)`,
+  given as `MaximumLikelihood(guard = TailGuard())`, lists the tail cells beyond it in `fitinfo(g).flags` with a
+  warning; there is no guard by default.
+- The fitted occurrence is a `PeriodicOccurrenceParams`, a `DelegatedOccurrenceParams` or a `MonthlyOccurrenceParams`.
+- `draw!(rng, x, θ; regime = 1, t = 1, past = nothing, lower = nothing, upper = nothing)` is the one signature of the
+  latent draws.
+- `scope`, `logdensities!`, `latent_past`, `LatentAR1`, `Posterior`, `StateScope` and `EdgeScope` are internal.
+- The months and seasons are read on the period index `period(Leap366())`, and a saved block records its period.
+
 ### Added
 - `Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)`, groups of calendar months that may wrap the year, with
   validation (each month in exactly one group), `season_of_index(s, t)`, the group of a period index of the 366-day

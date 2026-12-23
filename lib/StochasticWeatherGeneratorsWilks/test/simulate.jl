@@ -1,7 +1,7 @@
 # L2: the occurrence given the correlated normals, and the calibration of a simulated ensemble.
 
-# a fitted WGEN assembled from monthly tables `P` (1×D×H×12) and matrices `Ω`, as the engine would store it
-function manual_wgen(P, Ω; order = round(Int, log2(size(P, 3))), spec = WGEN(order = order, counting = :legacy))
+# a fitted Wilks1998 assembled from monthly tables `P` (1×D×H×12) and matrices `Ω`, as the engine would store it
+function manual_wgen(P, Ω; order = round(Int, log2(size(P, 3))), spec = Wilks1998(order = order))
     wd = rr_data()
     D = size(P, 2)
     cop = B.GaussianDependenceParams(:month, Ω)
@@ -81,7 +81,7 @@ end
     months = month.(days)
     paircor(M, m, i, j) = cor(M[i, months .== m], M[j, months .== m])
     for p in (1, 2)
-        g = fit(WGEN(order = p), wd; seed = 11, verbose = false)
+        g = fit(Wilks1998(order = p), wd; seed = 11, verbose = false)
         sims = simulate(g, days; nsim = 200, seed = 5)
         S = sims[:RO]                              # D × N × members
         @test size(S) == (3, length(days), 200)

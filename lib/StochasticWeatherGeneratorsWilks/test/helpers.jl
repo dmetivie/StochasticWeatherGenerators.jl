@@ -1,8 +1,11 @@
-# Shared test helpers: the legacy reference fixtures of the WGEN fit.
+# Shared test helpers: the legacy reference fixtures of the WGEN fit of version 1.
 
 const FIX = normpath(joinpath(@__DIR__, "..", "..", "..", "test", "reference", "fixtures"))
 
 readfix(name) = JSON.parsefile(joinpath(FIX, name))
+
+# the algorithm that counts the transitions as version 1 did
+const LEGACY = TwoStage(RR = (occurrence = OccurrenceFit(counting = :legacy),))
 
 # the fixture rain (3 stations, 2001-2006) as weather data with the single variable RR
 rr_data() = WeatherData(CSV.File(joinpath(FIX, "data.csv")); variables = [:RR], verbose = false)

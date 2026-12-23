@@ -428,12 +428,18 @@ Blocks.dependence_correlation(θ::ConditionalFieldParams; lag=0, kw...) = covari
 
 Blocks.cov!(C, m::GneitingMatern, θ, h; lag::Integer=0, vars=nothing) = copyto!(C, covariance(m, h, lag))
 
-# one step of the sampler: the day `x` given the `past` days (columns, the most recent first) within `lower` and `upper`
-function Blocks.draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, θ::ConditionalFieldParams, past::AbstractMatrix{<:Real};
-    lower=fill(-Inf, length(x)), upper=fill(Inf, length(x)))
-    m = min(size(past, 2), θ.lag)
+# one step of the sampler: the day `x` given the `past` days (columns, the most recent first) within `lower` and `upper`;
+# the field is the same in every regime and season
+function Blocks.draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, θ::ConditionalFieldParams; regime::Integer = 1,
+    t::Integer = 1, past = nothing, lower = nothing, upper = nothing)
+    P = _past(past, x)
+    m = min(size(P, 2), θ.lag)
     W, Σ = θ.regressions[m+1]
-    μ = W * vec(past[:, 1:m])
-    x .= vec(TruncatedMVN.sample(rng, TruncatedMVNormal(μ, Σ, lower, upper), 1))
+    μ = W * vec(P[:, 1:m])
+    x .= vec(TruncatedMVN.sample(rng, TruncatedMVNormal(μ, Σ, _bound(lower, x, -Inf), _bound(upper, x, Inf)), 1))
     return x
 end
+
+# the past days of `draw!` as a matrix, none by default, and a bound, `fill(v, length(x))` by default
+_past(past, x) = past === nothing ? zeros(length(x), 0) : past
+_bound(b, x, v) = b === nothing ? fill(v, length(x)) : b

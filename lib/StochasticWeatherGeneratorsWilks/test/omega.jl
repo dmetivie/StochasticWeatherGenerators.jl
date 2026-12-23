@@ -2,10 +2,10 @@
 
 const with_logger = Base.CoreLogging.with_logger
 
-# fit WGEN with `seed`, and return the fitted generator with the warnings it logged
+# fit `spec` by the legacy counting with `seed`, and return the fitted generator with the warnings it logged
 function fit_logged(wd, spec, seed)
     logger = Test.TestLogger(min_level = Base.CoreLogging.Warn)
-    g = with_logger(() -> fit(spec, wd; seed, verbose = false), logger)
+    g = with_logger(() -> fit(spec, wd, LEGACY; seed, verbose = false), logger)
     return g, [string(l.message) for l in logger.logs]
 end
 
@@ -18,7 +18,7 @@ omegas(g) = g[:RO].occurrence.dependence.estimated
     for (io, p) in enumerate((1, 4))
         @testset "order $p" begin
             Pleg, Ωleg = legacy_tables(io)
-            fits = [fit_logged(wd, WGEN(order = p, counting = :legacy), seed) for seed in 1:nseeds]
+            fits = [fit_logged(wd, Wilks1998(order = p), seed) for seed in 1:nseeds]
             Ωs = [omegas(g) for (g, _) in fits]
             # the tables are the legacy ones
             @test all(g[:RO].occurrence.P == Pleg for (g, _) in fits)

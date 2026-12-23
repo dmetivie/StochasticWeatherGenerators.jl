@@ -1,28 +1,14 @@
 using Documenter
 using DocumenterCitations
 using DocumenterInterLinks
-using Literate
 
 using StochasticWeatherGenerators
 import StochasticWeatherGeneratorsCore
 import StochasticWeatherGeneratorsBlocks
 import StochasticWeatherGeneratorsRegimeHMM
 import StochasticWeatherGeneratorsSpaceTime
-import StochasticWeatherGeneratorsWGEN
+import StochasticWeatherGeneratorsWilks
 import StochasticWeatherGeneratorsMSTWeatherGen
-
-# JLD reconstructs types saved in .jld files by `eval`-ing their fully qualified
-# name in `Main`. Documenter runs @example blocks in sandbox baremodules, so the
-# `using` statements in the tutorials do not make those modules visible from `Main`.
-# Every module appearing in a type stored in `assets/**/*.jld` must therefore be
-# loaded here, otherwise the values come back as unusable reconstructed types:
-#   JLD                       -> JLD.AssociativeWrapper (how nested `Dict`s are stored)
-#   SmoothPeriodicStatsModels -> ARPeriodicHMM
-#   Distributions             -> Bernoulli, MixtureModel, ArrayLikeVariate, ...
-using JLD
-using SmoothPeriodicStatsModels
-using Distributions
-using Random
 
 using Pkg
 import Downloads
@@ -38,7 +24,7 @@ bib = CitationBibliography(
 )
 
 # Links to the SmoothPeriodicStatsModels documentation: its `stable` version, or `dev` while the version
-# that this package requires (4.2) is not released.
+# that this package requires (4.3) is not released.
 spsm_docs = "https://dmetivie.github.io/SmoothPeriodicStatsModels.jl"
 spsm_version = try
     Downloads.request("$spsm_docs/stable/objects.inv"; method = "HEAD", throw = false).status == 200 ? "stable" : "dev"
@@ -47,30 +33,13 @@ catch
 end
 links = InterLinks("SmoothPeriodicStatsModels" => "$spsm_docs/$spsm_version/")
 
-# `SWG_DOCS_FAST=true` builds the whole site without running the tutorials: their pages keep their text, headings and
-# links, but their code is shown in plain `julia` fences. It checks the other pages and the cross-references.
-# $env:SWG_DOCS_FAST = "true"; julia --project=docs docs/make.jl
-FAST = get(ENV, "SWG_DOCS_FAST", "false") == "true"
-
-# The tutorials are the scripts of `examples/v2`. Literate turns them into pages that Documenter executes, except the
-# scripts of `NOT_RUN`, too long for the build, whose code is shown in plain `julia` fences (as are all of them in `FAST`).
-# A script of `NOT_RUN` uses `#src` rather than `#hide`, which only `@example` blocks hide.
-examples_jl_path = joinpath(dirname(@__DIR__), "examples", "v2")
+# The tutorials are the pages of `docs/src/examples`, written with their outputs by `docs/build_tutorials.jl` from the
+# scripts of `examples/v2`, and committed: the build of the site runs none of them.
 examples_md_path = joinpath(@__DIR__, "src", "examples")
-mkpath(examples_md_path)
-NOT_RUN = ["tuto_mstweathergen.jl"]
-
-for file in readdir(examples_md_path)
-    endswith(file, ".md") && rm(joinpath(examples_md_path, file))
-end
-
-for file in readdir(examples_jl_path)
+for file in readdir(joinpath(dirname(@__DIR__), "examples", "v2"))
     (startswith(file, "tuto") && endswith(file, ".jl")) || continue
-    if file in NOT_RUN || FAST
-        Literate.markdown(joinpath(examples_jl_path, file), examples_md_path, mdstrings=true, codefence="````julia" => "````")
-    else
-        Literate.markdown(joinpath(examples_jl_path, file), examples_md_path, mdstrings=true)
-    end
+    page = joinpath(examples_md_path, replace(file, ".jl" => ".md"))
+    isfile(page) || error("$page is missing: run `julia --project=docs docs/build_tutorials.jl $(splitext(file)[1])`")
 end
 
 tutorials = [
@@ -83,6 +52,8 @@ tutorials = [
 pages = [
     "Home" => "index.md",
     "Get started" => "getstarted.md",
+    "Fitting: models and algorithms" => "fitting.md",
+    "Comparing models" => "comparing.md",
     "Models" => [
         "Rainfall and regimes" => joinpath("models", "rain.md"),
         "Temperature and other variables" => joinpath("models", "others.md"),
@@ -97,7 +68,7 @@ pages = [
         "Core" => joinpath("api", "core.md"),
         "Blocks" => joinpath("api", "blocks.md"),
         "RegimeHMM" => joinpath("api", "regimehmm.md"),
-        "WGEN" => joinpath("api", "wgen.md"),
+        "Wilks" => joinpath("api", "wilks.md"),
         "SpaceTime" => joinpath("api", "spacetime.md"),
         "MSTWeatherGen" => joinpath("api", "mstweathergen.md"),
     ],
@@ -124,7 +95,7 @@ fmt = Documenter.HTML(
         StochasticWeatherGeneratorsBlocks,
         StochasticWeatherGeneratorsRegimeHMM,
         StochasticWeatherGeneratorsSpaceTime,
-        StochasticWeatherGeneratorsWGEN,
+        StochasticWeatherGeneratorsWilks,
         StochasticWeatherGeneratorsMSTWeatherGen,
     ],
     checkdocs=:public,

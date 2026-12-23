@@ -2,6 +2,21 @@
 
 ## [1.0.0] - Unreleased
 
+### Changed before the first release
+- `fit(gen, data, alg = default_algorithm(gen); window, seed, solver, verbose)`: the algorithm is positional, after
+  the data. A class implements `fit_generator(gen, data, alg; past, seed, rng, solver, verbose)` and may define
+  `default_algorithm(gen)` and `resolve_algorithm(gen, alg, data)`. `AbstractFitAlgorithm`, `Chain(stages...)` and
+  `stages(x)` are the algorithm types; `fitalgorithm(g)` is the resolved algorithm, saved with the generator.
+- Likelihood terms: `LikelihoodTerm(loglikelihood, dof, nobs; objective, numerics, penalized)` in
+  `FitInfo.likelihood`, one per part. `loglikelihood`, `dof`, `bic`, `aic` and `aicc` take `by = :total`,
+  `:components` or a term name; a total needs one objective, and a criterion refuses composite and penalized terms.
+  `likelihood_kind` is removed. `icl(g)` is declared for the classes with regimes. `FitInfo.flags` holds what a fit
+  flags.
+- Saved files are of format 2; a file of format 1 is refused with "refit".
+- `check_count`, `check_positive` and `check_distances` (public) validate the arguments of the classes.
+- `Day360` maps each month of 30 days on the days of the same month of the 366-day index, so that a month keeps its
+  own period indices; 15 and 16 February share one.
+
 ### Added
 - `WeatherData` from wide or long Tables.jl tables, 3-D arrays (gridded data) or NamedTuples of matrices:
   variable aliases and kinds, site metadata, `coords`, `distances` (haversine, R = 6371 km), `data[a:b]`, `merge`.

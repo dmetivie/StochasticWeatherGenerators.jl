@@ -4,7 +4,7 @@
 Stochastic weather generators: weather data, regime models, rain and temperature blocks, simulation and read-outs.
 
 This package re-exports the interface of `StochasticWeatherGeneratorsCore`, the blocks of
-`StochasticWeatherGeneratorsBlocks`, the `RegimeHMM` and `WGEN` classes, readers of station data and pretrained regime models.
+`StochasticWeatherGeneratorsBlocks`, the `RegimeHMM` and `Wilks1998` classes, readers of station data and pretrained regime models.
 """
 module StochasticWeatherGenerators
 
@@ -31,7 +31,7 @@ using StochasticWeatherGeneratorsBlocks: Regimes, NoRegimes, Rain, Occurrence, M
     ProductGenerator, expand, curve, Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood,
     CurveTarget, EGPD, Spatial, NearestSites, BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit, Independent, Shrink, TailGuard
 using StochasticWeatherGeneratorsRegimeHMM: RegimeHMM
-using StochasticWeatherGeneratorsWGEN: WGEN
+using StochasticWeatherGeneratorsWilks: Wilks1998
 using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
 # the `additional_loss` helpers of SmoothPeriodicStatsModels, and the direct fit of the loglikelihood
@@ -65,7 +65,7 @@ export NearestSites
 export BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit, Independent, Shrink, TailGuard
 
 # ## Classes
-export RegimeHMM, WGEN
+export RegimeHMM, Wilks1998
 
 # ## Data
 export read_stations, INRAE, ECA, MeteoFrance, pretrained, example_data

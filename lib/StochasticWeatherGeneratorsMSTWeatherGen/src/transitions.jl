@@ -19,7 +19,7 @@ Return the K×K×366 transition counts: `C[i, j, t]` is the number of days of pe
 the next calendar day, by label `j`.
 """
 function transition_counts(lab::Labels)
-    C = zeros(Int, lab.K, lab.K, 366)
+    C = zeros(Int, lab.K, lab.K, _PERIOD)
     for n in 1:length(lab.z)-1
         lab.dates[n+1] - lab.dates[n] == Day(1) || continue
         C[lab.z[n], lab.z[n+1], lab.n2t[n]] += 1
@@ -50,7 +50,7 @@ function fit_transitions(season, lab::Labels; solver = nothing)
     lv === nothing && return _logit_transitions(C, b; solver = _solver(solver))
     lev, L = lv
     W = zeros(lab.K, lab.K, L)
-    for t in 1:366
+    for t in 1:_PERIOD
         W[:, :, lev[t]] .+= view(C, :, :, t)
     end
     return _normalize(W[:, :, lev], C)
@@ -59,12 +59,12 @@ end
 _solver(solver) = solver === nothing ? SWGC.default_solver() : solver
 
 # the distance between two period indices on the cyclic 366-day calendar
-_cyclic_distance(a, b) = (δ = mod(a - b, 366); min(δ, 366 - δ))
+_cyclic_distance(a, b) = (δ = mod(a - b, _PERIOD); min(δ, _PERIOD - δ))
 
 # the counts of the days within L days of each period index
 function _window_counts(C::Array{Int,3}, L::Integer)
-    W = zeros(size(C, 1), size(C, 2), 366)
-    for t in 1:366, τ in 1:366
+    W = zeros(size(C, 1), size(C, 2), _PERIOD)
+    for t in 1:_PERIOD, τ in 1:_PERIOD
         _cyclic_distance(t, τ) <= L && (view(W, :, :, t) .+= view(C, :, :, τ))
     end
     return W
@@ -78,7 +78,7 @@ function _normalize(W::Array{Float64,3}, C::Array{Int,3})
     sum(overall) > 0 || throw(ArgumentError(
         "the labels have no transition: the path needs two consecutive days with a label"))
     A = similar(W)
-    for t in 1:366
+    for t in 1:_PERIOD
         next = vec(sum(view(W, :, :, t); dims = 1))
         sum(next) > 0 || (next = overall)
         for i in 1:K
@@ -94,8 +94,8 @@ end
 # next labels
 function _logit_transitions(C::Array{Int,3}, basis; solver)
     K = size(C, 1)
-    B = SPSM.design_matrix(basis, 1:366)
-    A = zeros(K, K, 366)
+    B = SPSM.design_matrix(basis, 1:_PERIOD)
+    A = zeros(K, K, _PERIOD)
     pooled = nothing
     for i in 1:K
         s = Matrix{Float64}(transpose(view(C, i, :, :)))               # 366 × K
@@ -116,7 +116,7 @@ function _logit_probabilities(s::Matrix{Float64}, B::AbstractMatrix; solver)
     K = size(s, 2)
     total = vec(sum(s; dims = 1))
     seen = findall(>(0), total)
-    P = zeros(K, 366)
+    P = zeros(K, _PERIOD)
     if length(seen) == 1
         P[only(seen), :] .= 1
         return P
@@ -129,7 +129,7 @@ function _logit_probabilities(s::Matrix{Float64}, B::AbstractMatrix; solver)
     β0 = B \ repeat(transpose(η0), size(B, 1))                       # nbasis × (Kc - 1)
     θ = SPSM.solve_unconstrained(SPSM.multinomial_logit_nll, vec(permutedims(β0)), (s[:, cats], B, Kc); solver)
     η = B * transpose(reshape(θ, Kc - 1, :))                         # 366 × (Kc - 1)
-    for t in 1:366
+    for t in 1:_PERIOD
         m = max(0.0, maximum(view(η, t, :)))
         den = exp(-m) + sum(e -> exp(e - m), view(η, t, :))
         for (l, c) in enumerate(cats)
@@ -147,8 +147,8 @@ climatology, so that `Blocks.simulate_regimes!` draws label paths.
 """
 function fitted_regimes(spec, lab::Labels; solver = nothing)
     K = lab.K
-    A = K == 1 ? ones(1, 1, 366) : fit_transitions(spec, lab; solver)
-    clim, freq = Blocks._climatology(lab.z, lab.dates, K, 366)
+    A = K == 1 ? ones(1, 1, _PERIOD) : fit_transitions(spec, lab; solver)
+    clim, freq = Blocks._climatology(lab.z, lab.dates, K, _PERIOD)
     return Blocks.FittedRegimes(WeatherTypes(spec, K), nothing, K, A, copy(lab.z), copy(lab.dates), copy(lab.z),
         copy(lab.dates), clim, freq, _path_loglikelihood(A, lab), _transition_dof(spec, K), false)
 end

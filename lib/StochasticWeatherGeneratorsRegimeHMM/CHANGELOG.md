@@ -2,6 +2,11 @@
 
 ## [1.0.1] - Unreleased
 
+### Changed before the first release
+- `RegimeHMM(; K, regimes, kinds, others, preset, blocks...)` has no `estimation`, and `K` is one number: the estimators
+  are those of `fit(model, data, TwoStage(…))`, and `bic`, `aic` and `icl` compare the fits of several `K`. The
+  likelihood of a fit is a set of terms, so the `likelihood_kind` below is gone.
+
 ### Fixed
 - `likelihood_kind` of a `RegimeHMM` instance is as weak as its declared blocks and regimes: `:composite` with a
   composite dependence of the rain amounts and `:mc_noisy` with `Regimes(emission = Spatial())`. The kind of the type

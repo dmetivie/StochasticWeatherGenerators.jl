@@ -2,6 +2,14 @@
 
 ## [0.1.0] - Unreleased
 
+### Changed before the first release
+These changes supersede the names below.
+- `MSTFit(; covariance = PairwiseCensored(…), shrinkage = (;))` is the algorithm: `MSTWeatherGen` has no `estimator`
+  and `Parametric` no `shrinkage`, which is `shrinkage = (TX = Shrink(λ),)` by variable. The algorithm is checked
+  against the model when the fit starts.
+- `marginal(g, var; station, regime, t)`, with `regime` in place of `label`.
+- The likelihood of a fit is one `:composite` term named `covariance`.
+
 ### Added
 - `fit(data, MSTWeatherGen(…); seed)` and `simulate(g, dates)`: the generator end to end (`fit_generator`,
   `simulate_member!`), with the transitions of the labels, the margins, and a `MultivariateGneitingMatern` covariance of

@@ -21,11 +21,11 @@ import StochasticWeatherGeneratorsBlocks as Blocks
 import StochasticWeatherGeneratorsCore as SWGC
 import StochasticWeatherGeneratorsSpaceTime as ST
 using SmoothPeriodicStatsModels: parameters
-using StochasticWeatherGeneratorsBlocks: Monthly, NearestSites, Seasons, marginal, season_basis
+using StochasticWeatherGeneratorsBlocks: Monthly, NearestSites, Seasons, Shrink, marginal, season_basis
 using StochasticWeatherGeneratorsSpaceTime: PairwiseCensored, SampledPairs, AllPairs, MultivariateGneitingMatern,
     censored_latent, censored_level, covariance
 
-export MSTWeatherGen, MSTFit, Empirical, Parametric, ZeroInflated, Window, Seasons, Monthly, NearestSites, PairwiseCensored,
+export MSTWeatherGen, MSTFit, Empirical, Parametric, ZeroInflated, Window, Seasons, Monthly, NearestSites, Shrink, PairwiseCensored,
     SampledPairs, AllPairs
 
 public AbstractMargin, LabelPath, Labels, labels, smooth_parts, WeatherTypes, transition_counts, fit_transitions,

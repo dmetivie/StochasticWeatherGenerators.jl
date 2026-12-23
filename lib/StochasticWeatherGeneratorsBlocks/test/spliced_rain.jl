@@ -231,8 +231,9 @@
         f = SWGC.fitinfo(g3).flags.RR.tail
         @test f.regime == [1, 1, 1] && f.station == string.(stations(wd)) && all(>(0.5), f.q) && all(isfinite, f.ξ)
         @test f.q ≈ [maximum(quantile(g3[:RR].θ.amounts.laws[1, t, s], 1 - 1e-4) for t in 1:366) for s in 1:3]
-        # the default guard flags the shapes above 0.5 of this short fit; no guard, no flags
-        @test all(>(0.5), SWGC.fitinfo(g2).flags.RR.tail.ξ)
+        # no guard by default, and none given: no flags; the default TailGuard flags the shapes above 0.5 of this short fit
+        @test SWGC.fitinfo(g2).flags == (;)
+        @test all(>(0.5), SWGC.fitinfo(SWGC.fit(gspec, wd, tight(TailGuard()); seed = 1, solver = LBFGS(), verbose = false)).flags.RR.tail.ξ)
         @test SWGC.fitinfo(SWGC.fit(gspec, wd, tight(nothing); seed = 1, solver = LBFGS(), verbose = false)).flags == (;)
         io = IOBuffer(); SWGC.save_generator(io, g3); seekstart(io)
         @test SWGC.fitinfo(SWGC.load_generator(io)).flags == SWGC.fitinfo(g3).flags

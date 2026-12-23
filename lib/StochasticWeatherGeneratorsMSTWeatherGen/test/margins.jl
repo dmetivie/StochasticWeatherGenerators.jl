@@ -144,8 +144,8 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         coefs(m, k) = SPSM.column(m.family.spec, m.ps, k)
         wet1 = findall(>(0), X[1, :])
         θ1 = coefs(alone(X[1, wet1], t[wet1]), 1)
-        shrunk(λ, X) = MST.fit_margin(ZeroInflated(Parametric(Gamma; shrinkage = λ)), X, lab; season = 1, distances = dist,
-            solver = LBFGS()).body
+        shrunk(λ, X) = MST.fit_margin(ZeroInflated(Parametric(Gamma)), X, lab; season = 1, distances = dist,
+            solver = LBFGS(), shrinkage = λ).body
         S = shrunk(1e7, X)
         @test S.npooled == P.npooled && norm(coefs(S.models[1], 2) - θ1) < 1e-3 < norm(coefs(P.models[1], 2) - θ1)
         # a site with fewer than two values of its own shrinks toward the fit of the values it pools, with a warning: a
@@ -166,22 +166,26 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         lab = MST.labels((dts, z), dts)
         rng = Xoshiro(41)
         Y = [(z[n] == 1 ? 5.0 : 12.0) + 3cos(2π * t[n] / 366) + s * randn(rng) for s in 1:2, n in 1:N]
-        fit(p) = MST.fit_margin(p, Y, lab; season = 1, solver = LBFGS()).body
+        fit(p, λ = 0.0) = MST.fit_margin(p, Y, lab; season = 1, solver = LBFGS(), shrinkage = λ).body
         coefs(P, s, k) = SPSM.column(P.models[s].family.spec, P.models[s].ps, k)
         # the reference of a site is its fit over all labels
         site = MST.fit_margin(Parametric(Normal), Y, MST.labels(nothing, dts); season = 1, solver = LBFGS()).body
         θ0 = [coefs(site, s, 1) for s in 1:2]
         @test all(MST._site_coefficients(Normal, Blocks.season_basis(1), Y[s, :], t, s, LBFGS()) ≈ θ0[s] for s in 1:2)
         # no shrinkage is the fit without it, bit for bit
-        @test fit(Parametric(Normal; shrinkage = 0.0)).dists == fit(Parametric(Normal)).dists
+        @test fit(Parametric(Normal), 0.0).dists == MST.fit_margin(Parametric(Normal), Y, lab; season = 1, solver = LBFGS()).body.dists
         # the labels move toward their site as the shrinkage grows, and reach it
         gap(P, s) = maximum(norm(coefs(P, s, k) - θ0[s]) for k in 1:2)
-        gaps = [gap(fit(Parametric(Normal; shrinkage = λ)), s) for λ in (0.0, 10.0, 1e3, 1e7), s in 1:2]
+        gaps = [gap(fit(Parametric(Normal), λ), s) for λ in (0.0, 10.0, 1e3, 1e7), s in 1:2]
         @test all(issorted(gaps[:, s]; rev = true) for s in 1:2)
         @test minimum(gaps[1, :]) > 3 && maximum(gaps[end, :]) < 1e-3
         # the labels keep their own laws under a mild shrinkage
-        P = fit(Parametric(Normal; shrinkage = 1.0))
+        P = fit(Parametric(Normal), 1.0)
         @test mean(P.dists[1, 100, 1]) < 7 < 10 < mean(P.dists[2, 100, 1])
+        # MSTFit(shrinkage) reaches the margin it names, and only that one
+        two = MSTWeatherGen(variables = (A = Parametric(Normal; season = 1), B = Parametric(Normal; season = 1)))
+        fm = MST.fit_margins(two, (A = Y, B = Y), lab; solver = LBFGS(), shrinkage = (B = Shrink(1e7),))
+        @test fm.A.body.dists == fit(Parametric(Normal)).dists && fm.B.body.dists == fit(Parametric(Normal), 1e7).dists
     end
 
     @testset "the atom p₀" begin

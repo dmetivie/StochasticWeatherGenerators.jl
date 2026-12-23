@@ -192,15 +192,15 @@ end
 """
     MaximumLikelihood(; init = nothing, solver = nothing, adtype = nothing, maxiters = 1000, pooled_maxiters = nothing,
                       shrinkage = nothing, tolerance_scale = :sum, solve_kwargs = (;), additional_loss = nothing,
-                      guard = TailGuard())
+                      guard = nothing)
 
 The estimator by maximum likelihood of a [`Seasonal`](@ref) family, of a [`SeasonalProbability`](@ref) and of a
 [`Difference`](@ref).
 
 `init` is a NamedTuple of starting parameter values or a coefficient vector. `solver = nothing` takes the solver of the
 fit; `EGPD` needs a derivative-free one. `pooled_maxiters` first fits each station over all its regimes, and starts its
-regimes from that fit. `shrinkage = Shrink(λ; extra)` then pulls each regime toward `θ₀`, the pooled fit, and `guard`
-checks the tail of a [`Spliced`](@ref) amount (`nothing` skips it). `tolerance_scale = :sum` rescales the solver
+regimes from that fit. `shrinkage = Shrink(λ; extra)` then pulls each regime toward `θ₀`, the pooled fit, and a `guard =
+TailGuard()` checks the tail of a [`Spliced`](@ref) amount. `tolerance_scale = :sum` rescales the solver
 tolerances `g_abstol` and `abstol` to the sum of the log-likelihood, `:mean` leaves `solve_kwargs` as given. A
 seasonal probability uses a `Shrink(λ)` only, toward its fit over all the regimes, and a difference `solver` and
 `additional_loss` only.
@@ -220,7 +220,7 @@ end
 
 function MaximumLikelihood(; init = nothing, solver = nothing, adtype = nothing, maxiters = 1000,
         pooled_maxiters = nothing, shrinkage = nothing, tolerance_scale = :sum, solve_kwargs = (;),
-        additional_loss = nothing, guard = TailGuard())
+        additional_loss = nothing, guard = nothing)
     if init isa NamedTuple
         all(v -> v isa Real, values(init)) || throw(ArgumentError("init must hold numbers, got $(repr(init))"))
     elseif init isa AbstractVector

@@ -1,5 +1,5 @@
-name = "StochasticWeatherGeneratorsWGEN"
-uuid = "e4a9c360-12d8-4b7f-b5e1-6f03d8a2c9b7"
+name = "StochasticWeatherGeneratorsWilks"
+uuid = "24886db2-eb53-4923-8d00-7ebb0896e2d4"
 version = "1.0.0"
 authors = ["David Métivier <david.metivier@inrae.fr>"]
 

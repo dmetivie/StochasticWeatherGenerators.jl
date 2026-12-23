@@ -250,15 +250,17 @@
         X2 = zeros(D, L)
         for n in 1:L
             m = min(n - 1, lag)
-            Blocks.draw!(rng, view(X2, :, n), θ, X2[:, n-1:-1:n-m]; lower = lower[:, n], upper = upper[:, n])
+            Blocks.draw!(rng, view(X2, :, n), θ; past = X2[:, n-1:-1:n-m], lower = lower[:, n], upper = upper[:, n])
         end
         @test X2 == X
         # more past than the lag is cut; no bounds means no truncation
         x = zeros(D)
-        Blocks.draw!(Xoshiro(1), x, θ, X[:, 12:-1:1])
+        Blocks.draw!(Xoshiro(1), x, θ; past = X[:, 12:-1:1])
         y = zeros(D)
-        Blocks.draw!(Xoshiro(1), y, θ, X[:, 12:-1:9])
+        Blocks.draw!(Xoshiro(1), y, θ; past = X[:, 12:-1:9], regime = 3, t = 200)
         @test x == y && all(isfinite, x)
+        # no past is the stationary law
+        @test Blocks.draw!(Xoshiro(1), zeros(D), θ) == Blocks.draw!(Xoshiro(1), zeros(D), θ; past = zeros(D, 0))
     end
 
     @testset "a Rain block with the field: fit and simulation" begin

@@ -111,7 +111,7 @@
         X2 = zeros(D, L)
         for n in w
             m = min(n - 1, lag)
-            Blocks.draw!(rng, view(X2, :, n), θ, X2[:, n-1:-1:n-m]; regime = z[n], t = n2t[n], lower = lo[:, n], upper = up[:, n])
+            Blocks.draw!(rng, view(X2, :, n), θ; past = X2[:, n-1:-1:n-m], regime = z[n], t = n2t[n], lower = lo[:, n], upper = up[:, n])
         end
         @test X2 == X
     end

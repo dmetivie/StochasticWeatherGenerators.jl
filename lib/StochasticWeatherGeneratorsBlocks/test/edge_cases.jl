@@ -21,8 +21,8 @@ struct OtherStructure <: B.AbstractStructure end
             "TwoStage(decode = Posterior())" => () -> TwoStage(decode = B.Posterior()),
             "MultisiteGaussian(by = (:regime, :season_node))" => () -> MultisiteGaussian(by = (:regime, :season_node)),
             "MultisiteGaussian(structure = ...)" => () -> MultisiteGaussian(structure = OtherStructure()),
-            "draw!(lower)" => () -> B.draw!(Random.Xoshiro(1), zeros(2), B.GaussianDependenceParams(:pooled, [Matrix(1.0I, 2, 2)]), 1; lower = 0.0),
-            "draw!(upper)" => () -> B.draw!(Random.Xoshiro(1), zeros(2), B.GaussianDependenceParams(:pooled, [Matrix(1.0I, 2, 2)]), 1; upper = 1.0),
+            "draw!(lower)" => () -> B.draw!(Random.Xoshiro(1), zeros(2), B.GaussianDependenceParams(:pooled, [Matrix(1.0I, 2, 2)]); lower = 0.0),
+            "draw!(upper)" => () -> B.draw!(Random.Xoshiro(1), zeros(2), B.GaussianDependenceParams(:pooled, [Matrix(1.0I, 2, 2)]); upper = 1.0),
             "cov!(lag)" => () -> B.cov!(zeros(2, 2), B.Unstructured(), Matrix(1.0I, 2, 2), nothing; lag = 1),
             "pit" => () -> B.pit(),
             "soft weights in FitContext" => () -> B.FitContext(fd.wd; name = :RR, weights = ones(length(fd.z), 2)),
@@ -96,7 +96,7 @@ struct OtherStructure <: B.AbstractStructure end
         F = B._gaussian_factor(C)
         @test F * F' ≈ C atol = 1e-12
         p = B.GaussianDependenceParams(:pooled, [C])
-        x = [copy(B.draw!(Random.Xoshiro(i), zeros(3), p, 1)) for i in 1:5]
+        x = [copy(B.draw!(Random.Xoshiro(i), zeros(3), p)) for i in 1:5]
         @test all(v -> isapprox(v[1], v[2]; atol = 1e-6), x)
         # a negative eigenvalue from rounding is clipped, not an error
         C2 = [1.0 1.0 + 1e-12; 1.0 + 1e-12 1.0]

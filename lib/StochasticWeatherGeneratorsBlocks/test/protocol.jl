@@ -115,9 +115,10 @@ struct BareBlock <: B.AbstractBlock end
 
         x = zeros(2)
         rng = Random.Xoshiro(3)
-        xs = [copy(B.draw!(rng, x, p, 1)) for _ in 1:20_000]
+        xs = [copy(B.draw!(rng, x, p)) for _ in 1:20_000]
         @test isapprox(cor(first.(xs), last.(xs)), 0.6; atol = 0.03)
-        @test B.draw!(Random.Xoshiro(1), zeros(2), p, 1) == F * randn(Random.Xoshiro(1), 2)
+        @test B.draw!(Random.Xoshiro(1), zeros(2), p) == F * randn(Random.Xoshiro(1), 2)
+        @test B.draw!(Random.Xoshiro(1), zeros(2), p; regime = 2, t = 100, past = ones(2, 3)) == randn(Random.Xoshiro(1), 2)
 
         C = zeros(2, 2)
         @test B.cov!(C, B.Unstructured(), C1, nothing) == C1

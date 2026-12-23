@@ -422,11 +422,12 @@ end
 
 # one step of the sampler: the day `x` of regime `regime` and day of the year `t`, given the `past` days (columns, the most
 # recent first) within `lower` and `upper`
-function Blocks.draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, θ::SeasonalFieldParams, past::AbstractMatrix{<:Real};
-    regime::Integer, t::Integer, lower=fill(-Inf, length(x)), upper=fill(Inf, length(x)))
-    m = min(size(past, 2), θ.lag)
+function Blocks.draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, θ::SeasonalFieldParams; regime::Integer = 1,
+    t::Integer = 1, past = nothing, lower = nothing, upper = nothing)
+    P = _past(past, x)
+    m = min(size(P, 2), θ.lag)
     W, Σ = _forward(θ, _group(θ, regime), Int(t), m)
-    μ = W * vec(past[:, 1:m])
-    x .= vec(TruncatedMVN.sample(rng, TruncatedMVNormal(μ, Σ, lower, upper), 1))
+    μ = W * vec(P[:, 1:m])
+    x .= vec(TruncatedMVN.sample(rng, TruncatedMVNormal(μ, Σ, _bound(lower, x, -Inf), _bound(upper, x, Inf)), 1))
     return x
 end

@@ -161,14 +161,17 @@ cov!(C, ::Unstructured, θ::AbstractMatrix, coords; lag::Integer = 0, vars = not
     lag == 0 ? copyto!(C, θ) : not_available("lagged cov!")
 
 """
-    draw!(rng, x, p::GaussianDependenceParams, g)
+    draw!(rng, x, θ; regime = 1, t = 1, past = nothing, lower = nothing, upper = nothing)
 
-Fill `x` with a correlated Gaussian vector of group `g`: `F_g` times independent standard normals.
+Fill `x` with one day of the latent Gaussian vector of the dependence parameters `θ`, in regime `regime` at the period
+index `t`, given the `past` days (columns, the most recent first), and within `lower` and `upper` when given.
 """
-function draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, p::GaussianDependenceParams, g::Integer;
-        lower = nothing, upper = nothing)
+function draw! end
+
+function draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, p::GaussianDependenceParams; regime::Integer = 1,
+        t::Integer = 1, past = nothing, lower = nothing, upper = nothing)
     (lower === nothing && upper === nothing) || not_available("draw! with lower or upper bounds")
-    x .= factor(p, g) * randn(rng, length(x))
+    x .= factor(p, group_index(p, regime, t)) * randn(rng, length(x))
     return x
 end
 

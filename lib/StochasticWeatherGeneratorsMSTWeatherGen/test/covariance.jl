@@ -117,8 +117,7 @@ end
         @test MST.DEFAULT_SCHEDULE === :stepwise && MST._solver_settings(e).schedule === :stepwise
         @test MST._solver_settings(PairwiseCensored(schedule = :joint)).schedule === :joint
         @test_throws "schedule must be nothing, :stepwise or :joint" PairwiseCensored(schedule = :both)
-        @test MSTWeatherGen(variables = (TX = Empirical(),), estimator = PairwiseCensored(schedule = :joint)).estimator ==
-              PairwiseCensored(schedule = :joint)
+        @test MSTFit(covariance = PairwiseCensored(schedule = :joint)).covariance == PairwiseCensored(schedule = :joint)
         est(; kw...) = PairwiseCensored(; pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 4,
             kw...)
         fit0(estimator; labels = lab) = MST.fit_covariance(Z, T, labels, h; season = 0, estimator, coords = xy,

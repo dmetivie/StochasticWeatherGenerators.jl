@@ -53,7 +53,7 @@ const EXPECTED_EXPORTS = Set([
     # estimators
     :BaumWelch, :SpatialEM, :Viterbi, :OccurrenceFit, :MixtureEM, :AR1Fit, :Independent, :Shrink, :TailGuard,
     # classes
-    :RegimeHMM, :WGEN,
+    :RegimeHMM, :Wilks1998,
     # data
     :read_stations, :INRAE, :ECA, :MeteoFrance, :pretrained, :example_data,
     # Distributions

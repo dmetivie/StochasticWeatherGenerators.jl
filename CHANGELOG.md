@@ -9,6 +9,32 @@ All notable changes to this package are documented here. The format follows
 **Breaking.** The package is now an umbrella over four packages in `lib/`, and the fitting and sampling code of
 version 1 is removed.
 
+### Changed before the first release
+
+These changes come from a design review of 2.0. They supersede the names in the rest of this entry and in the
+changelogs of the libraries.
+
+- `fit(model, data, alg = default_algorithm(model); window, seed, solver, verbose)`: the model comes first and the
+  algorithm second, as in SciML's `solve(prob, alg)`. The model holds the law, and the algorithm holds every estimator:
+  `TwoStage(; regimes, decode, blocks...)` for `RegimeHMM` and `ProductGenerator`, `MSTFit(; covariance, shrinkage)`
+  for `MSTWeatherGen`. `Chain(a, b)` runs two estimators of one part in turn, as
+  `Chain(SpatialEM(), DirectLoglikelihood())`. `fitalgorithm(g)` is the algorithm with every default filled in; it is
+  saved with the generator (file format 2, and files of format 1 are refused).
+- The estimators are the algorithm's: `BaumWelch`, `SpatialEM`, `OccurrenceFit`, `MixtureEM`, `MaximumLikelihood`,
+  `AR1Fit`, `PairwiseRank`, `PearsonResiduals`, `MomentMatching` and `PairwiseCensored`. `Regimes(K = 2:6, criterion)`
+  is removed: compare the models with `bic`, `aic` and `icl`.
+- Each part of a fit reports a likelihood term with its objective (`:marginal`, `:conditional`, `:complete`,
+  `:composite`) and its numerics (`:exact`, `:mc`, `:approx`). `loglikelihood(g)` totals the terms of one objective
+  only, and asks for `by = :components` otherwise; `bic` and `aic` refuse composite and penalized terms. `icl(g)` is the
+  integrated completed likelihood of the regimes.
+- `WGEN` is `Wilks1998`, in the package `StochasticWeatherGeneratorsWilks`; its `counting` is a keyword of
+  `OccurrenceFit`.
+- `copula` is `dependence` everywhere; `marginal(g, var; station, regime, t)`; `curve(g, :TX, :mean)`.
+- `Shrink(λ; extra)` is the shrinkage of `MaximumLikelihood` and `MSTFit`. `TailGuard(; ξmax, p, qmax)` lists the
+  tail cells of a spliced amount with a large shape or quantile in `fitinfo(g).flags`, with a warning; it is off by
+  default (`MaximumLikelihood(guard = TailGuard())`).
+- Requires SmoothPeriodicStatsModels 4.3 or 5.
+
 ### Changed
 
 - `past` holds the past observations only, a table ending the day before the first simulated day; the hidden state of
@@ -27,7 +53,7 @@ version 1 is removed.
   `curve`, `transitions`, `correlation`, `regime_model`, `decode`, `spec`, `expand`, `bic(g; by = :block)`;
   `save_generator` and `load_generator` replace `JLD.save`. The defaults of `RegimeHMM()` reproduce the model of
   the paper tutorial.
-- Requires SmoothPeriodicStatsModels 4.2 or 5 and Julia 1.12. `Copulas`, `NearestCorrelationMatrix`, `NonlinearSolve`,
+- Requires Julia 1.12. `Copulas`, `NearestCorrelationMatrix`, `NonlinearSolve`,
   `OrderedCollections`, `Random` and `RollingFunctions` are no longer dependencies, and `StatsBase` is a weak
   dependency of the Makie extension. The solver stack (`ForwardDiff`, `Optimization`, `OptimizationOptimJL`,
   `SimpleNonlinearSolve`) is a dependency, so the fits work after `using StochasticWeatherGenerators`.
@@ -41,8 +67,8 @@ version 1 is removed.
   [`StochasticWeatherGeneratorsBlocks`](lib/StochasticWeatherGeneratorsBlocks) 1.1 are exported: `Spliced`, `Seasonal`,
   `SeasonalProbability`, `LogitLeastSquares`, `MaximumLikelihood`, `CurveTarget`, `EGPD` and `Spatial`, with `Uniform`
   from Distributions. Requires Blocks 1.1.
-- `DirectLoglikelihood` of SmoothPeriodicStatsModels is exported when its version has it (after 4.2.0): the `finish`
-  of `Spatial`.
+- `DirectLoglikelihood` of SmoothPeriodicStatsModels is exported: the stage after `SpatialEM` in
+  `Chain(SpatialEM(), DirectLoglikelihood())`.
 - [`StochasticWeatherGeneratorsSpaceTime`](lib/StochasticWeatherGeneratorsSpaceTime) (`ConditionalField`,
   `PairwiseCensored`, `GneitingMatern`, `ForwardSampler`, `GibbsSampler`) is not a dependency of this package: load it next to it with
   `using StochasticWeatherGenerators, StochasticWeatherGeneratorsSpaceTime`. It keeps the nonlinear solvers and the
@@ -61,7 +87,7 @@ The functions of version 1 are not kept, and the fitting and sampling code is go
 | `Σ_Kendall2Pearson`, `corTail` | none |
 | `fit_AR1`, `cov_ar1` | `Temperature()` or `Variable(Normal; dynamics = AR1())`, with `PearsonResiduals()` |
 | `fit_TN`, `cor_groupby`, `cor_groupbyTXTN`, `rand_cond` | `Difference(:TX, Gamma)` |
-| `wgen`, `fit_wgen`, `fit_markov_chain`, `fit_Ω`, `simulate_markov_gaussian` | `WGEN()` (`MomentMatching()` for Ω) |
+| `wgen`, `fit_wgen`, `fit_markov_chain`, `fit_Ω`, `simulate_markov_gaussian` | `Wilks1998()` (`MomentMatching()` for Ω) |
 | `rand(hmm, ...)`, `rand(ar1s, ...)`, `viterbi(...)` | `simulate(g, ...)`, `decode(g)` |
 | `longuest_spell` | `longest_spell` |
 
@@ -75,6 +101,7 @@ The functions of version 1 are not kept, and the fitting and sampling code is go
 - The root-finding of the WGEN `Ω` advanced the random number generator, so its objective was noisy. It now uses
   common random numbers.
 - `distance_x_to_y` used the longitude of the second station for the first.
+- The ECA&D reader passes the comma delimiter: CSV.jl guessed a space for some files and read them into ten columns.
 
 ### Documentation
 
