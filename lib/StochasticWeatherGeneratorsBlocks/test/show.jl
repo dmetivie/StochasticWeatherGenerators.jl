@@ -4,9 +4,7 @@ using StochasticWeatherGeneratorsBlocks, Distributions
 using StochasticWeatherGeneratorsBlocks: Unstructured
 import SmoothPeriodicStatsModels
 const SliceEM = SmoothPeriodicStatsModels.SliceEM
-@static if isdefined(SmoothPeriodicStatsModels, :RidgePenalty)
-    using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
-end
+using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
 end
 
 roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))

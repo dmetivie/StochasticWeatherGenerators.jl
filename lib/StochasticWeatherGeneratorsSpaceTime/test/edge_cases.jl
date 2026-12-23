@@ -243,7 +243,6 @@
         @test all(isfinite, (tight.loglik, loose.loglik))
         # the tolerance reaches the solver: the bounded LBFGS (Fminbox) stops elsewhere, with no order on the iterations
         @test loose.loglik != tight.loglik && loose_fit != tight_fit
-        @test fitcov(f.Xobs, f.threshold, f.h; maxiters = 60, solver = s, reltol = 1e-2) == (loose_fit, loose)
         for m in (tight_fit, loose_fit)
             @test all(ST.COV_LOWER .≤ [m.c, m.a, m.α, m.β, m.δ, m.ν] .≤ ST.COV_UPPER)
         end
@@ -273,9 +272,9 @@
             θ = fitfield(protocol_data(D, N))
             @test θ isa ST.ConditionalFieldParams && isfinite(θ.loglik) && size(θ.distances) == (D, D)
             @test θ.lag == 10 && length(θ.regressions) == 11
+            # a field of one site has lagged pairs of the site with itself only
+            D == 1 && @test θ.npairs == (0, 1)
         end
-        # a field of one site has lagged pairs of the site with itself only
-        @test fitfield(protocol_data(1, 30)).npairs == (0, 1)
         # a site that is never wet, and days without a wet site
         d = protocol_data(4, 40; wetmask = Y -> (Y[1, :] .= false; Y[:, 10:14] .= false; Y))
         θ = fitfield(d)
@@ -288,9 +287,9 @@
     @testset "a window of days within the data" begin
         d = protocol_data(4, 60; days = 11:50)
         cut = protocol_data(4, 60)
-        @test fitfield(d).npairs == fitfield(cut).npairs
-        # the days outside the window do not enter, as when they are cut out
         θ = fitfield(d)
+        @test θ.npairs == fitfield(cut).npairs
+        # the days outside the window do not enter, as when they are cut out
         dcut = amount_data(d; R = d.R[:, 11:50], Y = d.Y[:, 11:50], pdry = d.pdry[:, 11:50], days = 1:40, n2t = d.n2t[11:50])
         @test θ.structure == Blocks.fit_amount_dependence(quick, quick_est, d.ctx, dcut).structure
     end

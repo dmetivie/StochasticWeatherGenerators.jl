@@ -78,8 +78,6 @@ end
         θm = B.fit_block(Rain(occurrence = Occurrence(),
             dependence = MultisiteGaussian(by = :month)), ctx)
         @test length(θm.dependence.estimated) == 12 && θm.dependence.independent == ()
-        θp = B.fit_block(Rain(occurrence = Occurrence(), dependence = MultisiteGaussian(by = :pooled)), ctx)
-        @test length(θp.dependence.estimated) == 1
     end
 end
 

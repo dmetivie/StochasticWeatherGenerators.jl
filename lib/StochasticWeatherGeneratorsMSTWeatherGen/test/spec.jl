@@ -108,7 +108,7 @@ end
         @test occursin("must be a NamedTuple", message(() -> MSTWeatherGen(variables = [Empirical()])))
         @test occursin("variables is empty", message(() -> MSTWeatherGen(variables = NamedTuple())))
         @test occursin("the margin of RR must be", message(() -> MSTWeatherGen(variables = (RR = Normal,))))
-        for bad in (-1, 1.5, true, :monthly, "1", nothing)
+        for bad in (1.5, true, :monthly, "1", nothing)
             @test_throws ArgumentError MSTWeatherGen(variables = (TX = Parametric(Normal),), season = bad)
         end
         @test occursin("at least 0", message(() -> MSTWeatherGen(variables = (TX = Parametric(Normal),), season = -1)))

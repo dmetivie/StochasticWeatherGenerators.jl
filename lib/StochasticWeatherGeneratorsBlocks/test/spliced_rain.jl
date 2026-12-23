@@ -218,7 +218,6 @@
         sims = SWGC.simulate(g, days; nsim = 3, seed = 4)
         R = sims[:RR]
         @test size(R) == (3, 181, 3) && all(isfinite, R) && all(x -> x == 0 || x >= 0.1, R)
-        @test SWGC.simulate(g, days; nsim = 3, seed = 4)[:RR] == R
         # the same fit without the loss has one
         g2 = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0))), wd,
             alg((tail = MaximumLikelihood(solver = NelderMead(), maxiters = 60),)); seed = 1, solver = LBFGS(), verbose = false)
@@ -231,10 +230,11 @@
         f = SWGC.fitinfo(g3).flags.RR.tail
         @test f.regime == [1, 1, 1] && f.station == string.(stations(wd)) && all(>(0.5), f.q) && all(isfinite, f.ξ)
         @test f.q ≈ [maximum(quantile(g3[:RR].θ.amounts.laws[1, t, s], 1 - 1e-4) for t in 1:366) for s in 1:3]
-        # no guard by default, and none given: no flags; the default TailGuard flags the shapes above 0.5 of this short fit
+        # no guard by default (g2 is the fit of tight(nothing)): no flags; the default TailGuard flags the shapes above 0.5
+        # of this short fit
+        @test tight(nothing) == alg((tail = MaximumLikelihood(solver = NelderMead(), maxiters = 60),))
         @test SWGC.fitinfo(g2).flags == (;)
         @test all(>(0.5), SWGC.fitinfo(SWGC.fit(gspec, wd, tight(TailGuard()); seed = 1, solver = LBFGS(), verbose = false)).flags.RR.tail.ξ)
-        @test SWGC.fitinfo(SWGC.fit(gspec, wd, tight(nothing); seed = 1, solver = LBFGS(), verbose = false)).flags == (;)
         io = IOBuffer(); SWGC.save_generator(io, g3); seekstart(io)
         @test SWGC.fitinfo(SWGC.load_generator(io)).flags == SWGC.fitinfo(g3).flags
         # ξ alone trips it

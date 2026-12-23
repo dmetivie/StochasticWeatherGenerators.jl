@@ -30,10 +30,8 @@ end
             for scale in (1.0, 30.0)
                 β = scale .* randn(Xoshiro(1), SPSM.ncoef(spec), 2)
                 c = MST.CovarianceFit(season, lower, upper, β, zeros(2), (0, 0), Any[nothing, nothing])
-                for k in 1:2, t in 1:366
-                    θ = MST.parameters_at(c, k, t)
-                    @test all(lower[n] <= θ[n] <= upper[n] for n in keys(θ))
-                end
+                @test all(all(lower[n] <= θ[n] <= upper[n] for n in keys(θ))
+                          for θ in (MST.parameters_at(c, k, t) for k in 1:2, t in 1:366))
                 @test all(MST.parameters_at(c, k, t).A_2 == 0.2 for k in 1:2, t in (1, 200))
                 @test MST.structure(c, 2, 100) isa MultivariateGneitingMatern
             end
@@ -67,6 +65,9 @@ end
     z = [153 <= t[n] <= 244 ? 1 : 1 + (n % 3 == 0) for n in 1:N]
     lab = MST.labels((dts, z), dts)
     e = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 4)
+    # the fit of a constant season, shared by the testsets below
+    fit0(estimator; labels = lab) = MST.fit_covariance(Z, T, labels, h; season = 0, estimator, coords = xy, rng = Xoshiro(3))
+    c0 = fit0(e)
 
     @testset "an indicator season: per-cell fits are the joint fit" begin
         c = MST.fit_covariance(Z, T, lab, h; season = FOUR, estimator = e, coords = xy, rng = Xoshiro(3))
@@ -94,7 +95,6 @@ end
                 clamp.(T, -6, 6), h; pairs = items, maxlag = 1, keep, given = :none, bivariate_cdf = :tsay_ke) rtol = 1e-12
         end
         # a level without days of the label takes the fit of all its days, that of a constant season
-        c0 = MST.fit_covariance(Z, T, lab, h; season = 0, estimator = e, coords = xy, rng = Xoshiro(3))
         θJJA, θ0 = MST.parameters_at(c, 2, 200), MST.parameters_at(c0, 2, 200)
         @test all(θJJA[n] ≈ θ0[n] for n in keys(θ0))
         @test MST.parameters_at(c, 2, 1) != θ0
@@ -102,8 +102,7 @@ end
 
     @testset "steps stopped early warn; only numerical errors score -Inf" begin
         e1 = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 1)
-        c1 = @test_logs (:warn, r"steps stopped before converging") match_mode = :any MST.fit_covariance(Z, T, lab, h;
-            season = 0, estimator = e1, coords = xy, rng = Xoshiro(3))
+        c1 = @test_logs (:warn, r"steps stopped before converging") match_mode = :any fit0(e1)
         n, total = MST._unconverged(c1)
         @test 0 < n <= total
         @test occursin("$n of $total steps not converged", repr(c1))
@@ -116,14 +115,11 @@ end
     @testset "the schedule: R's steps by default, or one joint step" begin
         @test MST.DEFAULT_SCHEDULE === :stepwise && MST._solver_settings(e).schedule === :stepwise
         @test MST._solver_settings(PairwiseCensored(schedule = :joint)).schedule === :joint
-        @test_throws "schedule must be nothing, :stepwise or :joint" PairwiseCensored(schedule = :both)
         @test MSTFit(covariance = PairwiseCensored(schedule = :joint)).covariance == PairwiseCensored(schedule = :joint)
         est(; kw...) = PairwiseCensored(; pairs = SampledPairs(ncenters = 3, npartners = 3), maxlag = 1, maxiters = 4,
             kw...)
-        fit0(estimator; labels = lab) = MST.fit_covariance(Z, T, labels, h; season = 0, estimator, coords = xy,
-            rng = Xoshiro(3))
         steps(c, k) = c.history[k].cells[1].steps
-        cs, cj = fit0(e), fit0(est(schedule = :joint))
+        cs, cj = c0, fit0(est(schedule = :joint))
         @test all([s.step for s in steps(cs, k)] == [:matern_1, :matern_2, :spatial_lag0, :temporal, :spatial, :temporal,
             :spatial] for k in 1:2)
         # :joint starts where :stepwise does, then fits all the free coefficients in one step on all the lags

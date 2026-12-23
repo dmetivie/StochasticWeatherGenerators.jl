@@ -31,8 +31,6 @@ struct OtherStructure <: B.AbstractStructure end
                 OccurrenceFit(dependence = PairwiseRank())),
             "Occurrence copula" => () -> Occurrence(dependence = MultisiteGaussian()),
             "clip is not a Real" => () -> Temperature(clip = "zero"),
-            "Seasons" => () -> Temperature(season = B.Seasons(A = 1:6, B = 7:12)),
-            "Seasons in Regimes" => () -> Regimes(season = B.Seasons(A = 1:6, B = 7:12)),
             "Monthly for a Variable" => () -> Temperature(season = Monthly()),
             "logdensities!" => () -> B.logdensities!(nothing, Rain(), nothing, nothing),
             "marginal of a Variable" => () -> B._marginal(B.FittedBlock(Temperature(), (;), nothing, 0, 0), 1, 1, 1),
@@ -48,45 +46,31 @@ struct OtherStructure <: B.AbstractStructure end
     end
 
     @testset "argument checks" begin
-        @test_throws ArgumentError MultisiteGaussian(by = :week)
-        @test_throws ArgumentError MultisiteGaussian(by = (:a, :b))
-        @test_throws ArgumentError MultisiteGaussian(structure = :exponential)
+        # `:last` is the last regime, so it needs groups by regime
+        for bad in ((by = :week,), (by = (:a, :b),), (structure = :exponential,), (by = :month, independent = :last),
+                    (by = :pooled, independent = :last))
+            @test_throws ArgumentError MultisiteGaussian(; bad...)
+        end
         # the estimators check their options
         hmm = SPSM.SmoothARPeriodicHMM(2, 3, 366; memory = 1, season = (A = 1, B = 1))
-        for f in (() -> BaumWelch(starts = 0), () -> BaumWelch(init = 2), () -> BaumWelch(init = hmm, starts = 2),
-                  () -> BaumWelch(tol = 0.0), () -> BaumWelch(robust = 1), () -> SpatialEM(init = hmm),
-                  () -> SpatialEM(pair_fraction = 0.0), () -> SpatialEM(pair_fraction = 1.5), () -> SpatialEM(maxiter = -1),
-                  () -> OccurrenceFit(from = :file), () -> OccurrenceFit(counting = :week), () -> OccurrenceFit(dependence = :mm),
-                  () -> MixtureEM(maxiter = 0), () -> MaximumLikelihood(init = "x"), () -> MaximumLikelihood(init = (κ = "1",)),
-                  () -> Shrink(-0.1), () -> Shrink(Inf), () -> MaximumLikelihood(shrinkage = 0.5),
-                  () -> Shrink(0.0; extra = 1.0), () -> Shrink(0.0; extra = (ξ = -1.0,)), () -> MaximumLikelihood(guard = 0.5),
-                  () -> TailGuard(ξmax = 0.0), () -> TailGuard(p = 1.0), () -> TailGuard(qmax = -1.0),
-                  () -> MaximumLikelihood(tolerance_scale = :max), () -> MaximumLikelihood(pooled_maxiters = 0),
-                  () -> TwoStage(decode = 1), () -> Regimes(K = 2:4), () -> Regimes(K = 1))
+        for f in (() -> SpatialEM(init = hmm), () -> MaximumLikelihood(guard = 0.5), () -> TailGuard(ξmax = 0.0),
+                  () -> TailGuard(p = 1.0), () -> TailGuard(qmax = -1.0), () -> TwoStage(decode = 1))
             @test_throws ArgumentError f()
         end
-        @test SpatialEM(maxiter = 0).maxiter == 0 && SpatialEM(pair_fraction = 1).pair_fraction === 1.0
-        @test MaximumLikelihood(init = [1, 2]).init == [1.0, 2.0] && Shrink(0.0; extra = (ξ = 1,)).extra === (ξ = 1.0,)
         for bad in (0, -1, 1.5, true, "x", (1, 0), (2.5,), :first)
             @test_throws ArgumentError MultisiteGaussian(independent = bad)
         end
         @test MultisiteGaussian(independent = [3, 1, 3]).independent == (1, 3)
         @test MultisiteGaussian(independent = ()).independent == ()
         @test MultisiteGaussian(independent = :last).independent === :last
-        # `:last` is the last regime, so it needs groups by regime; `independent` names groups that exist
-        for by in (:month, :pooled)
-            @test_throws ArgumentError MultisiteGaussian(by = by, independent = :last)
-        end
-        @test_throws ArgumentError Temperature(dependence = MultisiteGaussian(by = :month, independent = :last))
+        # `independent` names groups that exist
         I2 = Matrix(1.0I, 2, 2)
         @test_throws ArgumentError B.GaussianDependenceParams(:pooled, [I2], (2,))
         @test_throws ArgumentError B.GaussianDependenceParams(:regime, [I2, I2], (3,))
         @test B.GaussianDependenceParams(:regime, [I2, I2], (1, 2)).independent == (1, 2)
-        @test_throws ArgumentError MomentMatching(nsim = 1)
-        @test_throws ArgumentError MomentMatching(bracket = (0.5, -0.5))
-        @test_throws ArgumentError MomentMatching(bracket = (-2.0, 0.5))
-        @test_throws ArgumentError MomentMatching(maxiter = 0)
-        @test_throws ArgumentError MomentMatching(tol = 0.0)
+        for bad in ((nsim = 1,), (bracket = (0.5, -0.5),), (bracket = (-2.0, 0.5),), (maxiter = 0,), (tol = 0.0,))
+            @test_throws ArgumentError MomentMatching(; bad...)
+        end
         @test MomentMatching(bracket = (-1, 1)).bracket === (-1.0, 1.0)
         @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(), :unknown, 1, 2, 3)
     end

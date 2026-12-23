@@ -70,12 +70,8 @@
         @test_throws ArgumentError WeatherData([1, 2, 3])
     end
 
-    @testset "duplicate stations: time conflicts" begin
-        @test_throws "duplicate (date, station) rows" WeatherData((DATE = t.DATE, TX = t.TX))
-    end
-
     @testset "values" begin
-        n = length(t.TX)
+        @test_throws "duplicate (date, station) rows" WeatherData((DATE = t.DATE, TX = t.TX))   # no station column
         msg = try
             WeatherData((DATE = [t.DATE; t.DATE[1:5]], STAID = [t.STAID; t.STAID[1:5]], TX = [t.TX; t.TX[1:5]]))
         catch e

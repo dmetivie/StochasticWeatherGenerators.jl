@@ -60,7 +60,6 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         for s in specs
             @test plain_roundtrip(s) == s
         end
-        @test plain_roundtrip(LogitLeastSquares()) == LogitLeastSquares() && plain_roundtrip(MaximumLikelihood()) == MaximumLikelihood()
         # a solver is not saved: the placeholder names it, and it is saved again as it was
         s = MaximumLikelihood(solver = NelderMead(), adtype = B.ADTypes.NoAutoDiff())
         r = plain_roundtrip(s)
@@ -88,6 +87,9 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
     g = SWGC.fit(spec, wd, alg; seed = 1, solver = LBFGS(), verbose = false)
     days = Date(2007, 1, 1):Day(1):Date(2007, 4, 30)
     mixfit = TwoStage(RR = (occurrence = OccurrenceFit(from = :data), amount = MixtureEM(maxiter = 20, tol = 1e-3, robust = true)))
+    # a mixture with the Gaussian copula
+    gg = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
+        dependence = MultisiteGaussian(by = :pooled))), wd, mixfit; seed = 1, solver = LBFGS(), verbose = false)
     @testset "a fitted generator round-trips and simulates the same" begin
         io = IOBuffer()
         SWGC.save_generator(io, g)
@@ -147,10 +149,8 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
             @test_throws ArgumentError B.marginal(g, :RR; bad...)
         end
         # a mixture keeps its parameters
-        gm = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2))), wd, mixfit; seed = 1,
-            solver = LBFGS(), verbose = false)
-        @test size(curve(gm, :RR, :α; station = 1)) == (1, T)
-        @test_throws ArgumentError curve(gm, :RR, :κ; station = 1)
+        @test size(curve(gg, :RR, :α; station = 1)) == (1, T)
+        @test_throws ArgumentError curve(gg, :RR, :κ; station = 1)
     end
 
     @testset "the correlation of a dependence in time, and the composite likelihood" begin
@@ -167,8 +167,6 @@ B.simulate_amount_levels!(rng, U, ::_FitCompDep, θ, s) = B.simulate_amount_leve
         err = try SWGC.bic(bg; by = :components) catch e e end
         @test err isa ArgumentError && occursin("composite", err.msg)
         # the Gaussian copula has no lag
-        gg = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
-            dependence = MultisiteGaussian(by = :pooled))), wd, mixfit; seed = 1, solver = LBFGS(), verbose = false)
         @test SWGC.correlation(gg, :RR) == SWGC.correlation(gg, :RR; lag = 0) && size(SWGC.correlation(gg, :RR)) == (3, 3)
         err = try SWGC.correlation(gg, :RR; lag = 1) catch e e end
         @test err isa ArgumentError && occursin("not available", err.msg)

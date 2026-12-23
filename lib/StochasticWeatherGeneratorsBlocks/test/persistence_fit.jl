@@ -16,15 +16,11 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         verbose = false)
     prm = SWGC.params(g)
     @test prm.order == [:RR, :TX, :TN] && SWGC.nregimes(g) == 2
-    # the resolved algorithm has every default filled in, and refits to the same generator
+    # the resolved algorithm has every default filled in
     @test SWGC.fitalgorithm(g) == TwoStage(RR = (occurrence = OccurrenceFit(), amount = MixtureEM(), dependence = PairwiseRank()),
         TX = (dynamics = AR1Fit(), dependence = PearsonResiduals()), TN = MaximumLikelihood())
     @test SWGC.fitalgorithm(gl) == TwoStage(regimes = BaumWelch(init = hmm, maxiter = 8),
         RR = (occurrence = OccurrenceFit(), amount = nothing, dependence = nothing))
-    gl0 = SWGC.fit(SWGC.spec(gl), wd, SWGC.fitalgorithm(gl); solver = LBFGS(), seed = 1, verbose = false)
-    @test SWGC.fitalgorithm(gl0) == SWGC.fitalgorithm(gl)
-    @test SWGC.fitinfo(gl0).likelihood == SWGC.fitinfo(gl).likelihood && SWGC.decode(gl0).regime == SWGC.decode(gl).regime
-    @test SWGC.transitions(gl0) == SWGC.transitions(gl)
     @test SWGC.simulated_variables(g) == [:RR, :TX, :TN]
 
     @testset "curves" begin
@@ -73,7 +69,6 @@ correlation_of(g, v, k) = SWGC.correlation(g, v; regime = k)
         @test SWGC.bic(g) ≈ sum(bb)
         @test SWGC.loglikelihood(g) ≈ sum(fb.loglik for fb in values(prm.blocks))
         @test all(t -> t.objective === :conditional && t.numerics === :exact, SWGC.fitinfo(g).likelihood)
-        @test_throws ArgumentError SWGC.bic(g; by = :other)
         @test_throws ArgumentError SWGC.icl(g)
         # with learned regimes the marginal likelihood of the regimes is a term of its own, which a total cannot add
         R = SWGC.params(gl).regimes

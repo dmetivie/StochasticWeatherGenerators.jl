@@ -25,10 +25,6 @@
         @test NearestSites() != NearestSites(maxdist = 100) && NearestSites() != NearestSites(min_values = 49)
         @test repr(NearestSites()) == "NearestSites()"
         @test repr(NearestSites(min_values = 20, maxdist = 150)) == "NearestSites(min_values = 20, maxdist = 150.0)"
-        for x in (NearestSites(), NearestSites(min_values = 20, dry_fraction = 0.5, maxdist = 150.0))
-            @test Core.eval(ShowEval, Meta.parse(repr(x))) == x
-            @test SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(x)))) == x
-        end
     end
 
     @testset "the pool of Mixture and Spliced" begin

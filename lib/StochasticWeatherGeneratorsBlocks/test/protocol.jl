@@ -36,12 +36,7 @@ struct BareBlock <: B.AbstractBlock end
         @test B.outputs(Rain(), :RR) == (:RR,)
         @test B.memory(Rain()) == 1 && B.memory(Rain(occurrence = Occurrence(memory = 3))) == 3
         @test B.memory(Temperature()) == 1 && B.memory(Difference(:TX)) == 0
-        @test B.inputs(Difference(:TX)) == (:TX => :innovations,)
         @test B.derived_quantities(Rain()) == (:occurrence, :pdry)
-        @test B.default_estimator(Rain()) == (occurrence = OccurrenceFit(), amount = MixtureEM(), dependence = PairwiseRank())
-        @test B.default_estimator(Rain(amount = nothing, dependence = nothing)).amount === nothing
-        @test B.default_estimator(Temperature()) == (dynamics = AR1Fit(), dependence = PearsonResiduals())
-        @test B.default_estimator(Difference(:TX)) == MaximumLikelihood()
     end
 
     @testset "FitContext" begin
@@ -98,7 +93,6 @@ struct BareBlock <: B.AbstractBlock end
         @test keys(B._bases(2, (:μ, :ρ, :σ), 366)) == (:μ, :ρ, :σ)
         @test keys(B._bases((σ = 1, μ = 2, ρ = 1), (:μ, :ρ, :σ), 366)) == (:μ, :ρ, :σ)
         @test_throws ArgumentError B._bases((μ = 1, ρ = 1), (:μ, :ρ, :σ), 366)
-        @test_throws ArgumentError B._bases(B.Seasons(A = 1:6, B = 7:12), (:μ,), 366)
         @test_throws ArgumentError B._bases(Monthly(), (:μ,), 366)
     end
 

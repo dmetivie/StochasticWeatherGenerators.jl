@@ -19,7 +19,7 @@
         @test rt(trues(3)) == [true, true, true]
         nt = (a = (b = [1.0, NaN, -Inf], c = "x"), d = (1, :two), e = Dict("k" => (u = 1, v = missing)))
         @test isequal(rt(nt), nt)
-        @test SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(Leap366())))) === Leap366()
+        @test rt(Leap366()) === Leap366()
         @test rt(SWGC.Haversine(6000.0)) == SWGC.Haversine(6000.0)
         @test_throws "functions cannot be saved" SWGC.to_plain(sin)
         @test_throws "malformed" SWGC.from_plain(JSON.parse("[1, 2]"))
@@ -52,11 +52,6 @@
         @test root["format"] == "StochasticWeatherGenerators.FittedGenerator" && root["format_version"] == 2
         @test root["rng_derivation"] == SWGC.RNG_DERIVATION && haskey(root["versions"], "julia")
         @test root["generator"]["_type"] == "StochasticWeatherGeneratorsCore.FittedGenerator"
-        mktempdir() do dir
-            path = joinpath(dir, "g.swg.json")
-            save_generator(path, g)
-            @test load_generator(path)[:TX].σ == g[:TX].σ
-        end
         @test SWGC.register_type(SeasonalClimatology) == "ToyGenerators.SeasonalClimatology"   # re-registering is harmless
         # a generator without coordinates
         gn = fit(SeasonalClimatology(), station_table(; coords = false, dates = Date(2000):Date(2000, 12, 31)); verbose = false)

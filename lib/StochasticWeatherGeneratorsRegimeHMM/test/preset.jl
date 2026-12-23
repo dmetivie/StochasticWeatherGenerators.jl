@@ -42,29 +42,17 @@ B.dependence_objective(::FakeField) = :composite
     end
 
     @testset "construction errors" begin
-        # a K range with another regime source, or K and regimes together
-        @test_throws ArgumentError RegimeHMM(K = 2:3, regimes = NoRegimes())
-        @test_throws ArgumentError RegimeHMM(K = 3, regimes = Regimes(K = 3))
+        # K and regimes together (a K range among them), bad K, wrong types, unknown keywords, bad `others`
+        for kw in ((K = 2:3, regimes = NoRegimes()), (K = 3, regimes = Regimes(K = 3)), (K = 0,), (K = 2.5,), (K = 3:2,),
+                   (K = 1:3,), (regimes = 4,), (regimes = Rain(),), (estimation = TwoStage(),), (RR = Normal,), (TX = 3,),
+                   (foo = 1,), (kinds = (WIND = "positive",),), (kinds = [:positive],), (others = :drop,))
+            @test_throws ArgumentError RegimeHMM(; kw...)
+        end
         err = try RegimeHMM(K = 2, regimes = NoRegimes()) catch e e end
         @test occursin("not both", sprint(showerror, err))
         # K = 1 is the absence of regimes
         err = try RegimeHMM(K = 1) catch e e end
         @test err isa ArgumentError && occursin("NoRegimes", err.msg)
-        @test_throws ArgumentError RegimeHMM(K = 0)
-        @test_throws ArgumentError RegimeHMM(K = 2.5)
-        @test_throws ArgumentError RegimeHMM(K = 3:2)
-        @test_throws ArgumentError RegimeHMM(K = 1:3)
-        # wrong types
-        @test_throws ArgumentError RegimeHMM(regimes = 4)
-        @test_throws ArgumentError RegimeHMM(regimes = Rain())
-        @test_throws ArgumentError RegimeHMM(estimation = TwoStage())
-        @test_throws ArgumentError RegimeHMM(RR = Normal)
-        @test_throws ArgumentError RegimeHMM(TX = 3)
-        @test_throws ArgumentError RegimeHMM(foo = 1)
-        @test_throws ArgumentError RegimeHMM(kinds = (WIND = "positive",))
-        @test_throws ArgumentError RegimeHMM(kinds = [:positive])
-        # others
-        @test_throws ArgumentError RegimeHMM(others = :drop)
         err = try RegimeHMM(others = :ignore) catch e e end
         @test err isa ArgumentError && occursin("declare one", err.msg)
         @test_throws ArgumentError RegimeHMM(RegimeHMM(RR = Rain()); others = :ignore, RR = 3)
@@ -104,7 +92,6 @@ B.dependence_objective(::FakeField) = :composite
 
         @test RegimeHMM(base; others = :ignore).others === :ignore
         @test RegimeHMM(base; kinds = (V = :continuous,)).kinds == (V = :continuous,)
-        @test_throws ArgumentError RegimeHMM(base; preset = :modern)
         @test RegimeHMM(RegimeHMM(); K = 3) == RegimeHMM(K = 3)
         @test_throws ArgumentError RegimeHMM(RegimeHMM(); others = :ignore)
         @test RegimeHMM(RegimeHMM(); others = :ignore, RR = Rain()) == RegimeHMM(RR = Rain(), others = :ignore)
@@ -177,11 +164,10 @@ B.dependence_objective(::FakeField) = :composite
     end
 
     @testset "Difference needs exactly one temperature" begin
-        # TN without TX is a temperature
-        r = SWGC.resolve(RegimeHMM(regimes = NoRegimes()), toy_data(:RR, :TN))
-        @test r.blocks.TN == Temperature()
-        r = SWGC.resolve(RegimeHMM(regimes = NoRegimes()), toy_data(:TN))
-        @test r.blocks.TN == Temperature()
+        # TN without TX is a temperature, whatever the other variables
+        for vars in ((:RR, :TN), (:TN,), (:TN, :QQ))
+            @test SWGC.resolve(RegimeHMM(regimes = NoRegimes()), toy_data(vars...)).blocks.TN == Temperature()
+        end
         # TN with TX is the difference to it, in any column order
         r = SWGC.resolve(RegimeHMM(regimes = NoRegimes()), toy_data(:TN, :TX))
         @test keys(r.blocks) == (:TN, :TX)
@@ -192,9 +178,6 @@ B.dependence_objective(::FakeField) = :composite
         # two temperatures: TN is not the difference to either
         r = SWGC.resolve(RegimeHMM(regimes = NoRegimes(), kinds = (T2 = :temperature,)), toy_data(:TX, :TN, :T2; kinds = (T2 = :temperature,)))
         @test r.blocks.TN == Temperature() && r.blocks.T2 == Temperature()
-        # no temperature
-        r = SWGC.resolve(RegimeHMM(regimes = NoRegimes()), toy_data(:TN, :QQ))
-        @test r.blocks.TN == Temperature()
         # a declared Difference is kept
         r = SWGC.resolve(RegimeHMM(TN = Difference(:TX, Gamma; season = 2), regimes = NoRegimes()), toy_data(:TX, :TN))
         @test r.blocks.TN == Difference(:TX; season = 2)
@@ -320,8 +303,6 @@ B.dependence_objective(::FakeField) = :composite
 
     @testset "equality" begin
         a = RegimeHMM(K = 3, RR = Rain())
-        @test a == RegimeHMM(K = 3, RR = Rain())
-        @test hash(a) == hash(RegimeHMM(K = 3, RR = Rain()))
         for b in (RegimeHMM(K = 4, RR = Rain()), RegimeHMM(K = 3, RR = Rain(amount = nothing)), RegimeHMM(K = 3),
             RegimeHMM(K = 3, RR = Rain(), kinds = (W = :positive,)), RegimeHMM(K = 3, RR = Rain(), others = :ignore),
             RegimeHMM(K = 3, RR = Rain(), TX = Temperature()), RegimeHMM(regimes = NoRegimes(), RR = Rain()))
@@ -338,9 +319,7 @@ B.dependence_objective(::FakeField) = :composite
         for a in specs
             tree = SWGC.to_plain(a)
             @test tree["_type"] == "StochasticWeatherGeneratorsRegimeHMM.RegimeHMM"
-            @test SWGC.from_plain(tree) == a
-            text = JSON.json(tree)
-            @test SWGC.from_plain(JSON.parse(text)) == a
+            @test SWGC.from_plain(JSON.parse(JSON.json(tree))) == a
         end
         # the frozen regimes of an external HMM are written with the spec
         dts = collect(Date(2001, 1, 1):Day(1):Date(2001, 1, 10))

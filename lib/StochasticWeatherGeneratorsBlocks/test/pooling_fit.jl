@@ -33,8 +33,8 @@ end
         em = (maxiter = 300, tol = 2e-4, robust = true)
         mem = MixtureEM(; em...)
         m0, mp = Mixture(Exponential, 2), Mixture(Exponential, 2; pool = NearestSites())
-        f0, ll0, n0, dof0 = fit_amounts(m0, pd, mem)
-        fp, llp, np, dofp = fit_amounts(mp, pd, mem)
+        f0, ll0, n0, dof0, npool0 = fit_amounts(m0, pd, mem)
+        fp, llp, np, dofp, npoolp = fit_amounts(mp, pd, mem)
         # the other cells are fitted as without pooling, bit for bit
         @test all(B._coef(fp[s, k]) == B._coef(f0[s, k]) for s in 1:3, k in 1:2 if (s, k) != (1, 2))
         # the dry cell is fitted on its values and those of station 2 on the days of regime 2, at their period indices
@@ -51,7 +51,7 @@ end
         strict = fit_amounts(Mixture(Exponential, 2; pool = NearestSites(min_values = 3)), pd, mem)
         @test all(B._coef(strict[1][j]) == B._coef(f0[j]) for j in eachindex(f0)) && strict[2:4] == (ll0, n0, dof0)
         # the number of stations each (regime, station) cell was fitted on: the dry cell reads 2, without pooling nothing
-        @test fit_amounts(mp, pd, mem)[5] == [1 1 1; 2 1 1] && fit_amounts(m0, pd, mem)[5] === nothing && strict[5] == ones(Int, 2, 3)
+        @test npoolp == [1 1 1; 2 1 1] && npool0 === nothing && strict[5] == ones(Int, 2, 3)
     end
 
     @testset "Mixture: a dry cell is stable with pooling" begin
@@ -73,8 +73,8 @@ end
         tail = Seasonal(Gamma; season = 0)
         s0 = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)
         sp = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites())
-        p0, ll0, n0, dof0 = fit_amounts(s0, pd)
-        pp, llp, np, dofp = fit_amounts(sp, pd)
+        p0, ll0, n0, dof0, npool0 = fit_amounts(s0, pd)
+        pp, llp, np, dofp, npoolp = fit_amounts(sp, pd)
         others = [(k, s) for k in 1:2, s in 1:3 if (k, s) != (2, 1)]
         @test all(pp.weight[k, s, :] == p0.weight[k, s, :] && pp.tailcoef[k, s, :] == p0.tailcoef[k, s, :]
                   for (k, s) in others)
@@ -99,7 +99,7 @@ end
         r0, _, _, _, n0far = @test_logs (:warn, r"regime 2 has 0 wet day") fit_amounts(far, pd0)
         @test r0.fallback == [(2, 1)] && r0.tailcoef == @test_logs((:warn,), fit_amounts(s0, pd0))[1].tailcoef
         # the stations each cell was fitted on: a fallback cell reads its own station only
-        @test fit_amounts(sp, pd)[5] == [1 1 1; 2 1 1] && fit_amounts(s0, pd)[5] === nothing && n0far == ones(Int, 2, 3)
+        @test npoolp == [1 1 1; 2 1 1] && npool0 === nothing && n0far == ones(Int, 2, 3)
         # a station with no wet day is refused without a pool, and fitted from its neighbours with one, as a Mixture is
         RRz = copy(pd.RR)
         RRz[1, :] .= 0

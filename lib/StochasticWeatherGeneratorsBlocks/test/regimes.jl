@@ -13,19 +13,14 @@
         @test B._emission_blocks(ProductGenerator(Regimes(); RR = Rain(), TX = Temperature())) == [:RR]
         @test isempty(B._emission_blocks(ProductGenerator(Regimes(); TX = Temperature())))
 
-        @test_throws ArgumentError Regimes(K = 1)
-        @test_throws ArgumentError Regimes(K = 2.5)
-        @test_throws ArgumentError Regimes(K = true)
-        @test_throws ArgumentError Regimes(K = [2, 3])
+        for bad in ((K = 1,), (K = 2.5,), (K = true,), (K = [2, 3],), (season = -1,), (season = 1.5,), (order_by = :wet,),
+                    (ref_station = 0,), (ref_station = 1.0,))
+            @test_throws ArgumentError Regimes(; bad...)
+        end
         for range in (2:6, 1:3, 3:2)
             err = try Regimes(K = range) catch e e end
             @test err isa ArgumentError && occursin("compare several K by fitting each one", err.msg)
         end
-        @test_throws ArgumentError Regimes(season = -1)
-        @test_throws ArgumentError Regimes(season = 1.5)
-        @test_throws ArgumentError Regimes(order_by = :wet)
-        @test_throws ArgumentError Regimes(ref_station = 0)
-        @test_throws ArgumentError Regimes(ref_station = 1.0)
         # the fit settings are the estimator's
         @test_throws MethodError Regimes(em = (maxiter = 10,))
     end
@@ -37,11 +32,9 @@
         @test BaumWelch(maxiter = 10).maxiter == 10 && BaumWelch(maxiter = 10).tol == 1e-3
         @test BaumWelch(additional_loss = identity).additional_loss === identity
         @test BaumWelch(init = hmm).init === hmm
-        @test_throws ArgumentError BaumWelch(init = :foo)
-        @test_throws ArgumentError BaumWelch(init = nothing)
-        @test_throws ArgumentError BaumWelch(maxiter = 0)
-        @test_throws ArgumentError BaumWelch(tol = -1.0)
-        @test_throws ArgumentError BaumWelch(robust = 1)
+        for bad in ((init = :foo,), (init = nothing,), (maxiter = 0,), (tol = -1.0,), (tol = 0.0,), (robust = 1,))
+            @test_throws ArgumentError BaumWelch(; bad...)
+        end
         # the random starts of the HMM with independent stations
         @test BaumWelch(starts = 5).starts == 5 && BaumWelch(starts = Int8(2)).starts === 2
         for bad in (0, -1, 2.5, true, "5", nothing)
@@ -96,22 +89,16 @@
         @test Regimes(hmm, (DATE = dts, z = z); stations = [10, 20, 30]).stations == ["10", "20", "30"]
         @test B._nregimes(NoRegimes()) == 1 && B._nregimes(Regimes()) == 4
 
-        @test_throws ArgumentError Regimes(hmm, (DATE = dts, z = z[1:9]))
-        @test_throws ArgumentError Regimes(hmm, (DATE = dts[[1:4; 6:10]], z = z[1:9]))   # a gap
-        @test_throws ArgumentError Regimes(hmm, (DATE = reverse(dts), z = z))
-        @test_throws ArgumentError Regimes(hmm, (DATE = dts, z = fill(3, 10)))           # K = 2
-        @test_throws ArgumentError Regimes(hmm, (DATE = dts, z = fill(0, 10)))
-        @test_throws ArgumentError Regimes(hmm, (DATE = dts, z = Float64.(z)))
-        @test_throws ArgumentError Regimes(hmm, (DATE = Date[], z = Int[]))
-        @test_throws ArgumentError Regimes(hmm, (DATE = dts, foo = z))
-        @test_throws ArgumentError Regimes(hmm, (day = dts, z = z))
-        @test_throws ArgumentError Regimes(hmm, (DATE = dts, z = z, regime = z))
-        @test_throws ArgumentError Regimes(hmm, 1)
+        for path in ((DATE = dts, z = z[1:9]), (DATE = reverse(dts), z = z), (DATE = dts, z = fill(0, 10)),
+                     (DATE = dts, z = Float64.(z)), (DATE = Date[], z = Int[]), (DATE = dts, foo = z), (day = dts, z = z),
+                     (DATE = dts, z = z, regime = z), 1)
+            @test_throws ArgumentError Regimes(hmm, path)
+        end
         @test_throws ArgumentError Regimes(:hmm, (DATE = dts, z = z))
         err = try Regimes(hmm, (DATE = dts[[1:4; 6:10]], z = z[1:9])); nothing catch e; e end
-        @test occursin("consecutive", err.msg) && occursin("2001-01-04", err.msg)
+        @test err isa ArgumentError && occursin("consecutive", err.msg) && occursin("2001-01-04", err.msg)
         err = try Regimes(hmm, (DATE = dts, z = fill(3, 10))); nothing catch e; e end
-        @test occursin("1:2", err.msg)
+        @test err isa ArgumentError && occursin("1:2", err.msg)
     end
 
     @testset "Regimes(g) freezes a fitted generator" begin
@@ -242,7 +229,6 @@ end
         err = try B._resolve_regimes(src, SpatialEM()) catch e e end
         @test err isa ArgumentError && occursin("BaumWelch", err.msg)
         @test B._resolve_regimes(src, nothing) == BaumWelch() && B._resolve_regimes(NoRegimes(), nothing) === nothing
-        @test_throws ArgumentError B._resolve_regimes(NoRegimes(), BaumWelch())
     end
 
     @testset "random starts: the best of several independent fits" begin

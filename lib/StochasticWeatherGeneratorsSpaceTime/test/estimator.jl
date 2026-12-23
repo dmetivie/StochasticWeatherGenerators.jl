@@ -105,7 +105,6 @@ end
             @test eval(Meta.parse(repr(s))) == s
         end
         @test allunique(specs)
-        @test repr(PairwiseCensored()) == "PairwiseCensored()"
         @test repr(PairwiseCensored(pairs = SampledPairs(ncenters = 4), given = :none)) ==
               "PairwiseCensored(pairs = SampledPairs(ncenters = 4), given = :none)"
         @test repr(PairwiseCensored(start = (c = 300.0,))) == "PairwiseCensored(start = (c = 300.0,))"

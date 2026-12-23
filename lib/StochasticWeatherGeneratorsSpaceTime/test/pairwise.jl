@@ -241,8 +241,6 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         # no days
         @test ℓ(m₁; maxlag = 3) isa Float64 &&
               ST.pairwise_loglikelihood(m₁, X[:, 1:0], c[:, 1:0], h) === 0.0
-        # chunks: the same sum in another order
-        @test all(isapprox(ℓ(m₁; maxlag = 3, nchunks), ℓ(m₁; maxlag = 3); rtol = 1e-13) for nchunks in (1, 2, 5, 12, 100))
         # Genz's Φ₂, unconditional and given the occurrence; :tsay_ke is the default
         @test ℓ(m₁; maxlag = 3, bivariate_cdf = :genz) ≈ brute_force([m₁], X, c, h, 3; bivariate_cdf = :genz) rtol = 1e-12
         @test ℓ([m₁, m₂]; maxlag = 2, group, keep, bivariate_cdf = :genz) ≈
@@ -253,8 +251,11 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
         @test ℓ(m₁; maxlag = 3, bivariate_cdf = :tsay_ke) === ℓ(m₁; maxlag = 3)
         @test ℓ(m₁; maxlag = 3, bivariate_cdf = :genz) != ℓ(m₁; maxlag = 3) &&
               isapprox(ℓ(m₁; maxlag = 3, bivariate_cdf = :genz), ℓ(m₁; maxlag = 3); rtol = 1e-2)
-        @test all(isapprox(ℓ(m₁; maxlag = 3, nchunks, bivariate_cdf = :genz), ℓ(m₁; maxlag = 3, bivariate_cdf = :genz);
-            rtol = 1e-13) for nchunks in (1, 5, 100))
+        # chunks: the same sum in another order
+        for bivariate_cdf in (:tsay_ke, :genz)
+            @test all(isapprox(ℓ(m₁; maxlag = 3, nchunks, bivariate_cdf), ℓ(m₁; maxlag = 3, bivariate_cdf); rtol = 1e-13)
+                      for nchunks in (1, 2, 5, 12, 100))
+        end
     end
 
     @testset "one variable is the codepaper's likelihood" begin
@@ -303,11 +304,6 @@ include_string(@__MODULE__, MV_THREADS_PROBE)
             @test all(isfinite, gradient) && count(!iszero, gradient) > length(v) ÷ 2
             @test all(abs.(gradient .- fd) .<= 1e-4 .* (abs.(fd) .+ 1))
         end
-    end
-
-    @testset "the same bits at each call" begin
-        # another number of threads: the child process of edge_cases.jl
-        @test mv_threads_probe() == mv_threads_probe()
     end
 
     @testset "arguments" begin

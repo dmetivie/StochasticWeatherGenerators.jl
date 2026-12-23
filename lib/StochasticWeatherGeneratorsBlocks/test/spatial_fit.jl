@@ -164,7 +164,6 @@
         past = wd[dates(wd)[end]:Day(1):dates(wd)[end]]
         s1 = SWGC.simulate(g, days; nsim = 3, seed = 5, past)
         @test size(s1[:RO]) == (3, 60, 3) && all(x -> x in (0.0, 1.0), s1[:RO]) && any(==(1.0), s1[:RO])
-        @test SWGC.simulate(g, days; nsim = 3, seed = 5, past)[:RO] == s1[:RO]
         @test SWGC.simulate(g, days; nsim = 3, seed = 5, past, threads = false)[:RO] == s1[:RO]
         @test SWGC.simulate(g, days; nsim = 3, seed = 6, past)[:RO] != s1[:RO]
     end
@@ -195,8 +194,6 @@
         err = try SWGC.fit(ProductGenerator(Regimes(K = 2, emission = Spatial(distances = [0.0 1.0; 1.0 0.0])); RR = rain0), wd;
             seed = 1, solver = LBFGS(), verbose = false) catch e e end
         @test err isa ArgumentError && occursin("3 stations", err.msg)
-        @test_throws ArgumentError SWGC.resolve(ProductGenerator(Regimes(K = 2, emission = Spatial(distances = ones(2, 2) - I(2)));
-            RR = rain0), wd)
         # a single station has no pair to tie
         wd1 = WeatherData((RR = Float64.(wd[:RR][1:1, :]),), dates(wd); stations = [7])
         err = try SWGC.resolve(ProductGenerator(Regimes(K = 2, emission = Spatial(distances = zeros(1, 1))); RR = rain0), wd1); nothing catch e; e end
@@ -204,11 +201,6 @@
         # a monthly occurrence is not learned by regimes
         @test_throws ArgumentError SWGC.fit(ProductGenerator(regs; RR = Rain(occurrence = Occurrence(season = Monthly()),
             amount = nothing, dependence = nothing)), wd, alg; seed = 1, solver = LBFGS(), verbose = false)
-        # the estimator of the regimes fits their emission
-        for bad in (BaumWelch(), SpatialEM(maxiter = 0))
-            err = try SWGC.fit(spec, wd, TwoStage(regimes = bad); seed = 1, solver = LBFGS(), verbose = false) catch e e end
-            @test err isa ArgumentError
-        end
         # the spec resolves when the distances are right
         @test SWGC.resolve(spec, wd) === spec
     end

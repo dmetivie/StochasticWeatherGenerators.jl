@@ -172,11 +172,13 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         site = MST.fit_margin(Parametric(Normal), Y, MST.labels(nothing, dts); season = 1, solver = LBFGS()).body
         θ0 = [coefs(site, s, 1) for s in 1:2]
         @test all(MST._site_coefficients(Normal, Blocks.season_basis(1), Y[s, :], t, s, LBFGS()) ≈ θ0[s] for s in 1:2)
+        λs = (0.0, 10.0, 1e3, 1e7)
+        fits = Dict(λ => fit(Parametric(Normal), λ) for λ in λs)
         # no shrinkage is the fit without it, bit for bit
-        @test fit(Parametric(Normal), 0.0).dists == MST.fit_margin(Parametric(Normal), Y, lab; season = 1, solver = LBFGS()).body.dists
+        @test fits[0.0].dists == MST.fit_margin(Parametric(Normal), Y, lab; season = 1, solver = LBFGS()).body.dists
         # the labels move toward their site as the shrinkage grows, and reach it
         gap(P, s) = maximum(norm(coefs(P, s, k) - θ0[s]) for k in 1:2)
-        gaps = [gap(fit(Parametric(Normal), λ), s) for λ in (0.0, 10.0, 1e3, 1e7), s in 1:2]
+        gaps = [gap(fits[λ], s) for λ in λs, s in 1:2]
         @test all(issorted(gaps[:, s]; rev = true) for s in 1:2)
         @test minimum(gaps[1, :]) > 3 && maximum(gaps[end, :]) < 1e-3
         # the labels keep their own laws under a mild shrinkage
@@ -185,7 +187,7 @@ period_indices(dts) = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
         # MSTFit(shrinkage) reaches the margin it names, and only that one
         two = MSTWeatherGen(variables = (A = Parametric(Normal; season = 1), B = Parametric(Normal; season = 1)))
         fm = MST.fit_margins(two, (A = Y, B = Y), lab; solver = LBFGS(), shrinkage = (B = Shrink(1e7),))
-        @test fm.A.body.dists == fit(Parametric(Normal)).dists && fm.B.body.dists == fit(Parametric(Normal), 1e7).dists
+        @test fm.A.body.dists == fits[0.0].dists && fm.B.body.dists == fits[1e7].dists
     end
 
     @testset "the atom p₀" begin

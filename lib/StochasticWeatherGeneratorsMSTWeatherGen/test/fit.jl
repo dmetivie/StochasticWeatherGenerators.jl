@@ -59,7 +59,7 @@ const FAST = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3),
         g = SWGC.fit(model, data, MSTFit(covariance = FAST); seed = 1, verbose = false)
         fits[season] = g
         @test SWGC.fitinfo(g).likelihood.covariance.objective === :composite && isfinite(SWGC.loglikelihood(g)) && SWGC.dof(g) > 0
-        @test SWGC.fitalgorithm(g) == MSTFit(covariance = FAST) && SWGC.default_algorithm(model) == MSTFit()
+        @test SWGC.fitalgorithm(g) == MSTFit(covariance = FAST)
         @test_throws ArgumentError SWGC.bic(g)
         @test SWGC.nregimes(g) == 2 && size(SWGC.transitions(g)) == (2, 2, 366)
         @test all(sum(SWGC.transitions(g); dims = 2) .≈ 1)

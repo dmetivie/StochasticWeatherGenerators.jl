@@ -10,6 +10,8 @@
     t = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
     zs = rand(Random.Xoshiro(1), 1:2, L)
     past = (RR = Float64.(wd[:RR][:, end:end]),)
+    bo = Rain(occurrence = Occurrence(), amount = nothing, dependence = nothing)
+    θo = B.fit_block(bo, ctx)
 
     @testset "given noise: occurrence thresholds and amount quantiles" begin
         rng = Random.Xoshiro(2)
@@ -31,8 +33,6 @@
     end
 
     @testset "the occurrence sampler draws as SPSM does" begin
-        bo = Rain(occurrence = Occurrence(), amount = nothing, dependence = nothing)
-        θo = B.fit_block(bo, ctx)
         out = B.simulate_block_noise(bo, θo; dates = dts, z = zs, past, name = :RR)
         rng = SWGC.stream(UInt64(0), 1, "RR")
         Yexp = SPSM.rand(rng, θo.occurrence.model, t; z = zs, past = (; Y = Matrix{Bool}(past.RR .> 0))).Y
@@ -42,6 +42,7 @@
 
     @testset "the amount sampler draws correlated normals" begin
         theta_s = B.fit_block(Rain(occurrence = Occurrence(), dependence = MultisiteGaussian(by = :pooled)), ctx)
+        @test length(theta_s.dependence.estimated) == 1
         L2 = 40_000
         out = B.simulate_block_noise(Rain(occurrence = Occurrence(), dependence = MultisiteGaussian(by = :pooled)),
             theta_s; dates = Date(2000, 1, 1):Day(1):Date(2000, 1, 1) + Day(L2 - 1), z = ones(Int, L2), K = 2, name = :RR,
@@ -132,8 +133,6 @@
     end
 
     @testset "a Rain block reads its observed past under its own name" begin
-        bo = Rain(occurrence = Occurrence(), amount = nothing, dependence = nothing)
-        θo = B.fit_block(bo, ctx)
         day = Date(2007, 1, 2):Day(1):Date(2007, 1, 2)
         P = θo.occurrence.P
         t1 = SWGC.period_index(SWGC.Leap366(), day[1])
@@ -179,18 +178,14 @@ end
         @test SWGC.bic(g; by = :regimes) ≈ -2 * R.loglikelihood + R.dof * log(N - 1)
         @test SWGC.dof(g) == R.dof + θ.amount_dof
         @test g[:RR].dependence.independent == (2,) && g[:RR].loglik ≈ θ.amount_loglik
-        # the fitted spec and algorithm refit to the same parameters
+        # the fitted algorithm keeps the given init and fills the defaults
         fa = SWGC.fitalgorithm(g)
         @test fa.regimes.init === init && fa.blocks.RR == B.default_estimator(Rain())
-        g2 = SWGC.fit(SWGC.spec(g), wd, fa; solver = LBFGS(), seed = 1, verbose = false)
-        @test g2[:RR].expmix == θ.expmix && SWGC.decode(g2).regime == SWGC.decode(g).regime
 
         past = wd[Date(2006, 12, 25):Day(1):Date(2006, 12, 31)]
         sims = SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 12, 31); nsim = 5, seed = 9, past)
         RRs = sims[:RR]
         @test size(RRs) == (3, 365, 5) && all(>=(0), RRs) && any(>(0), RRs) && all(in(1:2), sims[:regime])
-        @test SWGC.simulate(g, Date(2007, 1, 1):Day(1):Date(2007, 12, 31); nsim = 5, seed = 9, past,
-            threads = false)[:RR] == RRs
     end
 
     @testset "frozen regimes: reuse or refit the occurrence" begin

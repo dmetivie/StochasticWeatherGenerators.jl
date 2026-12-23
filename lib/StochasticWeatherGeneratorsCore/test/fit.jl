@@ -60,14 +60,14 @@
         @test_throws "penalized fit of a" bic(gp; by = :components)
         @test occursin("loglikelihood a: -10.0 (marginal, penalized)", sprint(show, MIME"text/plain"(), gp))
         gc = fit(CompositeToy(), t; window = w, verbose = false)
-        @test_throws "CLIC is not implemented" bic(gc)
-        @test_throws "CLIC is not implemented" aic(gc)
+        for f in (bic, aic)
+            @test_throws "CLIC is not implemented" f(gc)
+        end
         @test loglikelihood(gc) == ll                                   # reported, not usable for AIC/BIC
         gm = fit(MissingTolerantToy(), t; verbose = false)
-        @test_throws "do not report a log-likelihood" bic(gm)
-        @test_throws "do not report a log-likelihood" loglikelihood(gm)
-        @test_throws "do not report a log-likelihood" dof(gm)
-        @test_throws "do not report a log-likelihood" nobs(gm; by = :components)
+        for f in (bic, loglikelihood, dof, x -> nobs(x; by = :components))
+            @test_throws "do not report a log-likelihood" f(gm)
+        end
         @test_throws "`icl` is not available for SeasonalClimatology" icl(g)
         # the terms check what they hold
         @test_throws "objective must be one of" SWGC.LikelihoodTerm(0, 1, 1; objective = :plugin)

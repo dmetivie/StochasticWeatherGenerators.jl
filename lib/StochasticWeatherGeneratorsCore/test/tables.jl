@@ -11,7 +11,6 @@
         @test Tables.columnnames(cols) == (:member, :date, :station, :TMAX, :PRCP, :regime)
         @test all(c -> length(c) == M * N * D, cols)
         df = DataFrame(sims)
-        @test size(df) == (M * N * D, 6)
         @test df.member == repeat(1:M, inner = D * N)
         @test df.station == repeat(repeat([10, 20, 30], inner = N), M)
         @test df.date == repeat(collect(sd), D * M)

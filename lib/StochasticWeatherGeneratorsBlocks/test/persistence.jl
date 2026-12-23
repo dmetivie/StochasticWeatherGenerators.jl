@@ -2,11 +2,8 @@ struct MyFamilyForTest end
 
 @testset "persistence of specs" begin
     plain_roundtrip(x) = SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(x))))
-    helpers = if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :DifferencePenalty) && isdefined(SPSM, :CurvePenalty)
-        [SPSM.RidgePenalty(1.0), SPSM.DifferencePenalty(2.0; order = 3, cyclic = false), SPSM.CurvePenalty(10.0; order = 2)]
-    else
-        []
-    end
+    helpers = [SPSM.RidgePenalty(1.0), SPSM.DifferencePenalty(2.0; order = 3, cyclic = false),
+        SPSM.CurvePenalty(10.0; order = 2)]
 
     @testset "spec round trip" begin
         for s in spec_examples()
@@ -26,11 +23,9 @@ struct MyFamilyForTest end
             end
         end
         @test B._encode_loss(nothing) === nothing
-        if !isempty(helpers)
-            @test B._encode_loss(helpers[1]) == (additional_loss = "RidgePenalty", λ = 1.0)
-            @test B._encode_loss(helpers[2]) == (additional_loss = "DifferencePenalty", λ = 2.0, order = 3, cyclic = false)
-            @test B._encode_loss(helpers[3]) == (additional_loss = "CurvePenalty", λ = 10.0, order = 2)
-        end
+        @test B._encode_loss(helpers[1]) == (additional_loss = "RidgePenalty", λ = 1.0)
+        @test B._encode_loss(helpers[2]) == (additional_loss = "DifferencePenalty", λ = 2.0, order = 3, cyclic = false)
+        @test B._encode_loss(helpers[3]) == (additional_loss = "CurvePenalty", λ = 10.0, order = 2)
     end
 
     @testset "a user additional_loss function cannot be saved" begin

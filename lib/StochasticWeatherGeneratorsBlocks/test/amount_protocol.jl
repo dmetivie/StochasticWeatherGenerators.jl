@@ -63,11 +63,10 @@ end
         @test r.dependence isa _FlatDep
         @test_throws ArgumentError Rain(dependence = _NoDep())
         @test_throws ArgumentError Rain(dependence = LogitLeastSquares())
-        @test_throws ArgumentError B._resolve_estimator(Rain(), (dependence = PearsonResiduals(),), "RR")
         # a user dependence without a default estimator is fitted with `nothing`
         @test B._resolve_estimator(r, nothing, "RR").dependence === nothing
         # the objective and the capabilities of the block come from its dependence
-        @test B.likelihood_objective(Rain()) === :conditional && B.likelihood_objective(r) === :conditional
+        @test B.likelihood_objective(r) === :conditional
         @test SWGC.capabilities(Rain()) == (;)
         @test B.likelihood_objective(Rain(dependence = _CompDep())) === :composite
         @test SWGC.capabilities(Rain(dependence = _CompDep())) == (sequential_only = true,)
@@ -113,14 +112,18 @@ end
         @test all(isnan, Ud) && rand(rd) == rand(Random.Xoshiro(2))
     end
 
+    fd = fixture_data()
+    wd, z = fd.wd, fd.z
+    # the fit of a memory-2 Rain block whose dependence needs the dry probabilities, kept for the simulation
+    θpdry2 = nothing
+
     @testset "a Rain block hands the dry probabilities to its dependence" begin
-        fd = fixture_data()
-        wd, z = fd.wd, fd.z
         N = length(z)
         for M in (1, 2)
             b = Rain(occurrence = Occurrence(memory = M), dependence = _PdryDep())
             ctx = B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS())
             θ = B.fit_block(b, ctx)
+            M == 2 && (θpdry2 = θ)
             a = θ.dependence.data
             @test a isa B.AmountFitData && a.days == (M+1):N && a.K == 2 && a.T == 366 && a.amount === b.amount
             @test a.RR == Matrix{Float64}(wd[:RR]) && a.wet == (a.RR .> 0) && a.z == z && a.n2t == ctx.n2t
@@ -159,10 +162,8 @@ end
     end
 
     @testset "the simulation computes the dry probabilities and gives them to its dependence" begin
-        fd = fixture_data()
-        wd, z = fd.wd, fd.z
         b = Rain(occurrence = Occurrence(memory = 2), dependence = _PdryDep())
-        θ = B.fit_block(b, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()))
+        θ = θpdry2
         dts = Date(2007, 1, 1):Day(1):Date(2007, 3, 31)
         L = length(dts)
         t = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
@@ -193,8 +194,6 @@ end
     end
 
     @testset "a Bool occurrence is the occurrence" begin
-        fd = fixture_data()
-        wd, z = fd.wd, fd.z
         b = Rain(dependence = MultisiteGaussian(independent = :last))
         θ = B.fit_block(b, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()))
         dts = Date(2007, 1, 2):Day(1):Date(2007, 2, 20)
@@ -235,7 +234,6 @@ end
     end
 
     @testset "resolve asks the dependence to check the data" begin
-        wd = fixture_data().wd
         err = try SWGC.resolve(ProductGenerator(; RR = Rain(dependence = _CheckDep())), wd) catch e e end
         @test err isa ArgumentError && occursin("_CheckDep refuses", err.msg)
         # a dependence without a check accepts the data

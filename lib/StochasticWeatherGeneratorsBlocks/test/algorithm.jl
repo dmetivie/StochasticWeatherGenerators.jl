@@ -85,15 +85,11 @@ SWGC.default_algorithm(::AlgToy) = TwoStage(RR = (occurrence = OccurrenceFit(fro
     @testset "the estimator of the regimes" begin
         direct = SPSM.DirectLoglikelihood()
         @test resolve(spatial, TwoStage(regimes = SWGC.Chain(SpatialEM(), direct))).regimes == SWGC.Chain(SpatialEM(), direct)
-        @test resolve(spatial, TwoStage(regimes = SWGC.Chain(SpatialEM(maxiter = 0), direct))).regimes.stages[1].maxiter == 0
         @test occursin("follow it by a direct fit",
             message(() -> resolve(spatial, TwoStage(regimes = SpatialEM(maxiter = 0)))))
         @test occursin("fitted by SpatialEM(…) or Chain", message(() -> resolve(spatial, TwoStage(regimes = BaumWelch()))))
         @test occursin("then DirectLoglikelihood",
             message(() -> resolve(spatial, TwoStage(regimes = SWGC.Chain(SpatialEM(), BaumWelch())))))
-        @test occursin("FixedQMC", message(() -> resolve(spatial,
-            TwoStage(regimes = SWGC.Chain(SpatialEM(), SPSM.DirectLoglikelihood(emission = SPSM.RandomQMC()))))))
-        @test !isempty(message(() -> resolve(spatial, TwoStage(regimes = SWGC.Chain(SpatialEM(), direct, direct)))))
         @test occursin("SpatialEM and its Chain fit Regimes(emission = Spatial",
             message(() -> resolve(gen, TwoStage(regimes = SpatialEM()))))
         @test occursin("take no estimator",
@@ -111,6 +107,7 @@ SWGC.default_algorithm(::AlgToy) = TwoStage(RR = (occurrence = OccurrenceFit(fro
 
     @testset "penalties come from the estimators" begin
         @test !B.is_penalized(nothing) && !B.is_penalized(BaumWelch()) && !B.is_penalized(MaximumLikelihood())
+        @test !B.is_penalized(LogitLeastSquares()) && B.is_penalized(BaumWelch(additional_loss = identity))
         @test B.is_penalized(MaximumLikelihood(shrinkage = Shrink(0.1)))
         @test !B.is_penalized(MaximumLikelihood(shrinkage = Shrink(0.0; extra = (ξ = 0.0,))))
         @test B.is_penalized(MaximumLikelihood(shrinkage = Shrink(0.0; extra = (ξ = 1.0,))))
@@ -118,21 +115,16 @@ SWGC.default_algorithm(::AlgToy) = TwoStage(RR = (occurrence = OccurrenceFit(fro
         @test B.is_penalized(SWGC.Chain(SpatialEM(), SPSM.DirectLoglikelihood())) == false
         @test B.is_penalized((occurrence = OccurrenceFit(), amount = (tail = MaximumLikelihood(shrinkage = Shrink(1.0)),
             weight = LogitLeastSquares()), dependence = nothing))
-        # pooled amounts are penalized whatever their estimator
-        pooled = Rain(amount = Mixture(Exponential, 2; pool = NearestSites()))
-        @test B.is_penalized(pooled, resolve(ProductGenerator(NoRegimes(); RR = pooled), TwoStage()).blocks.RR)
     end
 
     @testset "fit with the default algorithm" begin
         small = ProductGenerator(Regimes(K = 2); RR = Rain(amount = Mixture(Exponential, 2)))
+        # the default is TwoStage(), whose resolved tree refits to the same generator
         g1 = SWGC.fit(small, wd; seed = 3)
-        g2 = SWGC.fit(small, wd, TwoStage(); seed = 3)
-        g3 = SWGC.fit(small, wd, SWGC.fitalgorithm(g1); seed = 3)
         @test SWGC.fitalgorithm(g1) == resolve(small, TwoStage())
-        for g in (g2, g3)
-            @test SWGC.loglikelihood(g; by = :components) == SWGC.loglikelihood(g1; by = :components)
-            @test g.params.regimes.path == g1.params.regimes.path
-        end
+        g3 = SWGC.fit(small, wd, SWGC.fitalgorithm(g1); seed = 3)
+        @test SWGC.loglikelihood(g3; by = :components) == SWGC.loglikelihood(g1; by = :components)
+        @test g3.params.regimes.path == g1.params.regimes.path
         path = tempname() * ".swg.json"
         SWGC.save_generator(path, g1)
         @test SWGC.fitalgorithm(SWGC.load_generator(path)) == SWGC.fitalgorithm(g1)

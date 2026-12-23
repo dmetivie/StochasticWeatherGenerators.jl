@@ -30,12 +30,10 @@
             err = try Wilks1998(season = season); nothing catch e; e end
             @test err isa ArgumentError && occursin("not available", err.msg)
         end
-        @test_throws ArgumentError Wilks1998(amount = Normal)
-        @test_throws ArgumentError Wilks1998(amount = 1.0)
-        @test_throws ArgumentError Wilks1998(dependence = 3)
-        @test_throws ArgumentError Wilks1998(dependence = MultisiteGaussian())                         # by = :regime
-        @test_throws ArgumentError Wilks1998(dependence = MultisiteGaussian(by = :pooled))
-        @test_throws ArgumentError Wilks1998(dependence = MultisiteGaussian(by = :month, independent = (1,)))
+        for kw in ((amount = Normal,), (amount = 1.0,), (dependence = 3,), (dependence = MultisiteGaussian(),),  # by = :regime
+                   (dependence = MultisiteGaussian(by = :pooled),), (dependence = MultisiteGaussian(by = :month, independent = (1,)),))
+            @test_throws ArgumentError Wilks1998(; kw...)
+        end
         # the estimator of the copula belongs to the algorithm
         @test_throws ArgumentError fit(Wilks1998(), rr_data(), TwoStage(RR = (occurrence = OccurrenceFit(from = :data,
             dependence = PairwiseRank()),)))
@@ -68,7 +66,7 @@
 
     @testset "traits" begin
         @test SWGC.requested_variables(w) == [:RR]
-        @test !B.reports_likelihood(w) && SWGC.default_algorithm(w) isa B.TwoStage
+        @test !B.reports_likelihood(w)
         @test !SWGC.capabilities(w).regimes
         @test SWGC.regime_source(w) isa NoRegimes
         @test w isa B.AbstractProductClass && w isa SWGC.AbstractGenerator

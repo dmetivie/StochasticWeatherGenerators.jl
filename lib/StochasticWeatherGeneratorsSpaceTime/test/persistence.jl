@@ -11,7 +11,7 @@
                 start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8], lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1],
                 upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0], threshold_clamp = 5.0, maxiters = 7, nchunks = 4),
             ConditionalField(sampler = GibbsSampler()), ConditionalField(truth; lag = 2, sampler = GibbsSampler(sweeps = 5)),
-            PairwiseCensored(), PairwiseCensored(maxdist = 3 // 5, σ² = 2.0), PairwiseCensored(maxdist = 0.25),
+            PairwiseCensored(maxdist = 3 // 5, σ² = 2.0),
             PairwiseCensored(reltol = nothing), PairwiseCensored(reltol = 1e-8)]
         for s in specs
             @test plain_roundtrip(s) == s

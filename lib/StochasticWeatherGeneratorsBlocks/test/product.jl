@@ -16,18 +16,16 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test ProductGenerator().regimes isa NoRegimes && isempty(ProductGenerator().blocks)
         @test B.with_regimes(p, Regimes(K = 3)) == ProductGenerator(Regimes(K = 3); RR = Rain(), TX = Temperature())
         @test_throws ArgumentError ProductGenerator(1; RR = Rain())
-        @test_throws ArgumentError ProductGenerator(; RR = 1)
-        @test_throws ArgumentError ProductGenerator(; RR = Rain, TX = Temperature())
-        @test_throws ArgumentError ProductGenerator(; estimation = TwoStage(), RR = Rain())
+        for bad in ((RR = 1,), (RR = Rain, TX = Temperature()), (estimation = TwoStage(), RR = Rain()))
+            @test_throws ArgumentError ProductGenerator(; bad...)
+        end
         @test SWGC.default_algorithm(p) == TwoStage() && TwoStage() isa SWGC.AbstractFitAlgorithm
 
         @test SWGC.capabilities(p) == (regimes = true,)
         @test SWGC.capabilities(ProductGenerator(; RR = Rain())) == (regimes = false,)
         @test SWGC.regime_source(p) == Regimes(K = 2) && SWGC.regime_source(ProductGenerator()) isa NoRegimes
         @test SWGC.requested_variables(ProductGenerator(; TN = Difference(:TX), RR = Rain())) == [:TN, :RR, :TX]
-        @test B.likelihood_objective(Rain()) === :conditional && B.likelihood_objective(BareBlock()) === :conditional
-        @test B.reports_likelihood(p) && !B.is_penalized(Rain(), B.default_estimator(Rain())) &&
-              !B.is_penalized(BareBlock(), nothing)
+        @test B.reports_likelihood(p)
     end
 
     @testset "dependency order" begin
@@ -54,8 +52,6 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test_throws ArgumentError resolve(ProductGenerator())
         # a Rain without amounts outputs :RO, which is not a data variable
         @test resolve(ProductGenerator(; RR = Rain(amount = nothing))) isa ProductGenerator
-        # the same block name cannot appear twice by construction; both outputs of a block are listed once
-        @test B.outputs(Rain(amount = nothing), :RR) == (:RO,)
     end
 
     @testset "regimes need rain" begin
@@ -90,9 +86,6 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
     end
 
     @testset "the occurrence copula at resolve" begin
-        err = try Regimes(K = 2:3); nothing catch e; e end
-        @test err isa ArgumentError && occursin("fitting each one", err.msg)
-
         mm = MultisiteGaussian(by = :month)
         wgen_rain = Rain(occurrence = Occurrence(season = Monthly(), dependence = mm), amount = nothing, dependence = nothing)
         @test resolve(ProductGenerator(NoRegimes(); RR = wgen_rain)) isa ProductGenerator
@@ -150,13 +143,7 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         end
         @test SWGC.loglikelihood(g) == -20.0 && SWGC.bic(g; by = :TX) ≈ 20.0 + 2 * log(100)
 
-        # a shrinkage, a harmonic shrinkage or a pooled tail is a penalty too
-        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(0.5)))
-        @test B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(0.0; extra = (α = 1.0,))))
-        @test !B.is_penalized(MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(0.0; extra = (α = 0.0,))))
-        @test !B.is_penalized(MaximumLikelihood()) && !B.is_penalized(LogitLeastSquares())
-        @test B.is_penalized(BaumWelch(additional_loss = identity)) && !B.is_penalized(BaumWelch())
-        @test B.is_penalized(SpatialEM(init = BaumWelch(additional_loss = identity)))
+        # a pooled tail is a penalty too
         tail = Seasonal(EGPD)
         nm = MaximumLikelihood(solver = NelderMead())
         penalized(r, weight = MaximumLikelihood()) =

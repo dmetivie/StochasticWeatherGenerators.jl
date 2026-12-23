@@ -57,8 +57,9 @@
     end
 
     @testset "members and nsim" begin
-        @test_throws "positive integer" simulate(g, sd; nsim = 0)
-        @test_throws "positive integer" simulate(g, sd; nsim = true)
+        for bad in (0, true)
+            @test_throws "positive integer" simulate(g, sd; nsim = bad)
+        end
         @test_throws "within 1:nsim = 1:3" simulate(g, sd; nsim = 3, members = 2:4)
         @test_throws "duplicates" simulate(g, sd; members = [1, 1])
         @test_throws "numbered from 1" simulate(g, sd; members = 0:2)
@@ -131,7 +132,6 @@
             @test_throws "`given.TX` has missing or non-finite values" simulate(gk, sd; past = last5, given = (regime = z, TX = txbad))
         end
         @test_throws "names TX twice" simulate(gk, sd; past = last5, given = (regime = z, TX = tx, TMAX = tx))
-        @test_throws "`burnin` cannot be combined" simulate(gk, sd; past = last5, given = (regime = z,), burnin = 3)
         # a class without regimes may condition on a variable alone
         @test simulate(g, sd; seed = 1, past = last5, given = (TX = tx,))[:TX][:, :, 1] == tx
         @test_throws "this simulation has no regimes" simulate(g, sd; seed = 1)[:regime]
@@ -140,8 +140,9 @@
     @testset "class errors" begin
         @test_throws "BrokenToy left NaN in TX for member 1" simulate(fit(BrokenToy(:nan), data), sd; seed = 1)
         gt = fit(BrokenToy(:throw), data)
-        @test_throws DomainError simulate(gt, sd; nsim = 8, seed = 1)
-        @test_throws DomainError simulate(gt, sd; nsim = 8, seed = 1, threads = false)
+        for threads in (true, false)
+            @test_throws DomainError simulate(gt, sd; nsim = 8, seed = 1, threads)
+        end
         @test simulate(gt, sd; members = [1, 2, 4], seed = 1)[:TX] == zeros(3, N, 3)
         @test_throws "BrokenToy does not implement `simulate_member!" simulate(fit(BrokenToy(:nosim), data), sd)
     end
