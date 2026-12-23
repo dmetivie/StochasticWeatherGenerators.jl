@@ -226,7 +226,7 @@ Binary matrix version of the rain event at the `D` stations, and the rainfall ma
 
 RR = stack([df.RR for df in groupby(obs_window, :STAID)]; dims=1) # D × N, in mm
 
-Y = RR .> 0 # D × N, wet or dry
+Y = RR .> 0; # D × N, wet or dry
 
 md"""
 ### Map of stations
@@ -260,18 +260,19 @@ md"""
 
 #!nb # !!! note
 #!nb #     Before inferring the HMM parameters with the EM (Baum-Welch) algorithm, we do a first naive inference that will be used as initial condition for the EM.
-#!nb #     `fit` does it for you: this is the default `init = SliceEM(...)` of `Regimes`.
+#!nb #     `fit` does it for you: this is the default `init = SliceEM(...)` of `BaumWelch`, the estimator of the regimes.
 
 md"""
 The regimes are learned by `Regimes(K = 4)`. First, a random Periodic HMM is fitted slice by slice (day by day, see the paper), which gives a good starting point for the full (seasonal) Baum Welch EM algorithm.
 The reference station `ref_station` is used to sort the hidden states obtained via the slice initialization. The default is `j=1` $\to$ `STAID=32` $\to$ `BOURGES` because it is a central station for France.
 Then the hidden states are sorted from the wettest, `k = 1`, to the driest, `k = K` (`order_by = :wetness`).
-The defaults of `Regimes` are those of the paper, and you can change each of them, for instance the stopping rule of the EM `em = (maxiter = 10_000, tol = 1e-3, robust = true)`.
+The defaults of `Regimes` are those of the paper. The model holds only the law; how it is estimated is the algorithm, the third argument of `fit`. The regimes are estimated by `BaumWelch`, whose settings you can change, for instance the stopping rule of the EM with `TwoStage(regimes = BaumWelch(maxiter = 10_000, tol = 1e-3, robust = true))`.
 """
 
 md"""
 The rest of the model is the rain block `Rain`: the occurrence of rain at each station (a smooth Bernoulli chain of memory `local_order = 1` and degree `𝐃𝐞𝐠`, given the hidden state), the rainfall amount (a mixture of two exponentials) and the Gaussian copula between the stations.
-By default, the driest regime `K` has independent stations since there are few wet days in common. Here, as in the paper, we estimate a correlation matrix for each of the regimes with the `copula` keyword.
+By default, the driest regime `K` has independent stations since there are few wet days in common. Here, as in the paper, we estimate a correlation matrix for each of the regimes with the `dependence` keyword.
+The correlations are estimated from the ranks of the joint wet days by `PairwiseRank()`, given in the algorithm `TwoStage` under the name of the block (it is the default of a `Rain` block, written here to show where the estimators go).
 """
 
 #!nb # !!! tip
@@ -279,13 +280,15 @@ By default, the driest regime `K` has independent stations since there are few w
 
 model = RegimeHMM(K=K,
     RR=Rain(occurrence=Occurrence(memory=local_order, season=𝐃𝐞𝐠),
-        copula=MultisiteGaussian(by=:regime, estimator=PairwiseRank())))
+        dependence=MultisiteGaussian(by=:regime)))
+
+alg = TwoStage(RR=(dependence=PairwiseRank(),))
 
 md"""
-`fit` takes the data first, as the solvers of the SciML ecosystem, and the `window` of days. `seed` makes the random initialization reproducible. It prints an info line for each stage.
+`fit` takes the model, the data and the algorithm, and the `window` of days. `seed` makes the random initialization reproducible. It prints an info line for each stage.
 """
 
-@time "Fit SHMM (Slice + Baum Welch) and rain" swg = fit(model, obs; window=window, seed=1)
+@time "Fit SHMM (Slice + Baum Welch) and rain" swg = fit(model, obs, alg; window=window, seed=1)
 
 md"""
 `fit` returns a `FittedGenerator`. Printing it shows the model that was resolved, as code, and its likelihood.
@@ -393,18 +396,18 @@ md"""
 
 zhat = decode(swg)
 
-ẑ = zhat.regime
+ẑ = zhat.regime;
 
 md"""
 The hidden states of the paper are shipped with the package: `pretrained(:france10_K4_d1_m1)` carries them as `path` (and the dates as `dates`). This is the sequence `z_hat_K_4_d_1_m_1.csv` of the legacy version of this tutorial.
 The sequence just estimated agrees with it on the following fraction of the days (the fit starts from a random initialization, with another stream of random numbers than the legacy fit):
 """
 
+ẑ_per_cat = [findall(ẑ .== k) for k in 1:K]
+
 paper = pretrained(:france10_K4_d1_m1)
 
 paper.dates == zhat.DATE && mean(ẑ .== paper.path)
-
-ẑ_per_cat = [findall(ẑ .== k) for k in 1:K]
 
 CSV.write(joinpath(save_tuto_path, "z_hat_K_$(K)_d_$(𝐃𝐞𝐠)_m_$(local_order).csv"), DataFrame(zhat)); #src
 
@@ -447,9 +450,9 @@ Estimating the regimes takes a while and depends on the random initialization. T
 
 model_frozen = RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1)),
     RR=Rain(occurrence=Occurrence(memory=local_order, season=𝐃𝐞𝐠),
-        copula=MultisiteGaussian(by=:regime, estimator=PairwiseRank())))
+        dependence=MultisiteGaussian(by=:regime)))
 
-@time "Fit rain with the frozen regimes" swg_frozen = fit(model_frozen, obs; window=window, seed=1)
+@time "Fit rain with the frozen regimes" swg_frozen = fit(model_frozen, obs, alg; window=window, seed=1)
 
 md"""
 The occurrences are reused, and their probabilities are those of the paper:
@@ -464,14 +467,18 @@ md"""
 decode(swg_frozen, obs).regime == paper.path
 
 md"""
-The K-selection is automatic too: `RegimeHMM(K = 2:6)` fits each number of hidden states and keeps the one with the lowest BIC of the Stage 1. It takes a while, so it is not run here:
+To choose the number of hidden states, fit the model for each `K` and compare the BIC of the regimes, `bic(g; by = :regimes)` (lower is better), or their ICL, `icl(g)` (larger is better). It takes a while, so it is not run here:
 ```julia
-swg_K = fit(obs, RegimeHMM(K = 2:6, RR = Rain(occurrence = Occurrence(memory = 1, season = 1))); window, seed = 1)
-fitinfo(swg_K).history.selection # K, loglikelihood, dof and BIC of each candidate
+for k in 2:6
+    g = fit(RegimeHMM(K = k, RR = Rain(occurrence = Occurrence(memory = 1, season = 1))), obs; window, seed = 1, verbose = false)
+    println("K = $k: BIC = ", bic(g; by = :regimes), ", ICL = ", icl(g))
+end
 ```
 """
-swg_K = fit(RegimeHMM(K=2:6, RR=Rain(occurrence=Occurrence(memory=1, season=1))), obs; window=window, seed=1) #src
-fitinfo(swg_K).history.selection #src
+for k in 2:6 #src
+    g = fit(RegimeHMM(K=k, RR=Rain(occurrence=Occurrence(memory=1, season=1))), obs; window=window, seed=1, verbose=false) #src
+    println("K = $k: BIC = ", bic(g; by=:regimes), ", ICL = ", icl(g)) #src
+end #src
 
 md"""
 ## Adding Rainfall amounts to the model
@@ -537,24 +544,24 @@ zs = sims[:regime] # N × Nb
 
 rs = sims[:RR] # D × N × Nb, in mm
 
-ys = rs .> 0 # D × N × Nb, dry/wet
+ys = rs .> 0; # D × N × Nb, dry/wet
 
 md"""
-## [WGEN model](@id TutoWGEN)
+## [Wilks (1998) model](@id TutoWGEN)
 
-We will compare to the WGEN model that propose Markov chain of order 4 for rain occurrences (fitted monthly) and laten gaussian model for multisite occurrences (fitted monthly).
+We will compare to the Wilks (1998) model (WGEN) that propose Markov chain of order 4 for rain occurrences (fitted monthly) and laten gaussian model for multisite occurrences (fitted monthly).
 - Wilks, D. S. "Multisite generalization of a daily stochastic precipitation generation model". Journal of Hydrology, (1998). https://doi.org/10.1016/S0022-1694(98)00186-3.
 - Srikanthan, Ratnasingham, et Geoffrey G. S. Pegram. "A nested multisite daily rainfall stochastic generation model". Journal of Hydrology 2009. https://doi.org/10.1016/j.jhydrol.2009.03.025.
 
-`WGEN` is another class of generator: like `RegimeHMM` it is fitted with `fit` on the same data and simulated with `simulate`. Its output is the occurrence `sims[:RO]`, 0.0 or 1.0.
+`Wilks1998` is another class of generator: like `RegimeHMM` it is fitted with `fit` on the same data and simulated with `simulate`. Its output is the occurrence `sims[:RO]`, 0.0 or 1.0.
 It starts from the same `past`. Its memory is 4 days, longer than the one observed day before 1956: the 3 earlier days are drawn at the wet frequency of each station.
 """
 
 wgen_order = 4
 
-@time "Fit WGEN 4" wgen4 = fit(WGEN(order=wgen_order), obs; window=window, seed=1)
+@time "Fit Wilks1998 4" wgen4 = fit(Wilks1998(order=wgen_order), obs; window=window, seed=1)
 
-@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=1234, past=past, eltype=Float32)[:RO] .> 0
+@time "Simulation Y Wilks1998 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=1234, past=past, eltype=Float32)[:RO] .> 0;
 
 md"""
 ## Results
@@ -687,7 +694,7 @@ pall_ROR = let
         len_ror_simuwgen = [pmf_spell(RORswgen[i][idx_seasons[m]] .≤ perc, 1) for i in 1:Nb]
 
         errorlinehist!(ax, len_ror_simuwgen, bins=make_range(reduce(vcat, len_ror_simuwgen)), normalization=:probability, errortype=:percentile, percentiles=QQ,
-            centertype=:median, color=:green, secondaryalpha=0.25, linewidth=2, label="WGEN 4")
+            centertype=:median, color=:green, secondaryalpha=0.25, linewidth=2, label="Wilks1998 4")
 
         errorlinehist!(ax, len_ror_simu, bins=make_range(reduce(vcat, len_ror_simu)), normalization=:probability, errortype=:percentile, percentiles=QQ,
             centertype=:median, color=:grey, secondaryalpha=0.3, linewidth=2, label="SHHMM")

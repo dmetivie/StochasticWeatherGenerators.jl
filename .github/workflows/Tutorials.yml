@@ -1,0 +1,33 @@
+name: Tutorials
+
+# Runs the tutorials once, on demand, and uploads their pages and figures. Commit the files of the artifact in
+# `docs/src/examples` for the documentation to show them.
+on:
+  workflow_dispatch:
+    inputs:
+      tutorials:
+        description: 'Names of the tutorials to run, separated by spaces (empty: all)'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@latest
+        with:
+          version: '1'
+      - name: Install dependencies
+        run: |
+          julia --project=docs/ -e '
+            using Pkg;
+            Pkg.develop(PackageSpec(path=pwd()));
+            Pkg.instantiate()'
+      - name: Run the tutorials
+        run: julia --threads 4 --project=docs/ docs/build_tutorials.jl ${{ github.event.inputs.tutorials }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tutorials
+          path: docs/src/examples

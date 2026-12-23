@@ -202,22 +202,23 @@ save(joinpath(save_tuto_path, "stations.png"), p_stations); #src
 md"""
 ## The model
 
-A generator is described by its specification. Here `RegimeHMM` has the regimes and one rain block `RR`, whose parts are the occurrence (default: a smooth Bernoulli chain of memory one and degree one), the amounts and the dependence of the amounts (`copula`).
+A generator is described by its specification. Here `RegimeHMM` has the regimes and one rain block `RR`, whose parts are the occurrence (default: a smooth Bernoulli chain of memory one and degree one), the amounts and the dependence of the amounts (`dependence`).
+The specification holds only the law. How each part is estimated is the algorithm, `TwoStage(regimes = …, RR = (occurrence = …, amount = …, dependence = …))`, the third argument of `fit`; the parts it does not name get their default estimator.
 """
 
 md"""
 ### The margins
 
-The amount of a wet day is uniform on `[0.1, 1.0]` mm with a seasonal probability $p(t)$ (a logit of degree 2 fitted by maximum likelihood of the daily counts, by Newton's method, as the paper's code does now; the paper fitted it by least squares on the daily proportions, `estimator = LogitLeastSquares()`), and above 1 mm it is `1 + EGPD(κ, σ, ξ)`.
-The three parameters of the EGPD are smooth periodic functions of degree 2 of the day of the year, fitted by Nelder-Mead on the likelihood with a penalty that pulls $\kappa(t)$ towards 1 (`CurveTarget`).
+The amount of a wet day is uniform on `[0.1, 1.0]` mm with a seasonal probability $p(t)$ (a logit of degree 2 fitted by maximum likelihood of the daily counts, by Newton's method, as the paper's code does now; the paper fitted it by least squares on the daily proportions, the estimator `weight = LogitLeastSquares()`), and above 1 mm it is `1 + EGPD(κ, σ, ξ)`.
+The three parameters of the EGPD are smooth periodic functions of degree 2 of the day of the year, fitted by Nelder-Mead on the likelihood with a penalty that pulls $\kappa(t)$ towards 1 (`CurveTarget`): this is the estimator `MaximumLikelihood` of the `tail`.
 A first fit of the station with the regimes pooled (`pooled_maxiters`) starts the fit of each regime and station.
 """
 
-margins = Spliced(Uniform(0.1, 1.0),
-    Seasonal(EGPD; season=2, init=(κ=1.0, σ=5.0, ξ=0.8), solver=NelderMead(),
-        maxiters=FAST ? 2000 : 10_000, pooled_maxiters=FAST ? 1000 : 5_000,
-        additional_loss=CurveTarget(:κ; target=1.0, scale=0.1));
-    at=1.0, weight=SeasonalProbability(season=2))
+margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season=2); at=1.0, weight=SeasonalProbability(season=2))
+
+margins_estimator = (tail=MaximumLikelihood(init=(κ=1.0, σ=5.0, ξ=0.8), solver=NelderMead(),
+    maxiters=FAST ? 2000 : 10_000, pooled_maxiters=FAST ? 1000 : 5_000,
+    additional_loss=CurveTarget(:κ; target=1.0, scale=0.1)),)
 
 md"""
 ### The conditional field
@@ -227,14 +228,15 @@ The latent field has a Gneiting-Matérn covariance in space and time, and each d
 Rounded small amounts have ties, which `ties = :jitter` breaks with a uniform jitter of step `resolution = 0.1` before building the latent field.
 """
 
-field = ConditionalField(GneitingMatern; lag=10, ties=:jitter, resolution=0.1,
-    estimator=PairwiseCensored(maxdist=2 // 3, maxlag=10, maxiters=FAST ? 20 : 100))
+field = ConditionalField(GneitingMatern; lag=10, ties=:jitter, resolution=0.1)
+
+field_estimator = PairwiseCensored(maxdist=2 // 3, maxlag=10, maxiters=FAST ? 20 : 100)
 
 md"""
-The estimator starts from the constants of the paper's code (`PairwiseCensored().start`) with the bounds `lower` and `upper`:
+The estimator starts from the constants of the paper's code (`default_start`), within the bounds `default_bounds` (`(lower, upper)` for each parameter); `PairwiseCensored(start = …, lower = …, upper = …)` changes them:
 """
 
-display((start=PairwiseCensored().start, lower=PairwiseCensored().lower, upper=PairwiseCensored().upper))
+display((start=StochasticWeatherGeneratorsSpaceTime.default_start(GneitingMatern), bounds=StochasticWeatherGeneratorsSpaceTime.default_bounds(GneitingMatern)))
 
 #!nb # !!! note
 #!nb #     The default starting point puts $\alpha = 1$ on its upper bound, as the paper's code does. The bounded optimizer (`Fminbox`) then warns "Initial position cannot be on the boundary of the box" and moves it to the interior. This warning is expected.
@@ -242,29 +244,40 @@ display((start=PairwiseCensored().start, lower=PairwiseCensored().lower, upper=P
 md"""
 ### The regimes
 
-`Regimes(K = 4, starts = 5, emission = Spatial(...))` first fits the independent HMM (the best of `starts = 5` random slice-by-slice starts, each followed by Baum-Welch), then starts the spatial HMM from it with the range $R_k(t) = R_0 = 500$ km and fits it by the modified EM of the paper. The range of each regime is a smooth periodic curve of degree 1.
-The spatial likelihood is estimated by quasi-Monte Carlo with `QMC_m` points, and the range is updated on the pairs closer than `tdist` times the largest distance. The fast run only does one start and `maxiter = 3` spatial EM iterations (5 and 20 in the paper's code).
+`Regimes(K = 4, emission = Spatial(range0 = 500))` is a seasonal HMM whose emission is the spatial Bernoulli model, started with the range $R_k(t) = R_0 = 500$ km. The range of each regime is a smooth periodic curve of degree 1.
+Its estimator `SpatialEM(init = BaumWelch(starts = 5), ...)` first fits the independent HMM (the best of `starts = 5` random slice-by-slice starts, each followed by Baum-Welch), then starts the spatial HMM from it and fits it by the modified EM of the paper.
+The spatial likelihood is estimated by quasi-Monte Carlo with `QMC_m` points, and the range is updated on the pairs closer than `pair_fraction` times the largest distance. The fast run only does one start and `maxiter = 3` spatial EM iterations (5 and 20 in the paper's code).
 """
 
-independent = Regimes(K=K, starts=FAST ? 1 : 5)
+independent = Regimes(K=K)
 
-spatial = Regimes(K=K, starts=FAST ? 1 : 5, emission=Spatial(R0=500, QMC_m=30, tdist=0.3, maxiter=FAST ? 3 : 20, maxiters_R=100))
+independent_estimator = BaumWelch(starts=FAST ? 1 : 5)
+
+spatial = Regimes(K=K, emission=Spatial(range0=500))
+
+spatial_estimator = SpatialEM(init=BaumWelch(starts=FAST ? 1 : 5), QMC_m=30, pair_fraction=0.3, maxiter=FAST ? 3 : 20, maxiters_R=100)
 
 md"""
 ### The 2 × 2 grid
 
-An independent or spatial occurrence, and a Gaussian copula or the conditional field for the amounts, give four models. `g22` is the model of the paper, and `g11` is the default of the package.
+An independent or spatial occurrence, and a Gaussian copula or the conditional field for the amounts, give four models, each with its algorithm. `g22` is the model of the paper, and `g11` is the default of the package.
 """
 
 g11 = RegimeHMM(regimes=independent, RR=Rain()) # independent occurrence, Gaussian copula of the amounts (the default)
 
-g12 = RegimeHMM(regimes=independent, RR=Rain(amount=margins, copula=field)) # independent occurrence, conditional field
+g12 = RegimeHMM(regimes=independent, RR=Rain(amount=margins, dependence=field)) # independent occurrence, conditional field
 
 g21 = RegimeHMM(regimes=spatial, RR=Rain(amount=margins)) # spatial occurrence, Gaussian copula
 
-g22 = RegimeHMM(regimes=spatial, RR=Rain(amount=margins, copula=field)) # the paper model
+g22 = RegimeHMM(regimes=spatial, RR=Rain(amount=margins, dependence=field)) # the paper model
 
 grid_specs = ["g11" => g11, "g12" => g12, "g21" => g21, "g22" => g22]
+
+grid_algs = Dict(
+    "g11" => TwoStage(regimes=independent_estimator),
+    "g12" => TwoStage(regimes=independent_estimator, RR=(amount=margins_estimator, dependence=field_estimator)),
+    "g21" => TwoStage(regimes=spatial_estimator, RR=(amount=margins_estimator,)),
+    "g22" => TwoStage(regimes=spatial_estimator, RR=(amount=margins_estimator, dependence=field_estimator)))
 
 display(DataFrame(model=first.(grid_specs),
     occurrence=["independent", "independent", "spatial", "spatial"],
@@ -278,27 +291,29 @@ A fitted model reports one log-likelihood term per part in `fitinfo(g).likelihoo
 md"""
 ## Fit the paper model
 
-`fit` takes the data first, as the solvers of the SciML ecosystem, and the `window` of days. `seed` makes the fit reproducible whatever the number of threads. The solver of the HMM is the one given to `fit`; the margins and the covariance use the solvers of their own specification.
+`fit` takes the model, the data and the algorithm, and the `window` of days. `seed` makes the fit reproducible whatever the number of threads. The solver of the HMM is the one given to `fit`; the margins and the covariance use the solvers of their own estimators.
 This call replaces the whole `fit_rain_generator` of the paper's code (`fit_real_data.jl`, lines 139-147):
 
 | paper code | here |
 |:---|:---|
-| `fit_occurrences`: slices, independent EM, spatial EM | `Regimes(emission = Spatial(...))` |
+| `fit_occurrences`: slices, independent EM, spatial EM | `Regimes(emission = Spatial(...))`, fitted by `SpatialEM(...)` |
 | `viterbi(hmm, Y, Y_past; n2t)` | the regime path of the fit, `decode(swg)` |
-| `fit_margins(R, z, n2t)`: pooled fit, then one fit per regime and station | `Rain(amount = Spliced(...))` |
+| `fit_margins(R, z, n2t)`: pooled fit, then one fit per regime and station | `Rain(amount = Spliced(...))`, fitted by `MaximumLikelihood(...)` |
 | `dry_probability(hmm, z, Y, Y_past, n2t)` | computed by the `Rain` block (`pdry`) |
-| `fit_latent_covariance(...)` | `Rain(copula = ConditionalField(...))` |
+| `fit_latent_covariance(...)` | `Rain(dependence = ConditionalField(...))`, fitted by `PairwiseCensored(...)` |
 
 The slice fits and the M-steps of the EM warn each time they stop at their iteration cap, which is expected here.
 """
 
-@time "Fit the paper model g22" swg = fit(g22, obs; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=true)
+@time "Fit the paper model g22" swg = fit(g22, obs, grid_algs["g22"]; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=true)
 
 md"""
-Printing the fitted generator shows the model that was resolved, as code:
+Printing the fitted generator shows the model that was resolved, as code, and `fitalgorithm(swg)` the algorithm with every default filled in:
 """
 
 display(swg)
+
+display(fitalgorithm(swg))
 
 md"""
 The Stage-1 information of the regimes is in `fitinfo(swg).history.regimes`. `best_iteration` is the iteration of the spatial EM with the highest quasi-Monte Carlo log-likelihood, and `independent` the fit of the independent HMM that started it:
@@ -390,7 +405,7 @@ md"""
 The law of one cell, at the station `s`, in the regime `k` and on the day `t`, is a `SplicedDistribution` that has the usual `cdf`, `quantile` and `logpdf`:
 """
 
-marginal_example = Blocks.marginal(swg[:RR], j1, 1, 180)
+marginal_example = Blocks.marginal(swg, :RR; station=STAID[j1], regime=1, t=180)
 
 display((p_wet_body=marginal_example.p, median_amount=quantile(marginal_example, 0.5), q99_amount=quantile(marginal_example, 0.99)))
 
@@ -422,10 +437,10 @@ save(joinpath(save_tuto_path, "pit.png"), p_pit); #src
 md"""
 ### The field
 
-The fitted field is `swg[:RR].copula`. Its `structure` is a `GneitingMatern` with the fields `σ² c a α β δ ν` (the variance is fixed to 1), and `loglik` is the composite log-likelihood of the pairs.
+The fitted field is `swg[:RR].dependence`. Its `structure` is a `GneitingMatern` with the fields `σ² c a α β δ ν` (the variance is fixed to 1), and `loglik` is the composite log-likelihood of the pairs.
 """
 
-field_fit = swg[:RR].copula
+field_fit = swg[:RR].dependence
 
 display(field_fit.structure)
 
@@ -650,7 +665,7 @@ grid = Dict{String,Any}("g22" => swg)
 grid_sims = Dict{String,Any}("g22" => rs)
 
 for name in grid_fitted
-    grid[name] = @time "Fit $name" fit(Dict(grid_specs)[name], obs; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=false)
+    grid[name] = @time "Fit $name" fit(Dict(grid_specs)[name], obs, grid_algs[name]; window=window, solver=LBFGS(linesearch=BackTracking()), seed=0, verbose=false)
     grid_sims[name] = @time "Simulations $name" simulate(grid[name], window; nsim=Nb, seed=1)[:RR]
 end
 
@@ -672,11 +687,10 @@ How to read the table, in the fast run:
 - `mse_amount` is the error of the rank correlation of the amounts of the same day. The Gaussian copula has one free correlation matrix per regime, fitted on the amounts, so it is hard to beat on this statistic. The conditional field has the six parameters of a single covariance, which also ties a day to the previous ones.
 - `lag1_sim` is the mean rank correlation of the amount of a station with the one of the next day. A Gaussian copula has no dependence in time: its value comes from the persistence of the regimes and the seasonal margins only. The field adds a dependence in time, and it is closer to the observed value (printed above).
 - `loglikelihood` of `g21` and `g22` is the same since they share the regimes and the margins: the block counts the margins only.
-"""
-md"""
+
 ## Save and load the generator
 
-`save_generator` writes the fitted generator as a JSON file and `load_generator` reads it back, regimes, margins and field included. The solvers are not saved: the loaded generator simulates the same ensemble as `swg`, but fitting its specification again needs the solver to be passed again.
+`save_generator` writes the fitted generator as a JSON file and `load_generator` reads it back, regimes, margins and field included. The algorithm and its solvers are not saved: the loaded generator simulates the same ensemble as `swg`, but fitting its specification again needs the algorithm and the solver to be passed again.
 """
 
 begin
@@ -686,7 +700,7 @@ begin
     one_year = simulate(swg, last(window)-Day(364):last(window); nsim=2, seed=7)[:RR]
     one_year_loaded = simulate(swg_loaded, last(window)-Day(364):last(window); nsim=2, seed=7)[:RR]
     display((curve_equal=curve(swg_loaded, :RR, :κ; station=STAID[1], regime=2) == curve(swg, :RR, :κ; station=STAID[1], regime=2),
-        field_equal=swg_loaded[:RR].copula.structure == swg[:RR].copula.structure,
+        field_equal=swg_loaded[:RR].dependence.structure == swg[:RR].dependence.structure,
         simulation_equal=one_year == one_year_loaded))
 end
 
@@ -694,11 +708,11 @@ md"""
 ## Parametric bootstrap
 
 The simulation study of the paper simulates data from the fitted model and fits the model again on each replicate, to measure the variability of the estimates.
-A simulated member is data for `fit`, and `spec(swg)` is the specification that was fitted:
+A simulated member is data for `fit`, and `spec(swg)` is the specification that was fitted, with the same algorithm:
 ```julia
 replicate = SWGC.member(sims, 1)
-swg_replicate = fit(replicate, spec(swg); solver = LBFGS(linesearch = BackTracking()), seed = 2)
-swg_replicate[:RR].copula.structure
+swg_replicate = fit(spec(swg), replicate, grid_algs["g22"]; solver = LBFGS(linesearch = BackTracking()), seed = 2)
+swg_replicate[:RR].dependence.structure
 ```
 The first day of the replicate is its `past`. This repeats the whole fit (about as long as the first one or longer), so it is not run in the documentation. When the script is run, `SWG_TUTO_BOOTSTRAP=true` runs it.
 """
@@ -706,9 +720,9 @@ The first day of the replicate is its `past`. This repeats the whole fit (about 
 const RUN_BOOTSTRAP = get(ENV, "SWG_TUTO_BOOTSTRAP", "false") == "true" #src
 if RUN_BOOTSTRAP #src
     replicate = SWGC.member(sims, 1) #src
-    swg_replicate = @time "Fit the replicate" fit(spec(swg), replicate; solver=LBFGS(linesearch=BackTracking()), seed=2, verbose=false) #src
-    println("field of the fit:       ", swg[:RR].copula.structure) #src
-    println("field of the replicate: ", swg_replicate[:RR].copula.structure) #src
+    swg_replicate = @time "Fit the replicate" fit(spec(swg), replicate, grid_algs["g22"]; solver=LBFGS(linesearch=BackTracking()), seed=2, verbose=false) #src
+    println("field of the fit:       ", swg[:RR].dependence.structure) #src
+    println("field of the replicate: ", swg_replicate[:RR].dependence.structure) #src
 end #src
 
 md"""

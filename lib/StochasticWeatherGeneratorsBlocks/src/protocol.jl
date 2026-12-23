@@ -6,7 +6,7 @@
 Supertype of the blocks of a [`ProductGenerator`](@ref): the model of one variable given the regimes and its parents.
 
 A block implements [`fit_block`](@ref), [`simulate_block!`](@ref) and [`nparams`](@ref), and optionally
-[`outputs`](@ref), [`inputs`](@ref), [`memory`](@ref), [`scope`](@ref), [`innovations`](@ref),
+[`outputs`](@ref), [`inputs`](@ref), [`memory`](@ref), `scope`, [`innovations`](@ref),
 [`derived_quantities`](@ref), [`likelihood_objective`](@ref), [`is_penalized`](@ref) and `capabilities`.
 
 Experimental: may change in minor releases.

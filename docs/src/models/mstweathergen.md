@@ -24,12 +24,13 @@ model = MSTWeatherGen(
                    FF = Empirical(standardize = 2),
                    TX = Empirical(standardize = 2)),
     transitions = Window(30),          # the paper's window counts
-    estimator   = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1),
     order       = 1)                   # order M of the vector autoregression
-swg  = fit(obs, model; seed = 0)       # obs: DATE, STAID, LAT, LON and the variables
+alg  = MSTFit(covariance = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1))
+swg  = fit(model, obs, alg; seed = 0)  # obs: DATE, STAID, LAT, LON and the variables
 sims = simulate(swg, 1990:2050; nsim = 10, seed = 1)
 ```
 
+The model says what the generator is, and the algorithm [`MSTFit`](@ref) how it is estimated: the estimator of the covariance and the shrinkage of the `Parametric` margins. `fit(model, obs)` takes the default `MSTFit()`, whose covariance estimator is the one above. See [Fitting: models and algorithms](../fitting.md).
 The [tutorial](../examples/tuto_mstweathergen.md) follows the vignette of the R package on its SAFRAN data, and the functions are in the [MSTWeatherGen](../api/mstweathergen.md) API page.
 
 ## The model
@@ -56,7 +57,7 @@ The margin of a variable is its anamorphosis ``Y = \psi(Z)``, the map that turns
 |:---|:---|:---|
 | [`Empirical`](@ref)`()` | the transform of the R package ("truncated ordered quantile normalization"): the plotting positions ``(r - 1/2)/n`` of the mid-ranks, linear between the data, and logistic tails beyond them, fitted by maximum likelihood | one table per (season level, label, site); needs an indicator or constant season |
 | `Empirical(standardize = d)` | the same, after removing a smooth daily mean and standard deviation per site, fitted by a seasonal Normal of degree `d` on all the days | variables that are not censored; replaces the moving averages of the R package |
-| [`Parametric`](@ref)`(F; season, shrinkage)` | a family with a SmoothPeriodicStatsModels `seasonal_family` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, ...), whose parameters are seasonal curves per label and site | any season |
+| [`Parametric`](@ref)`(F; season)` | a family with a SmoothPeriodicStatsModels `seasonal_family` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, ...), whose parameters are seasonal curves per label and site | any season |
 | [`ZeroInflated`](@ref)`(margin; lower = 0.0, season, pool)` | an atom ``p_0`` at `lower`, and `margin` above it | rain, or any variable with an atom at a bound |
 
 Under `ZeroInflated`, the latent value of an observation ``y`` above `lower` is ``\Phi^{-1}\big(p_0 + (1 - p_0) F(y)\big)``, and the field is censored below the threshold ``T = \Phi^{-1}(p_0)`` on a day at `lower`. The probability ``p_0`` is a frequency per (label, season level), or a seasonal Bernoulli law given the labels. Without `ZeroInflated`, a zero is an ordinary value.
@@ -64,7 +65,7 @@ Under `ZeroInflated`, the latent value of an observation ``y`` above `lower` is 
 A censored cell with at least 80 % of its values at `lower` and fewer than 50 above it adds the values above `lower` of its nearest sites, on the days of its label, until it holds 50, as the R package does; ``p_0`` stays the site's own. The cell is a (season level, label, site) of an `Empirical` table, and a (label, site) of a `Parametric` fit, per level when the season of the margin is an indicator; a borrowed value keeps the period index of its day, for the seasonal curves. The field `npooled` of the fitted [`EmpiricalTables`](@ref) or [`ParametricCurves`](@ref) gives the number of sites of each cell.
 This rule is `ZeroInflated(…; pool = NearestSites())`, the default: `NearestSites(; min_values = 50, dry_fraction = 0.8, maxdist = Inf)` sets its two thresholds and the distance of the farthest site a cell may borrow from (in km for LAT and LON), and `pool = nothing` fits each cell on its own values. The amounts of the [rain blocks](rain.md) take the same `pool`.
 
-`Parametric(F; shrinkage = λ)` adds ``\lambda \lVert \theta - \theta_0 \rVert^2`` to the loss of the fit of each (label, site), ``\theta`` its coefficients and ``\theta_0`` those of the fit of the site over all its labels, on its own values, which also starts the fit of each label. A large ``\lambda`` pulls the curves of the labels toward those of the site, which tames the cells with few values; `shrinkage = 0`, the default, is the fit without it. A site with fewer than two values of its own takes ``\theta_0`` from the fit of the values it pools, with a warning. It combines with `pool`, and an `Empirical` margin has no fit to shrink.
+The algorithm `MSTFit(shrinkage = (TX = Shrink(λ),))` adds ``\lambda \lVert \theta - \theta_0 \rVert^2`` to the loss of the fit of each (label, site) of the `Parametric` margin of `TX`, ``\theta`` its coefficients and ``\theta_0`` those of the fit of the site over all its labels, on its own values, which also starts the fit of each label. A large ``\lambda`` pulls the curves of the labels toward those of the site, which tames the cells with few values; a variable that `shrinkage` does not name, the default, is fitted without it. A site with fewer than two values of its own takes ``\theta_0`` from the fit of the values it pools, with a warning. It combines with `pool`, and an `Empirical` margin has no fit to shrink.
 On the SAFRAN data of the vignette with `season = 1`, the rain at or below 0.1 mm set to 0, a zero-inflated `Gamma` still fails at 6 of the 108 cells with this pooling (22 without), five for the driest weather type and one for the next: more than four in five of their pooled wet values are 0.2 mm, the smallest rain above the threshold, so the fit drives the shape of the law to zero, and `fit` names the label and the site. `LogNormal` raises no error, but for the driest weather type its ``\sigma(t)`` leaves ``[0.05, 10]`` in 43 cells (77 without pooling).
 
 ### The latent Gaussian field
@@ -103,7 +104,7 @@ It is the form of the R code, which differs from the printed form of the paper (
 
 ### The censored pairwise likelihood
 
-The covariance of each label is fitted by the composite likelihood of pairs [2011_varin_OverviewCompositeLikelihood](@cite) of the latent values, built from the data through the fitted margins. A pair joins the item ``a`` on the day ``n_1`` and the item ``b`` on the day ``n_2 \ge n_1``, at most `maxlag` days apart; the site pairs are drawn by the pair design of the estimator.
+The covariance of each label is fitted by the composite likelihood of pairs [2011_varin_OverviewCompositeLikelihood](@cite) of the latent values, built from the data through the fitted margins. A pair joins the item ``a`` on the day ``n_1`` and the item ``b`` on the day ``n_2 \ge n_1``, at most `maxlag` days apart; the site pairs are drawn by the pair design of `PairwiseCensored`, the `covariance` estimator of `MSTFit`.
 Write ``z_a, z_b`` for the latent values, ``T_a, T_b`` for their thresholds on their own days, and ``\rho = C_{v_a v_b}(h_{ab}, n_2 - n_1)`` under ``\theta_k(t_{n_2})``, the parameters at the period index of the later day. The term of the pair is its exact bivariate law, unconditional:
 
 ```math
@@ -115,7 +116,7 @@ Write ``z_a, z_b`` for the latent values, ``T_a, T_b`` for their thresholds on t
 \end{cases}
 ```
 
-The composite log-likelihood of the label ``k`` sums the terms of the pairs whose two days have the label ``k``.
+The composite log-likelihood of the label ``k`` sums the terms of the pairs whose two days have the label ``k``. The fit reports their sum as the term `fitinfo(g).likelihood.covariance`, whose objective is `:composite`, so `aic` and `bic` are not defined for it (see [Comparing models](../comparing.md)).
 
 - **The pairs of sites.** [`SampledPairs`](@ref StochasticWeatherGeneratorsSpaceTime.SampledPairs)`(ncenters, npartners)` is the design of the paper (equations 17-18): `ncenters` centres, the sites nearest to the k-means centroids of the coordinates (best of `nstart` starts), each paired with `npartners` sites drawn without replacement with the weight ``1/((h/\text{scale})^2 + 1)``, ``h`` in km. The pairs are drawn once from the fit stream (`seed`). [`AllPairs`](@ref StochasticWeatherGeneratorsSpaceTime.AllPairs)`(maxdist)` takes all the sites at most `maxdist` apart. A pair of sites gives every pair of variables, and a centre gives the pairs of its own variables on the same day.
 - **``\Phi_2``** of the pairs where both values are censored is the option `bivariate_cdf` of [`PairwiseCensored`](@ref StochasticWeatherGeneratorsSpaceTime.PairwiseCensored): `:genz`, the quadrature of [2004_genz_NumericalComputationRectangular](@citet), accurate to about ``10^{-15}``, is the default of MSTWeatherGen; `:tsay_ke`, an approximation, is the default of the conditional rain field.
@@ -264,7 +265,7 @@ The references are to the [R code](https://github.com/Chair-Geolearning/MSTWeath
 - **The label path in simulation**: drawn from the transitions, or imposed with `given = (regime = z,)`; the transitions are only needed to draw new paths.
 - **The changes of cell**: the state of the last ``M`` days is moved by the optimal transport map at each change of label, season level or node, where the paper carries it over; every day then has the law of its cell (see [Changes of cell](#Changes-of-cell)).
 - **The pooling of dry cells** extends to the zero-inflated `Parametric` margins, which the R package does not have: the same rule, on the (label, site) cells of the fit. Its thresholds and a largest distance are options (`pool = NearestSites(…)`), and it can be turned off (`pool = nothing`).
-- **The shrinkage of the `Parametric` fits** toward the fit of their site over all labels (`shrinkage`) is not in the R package.
+- **The shrinkage of the `Parametric` fits** toward the fit of their site over all labels (`MSTFit(shrinkage = …)`) is not in the R package.
 - **`Window(L)`** counts the transitions across the season boundaries, and a (label, season level) cell without days takes the fit of the label over the year, as the margins do.
 - **Smooth transitions** (a season value with a smooth basis) are fitted without a penalty.
 - **The names**: the margin wrapper is `ZeroInflated`, since Distributions exports `Censored`; "anamorphosis" is the word of the docs, not a type.

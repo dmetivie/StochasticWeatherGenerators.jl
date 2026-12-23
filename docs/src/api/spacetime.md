@@ -4,7 +4,7 @@ CurrentModule = StochasticWeatherGeneratorsSpaceTime
 
 # SpaceTime
 
-The dependence of the rain amounts in space and time: a Gneiting-Matérn latent Gaussian field, conditioned on the occurrence, and the pairwise censored likelihood that fits it. It is a `copula` of the [`Rain`](@ref Blocks.Rain) block of [Blocks](blocks.md), through its [amount-dependence protocol](blocks.md#Amount-dependence-protocol). See [The spatial rain model of the paper](../models/rain.md#The-spatial-rain-model-of-the-paper) for the model.
+The dependence of the rain amounts in space and time: a Gneiting-Matérn latent Gaussian field, conditioned on the occurrence, and the pairwise censored likelihood that fits it. It is a `dependence` of the [`Rain`](@ref Blocks.Rain) block of [Blocks](blocks.md), through its [amount-dependence protocol](blocks.md#Amount-dependence-protocol). See [The spatial rain model of the paper](../models/rain.md#The-spatial-rain-model-of-the-paper) for the model.
 
 The package also holds the multivariate Gneiting-Matérn covariance of several variables, the pair designs and the pairwise censored likelihood of a multivariate field, for the classes of models built on them.
 

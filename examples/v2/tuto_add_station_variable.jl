@@ -173,7 +173,7 @@ md"""
 ### Customise the model
 
 The printout above is the entry point to customise the model.
-Each variable has a block: `Rain` (occurrence, amounts and the copula between stations), `Temperature` (a seasonal AR(1)), `Difference` (a variable defined as a parent minus a positive Gamma difference) and `Variable(Normal; clip = 0.0)` for positive variables such as `QQ` and `ETPP`.
+Each variable has a block: `Rain` (occurrence, amounts and the dependence between stations, a Gaussian copula), `Temperature` (a seasonal AR(1)), `Difference` (a variable defined as a parent minus a positive Gamma difference) and `Variable(Normal; clip = 0.0)` for positive variables such as `QQ` and `ETPP`.
 `season` is the degree of the trigonometric expansion of the parameters, and can differ for each parameter (it can be $0$, a constant).
 Here is the model of this tutorial written in full (`independent = :last` gives the driest regime independent stations):
 """
@@ -181,11 +181,21 @@ Here is the model of this tutorial written in full (`independent = :last` gives 
 model = RegimeHMM(
     regimes=Regimes(pretrained(:france10_K4_d1_m1)),
     RR=Rain(occurrence=Occurrence(memory=1), amount=Mixture(Exponential, 2),
-        copula=MultisiteGaussian(by=:regime, estimator=PairwiseRank(), independent=:last)),
+        dependence=MultisiteGaussian(by=:regime, independent=:last)),
     TX=Temperature(season=1),
     TN=Difference(:TX, Gamma; season=1),
     QQ=Variable(Normal; dynamics=AR1(), clip=0.0),
     ETPP=Variable(Normal; dynamics=AR1(), clip=0.0))
+
+md"""
+The model holds only the laws. How each part is estimated is the algorithm, the third argument of `fit`, which names the estimators by block and by part; the parts it does not name get their default. For instance the correlations of the rain amounts are estimated from the ranks of the joint wet days, `PairwiseRank()`, the default, and `fit(model, obs, alg)` with
+"""
+
+alg = TwoStage(RR=(dependence=PairwiseRank(),))
+
+md"""
+is the same fit as `fit(model, obs)`; `fitalgorithm(swg)` shows the algorithm of a fit with every default filled in.
+"""
 
 md"""
 `RegimeHMM(spec(swg); ...)` copies a model and replaces some blocks. Let us ask whether `TX` needs a richer seasonal mean, with a degree $2$ mean, a constant autocorrelation and a degree $1$ standard deviation. The Bayesian information criterion of each block tells (the lower, the better).
@@ -297,7 +307,7 @@ date_range = dates(sims)
 years = unique(year.(date_range))
 N = length(date_range)
 
-data_stations = [DataFrame(df) for df in groupby(obs, :STAID)] # all the observed days, also those outside the window of the fit
+data_stations = [DataFrame(df) for df in groupby(obs, :STAID)]; # all the observed days, also those outside the window of the fit
 
 md"""
 ## Plots
@@ -566,7 +576,7 @@ include("../utilities_stics.jl") #src
 file_for_stics_utilities = joinpath(pkgdir(StochasticWeatherGenerators), "examples", "utilities_stics.jl")
 include(file_for_stics_utilities)
 
-file_yield = joinpath(pkgdir(StochasticWeatherGenerators), "assets", "tuto_2", "results_yield.jld")
+file_yield = joinpath(pkgdir(StochasticWeatherGenerators), "assets", "tuto_2", "results_yield.jld");
 md"""
 ```julia
 stics_path = joinpath(STICS_PATH) # or stics_modulo for Linux
@@ -590,7 +600,7 @@ md"""
     The code above, run on the `sims` of this tutorial, would give new yields. Until then, **the yields below are paired with the legacy weather, not with `sims`**.
 """
 
-res_YIELDs = JLD.load(file_yield)["res_YIELDs"]
+res_YIELDs = JLD.load(file_yield)["res_YIELDs"];
 
 md"""
 !!! note
