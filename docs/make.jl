@@ -42,6 +42,18 @@ for file in readdir(joinpath(dirname(@__DIR__), "examples", "v2"))
     isfile(page) || error("$page is missing: run `julia --project=docs docs/build_tutorials.jl $(splitext(file)[1])`")
 end
 
+# Their figures are kept on the orphan branch `tutorial-figures`, not on this one: the missing ones are taken from it.
+figures = unique(m.captures[1] for f in readdir(examples_md_path) if endswith(f, ".md")
+                 for m in eachmatch(r"!\[[^\]]*\]\(([^)/]+\.png)\)", read(joinpath(examples_md_path, f), String)))
+absent = filter(f -> !isfile(joinpath(examples_md_path, f)), figures)
+if !isempty(absent)
+    root = dirname(@__DIR__)
+    refs = filter(r -> success(pipeline(`git -C $root rev-parse --verify --quiet $r`; stdout = devnull)),
+                  ["tutorial-figures", "origin/tutorial-figures"])
+    isempty(refs) && error("$(length(absent)) figures of the tutorials are missing: run `git fetch origin tutorial-figures`")
+    run(`git -C $root restore --source=$(first(refs)) --worktree -- $(["docs/src/examples/$f" for f in absent])`)
+end
+
 tutorials = [
     "Multisite rainfall (HMM)" => joinpath("examples", "tuto_paper.md"),
     "Multisite rainfall (HMM + gaussian)" => joinpath("examples", "tuto_paper_HMMspatial.md"),
