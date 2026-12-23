@@ -54,10 +54,36 @@ function _likelihood_terms(gen, R, blocks, alg::TwoStage)
     for (name, fb) in pairs(blocks)
         fb.loglik === nothing && continue
         push!(names, name)
-        push!(terms, SWGC.LikelihoodTerm(fb.loglik, fb.dof, fb.nobs; objective = likelihood_objective(fb.spec),
+        objective = alg.decode isa Posterior ? :complete : likelihood_objective(fb.spec)
+        push!(terms, SWGC.LikelihoodTerm(fb.loglik, fb.dof, fb.nobs; objective,
             penalized = is_penalized(fb.spec, alg.blocks[name])))
     end
     return NamedTuple{Tuple(names)}(Tuple(terms))
+end
+
+# the posterior probabilities of the regimes `R` on the days of `data`, from the occurrences of the rain block and the
+# days of `past` before them
+function _regime_posteriors(R::FittedRegimes, rain, data, past::NamedTuple, seed)
+    rain === nothing && throw(ArgumentError("decode = Posterior() needs a Rain block: the regimes follow its occurrence"))
+    name, m = first(rain), R.hmm
+    ids = String[string(s) for s in SWGC.stations(data)]
+    src = R.source
+    hids = src isa FrozenRegimes && src.stations !== nothing ? src.stations : ids
+    rows = Int[(i = findfirst(==(s), ids); i === nothing ?
+                throw(ArgumentError("decode = Posterior(): the data has no station $s of the regimes")) : i) for s in hids]
+    X = data[name]
+    any(ismissing, X) && throw(ArgumentError("decode = Posterior() needs complete days of $name"))
+    M = _hmm_memory(m)
+    key = _rain_pastkey(past, name)
+    P = key === nothing ? nothing : past[key]
+    (P === nothing || size(P, 2) < M) &&
+        throw(ArgumentError("decode = Posterior() needs the $M day(s) of $name before the window"))
+    Y = Matrix{Bool}(Matrix{Float64}(X[rows, :]) .> 0)
+    Ypast = Matrix{Bool}(P[rows, end-M+1:end] .> 0)
+    cal = SWGC.calendar(data)
+    n2t = Int[SWGC.period_index(cal, d) for d in SWGC.dates(data)]
+    rng = _is_trig_hmm(m) ? nothing : SWGC.stream(seed, :fit, "regimes/posterior")
+    return _posteriors(_hmm_a(m), _hmm_A(m), _loglikelihoods(m, Y, Ypast; n2t, rng), n2t)
 end
 
 function SWGC.fit_generator(gen::AbstractProductClass, data, alg::TwoStage; past = nothing, seed, rng = nothing,
@@ -78,12 +104,13 @@ function SWGC.fit_generator(gen::AbstractProductClass, data, alg::TwoStage; past
         d = SWGC.dates(data)
         data2 = data[d[first(idx)]:Day(1):d[last(idx)]]
     end
+    W = alg.decode isa Posterior ? _regime_posteriors(R, rain, data2, pastnt, seed) : nothing
     thetas, ctxs, fitted = Dict{Symbol,Any}(), Dict{Symbol,Any}(), Dict{Symbol,FittedBlock}()
     for name in order
         b = p.blocks[name]
         parents = _fit_parents(p, b, data2, producer, thetas, ctxs)
         ctx = FitContext(data2; name, z = R.path, K = R.K, past = pastnt, maxmemory = maxmem, parents, regimes = R,
-            solver, rng = SWGC.stream(seed, :fit, String(name)), verbose, estimator = alg.blocks[name])
+            solver, rng = SWGC.stream(seed, :fit, String(name)), verbose, estimator = alg.blocks[name], weights = W)
         θ = fit_block(b, ctx)
         thetas[name], ctxs[name] = θ, ctx
         fitted[name] = FittedBlock(b, θ, SWGC.loglikelihood(b, θ), nparams(b, θ), SWGC.nobs(b, θ))

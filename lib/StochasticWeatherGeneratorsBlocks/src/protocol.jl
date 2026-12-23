@@ -167,10 +167,10 @@ latent_past(b::AbstractBlock, past) = nothing
 # ---------------------------------------------------------------- fit context
 
 """
-    FitContext(data::WeatherData; name, z, K, past, maxmemory, parents, regimes, solver, rng, verbose, estimator)
+    FitContext(data::WeatherData; name, z, K, past, maxmemory, parents, regimes, solver, rng, verbose, estimator, weights)
 
-What a block sees when it fits: the complete window `data`, the hard regime path `z` in `1:K`, the days `past` before
-the window and the outputs of its `parents`. `estimator` is the estimator of the block in the algorithm of the fit.
+What a block sees when it fits: the complete window `data`, the hard regime path `z` in `1:K` and the N×K regime
+`weights` (one-hot on `z` when not given), the days `past` before the window and the outputs of its `parents`. `estimator` is the estimator of the block in the algorithm of the fit.
 
 The accessors are `hard_regimes`, `weights`, `observations`, `past_observations` and `parent_output`.
 `past` is a NamedTuple of D×M matrices or a `WeatherData`, of which the last complete days are kept.
@@ -214,16 +214,28 @@ function FitContext(data::WeatherData; name::Symbol, z::AbstractVector{<:Integer
         K::Integer = maximum(z), past = nothing, maxmemory = nothing, parents::NamedTuple = (;), regimes = nothing,
         solver = nothing, rng::AbstractRNG = Random.Xoshiro(0), verbose::Bool = false, estimator = nothing,
         weights = nothing)
-    weights === nothing || not_available("soft regime weights in FitContext")
     length(z) == length(dates(data)) || throw(DimensionMismatch(
         "z has $(length(z)) values for $(length(dates(data))) days"))
     zi = collect(Int, z)
-    W = _onehot(zi, K)
+    W = weights === nothing ? _onehot(zi, K) : _check_weights(weights, length(zi), K)
     cal = SWGC.calendar(data)
     n2t = Int[SWGC.period_index(cal, d) for d in dates(data)]
     return FitContext(name, data, _past_namedtuple(past, maxmemory), W, zi, Int(K), n2t, SWGC.period(cal), cal,
         parents, regimes, solver, rng, verbose, estimator)
 end
+
+# soft regime weights: an N×K matrix of nonnegative numbers whose rows sum to one
+function _check_weights(W::AbstractMatrix{<:Real}, N::Integer, K::Integer)
+    size(W) == (N, K) || throw(DimensionMismatch("the weights are $(join(size(W), "×")), expected $N×$K"))
+    all(x -> isfinite(x) && x >= 0, W) || throw(ArgumentError("the weights must be finite and nonnegative"))
+    all(n -> isapprox(sum(view(W, n, :)), 1; atol = 1e-8), 1:N) ||
+        throw(ArgumentError("the weights of each day must sum to one"))
+    return Matrix{Float64}(W)
+end
+_check_weights(W, N, K) = throw(ArgumentError("the weights must be an N×K matrix, got a $(typeof(W))"))
+
+# whether the regimes of the fit are posterior weights rather than a path
+_soft(ctx::FitContext) = !(ctx.W isa SPSM.OneHot)
 
 """
     hard_regimes(ctx::FitContext)
@@ -235,7 +247,8 @@ hard_regimes(ctx::FitContext) = ctx.z
 """
     weights(ctx::FitContext)
 
-Return the N×K regime weights of the window (hard, as `OneHot`).
+Return the N×K regime weights of the window: `OneHot` on the regime path, or the posterior probabilities of a fit
+with `decode = Posterior()`.
 """
 weights(ctx::FitContext) = ctx.W
 

@@ -41,6 +41,7 @@ using .ToyBlocks
     include("spliced.jl")
     include("spliced_fit.jl")
     include("spliced_rain.jl")
+    include("posterior.jl")
     include("spatial.jl")
     include("spatial_fit.jl")
     include("amount_protocol.jl")

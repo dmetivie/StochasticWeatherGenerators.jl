@@ -122,6 +122,37 @@ _fit_hmm_given(m0, Y, z, K; n2t, past, solver, additional_loss = nothing) =
     SPSM.fit_mle(m0, Y, _onehot(z, K); n2t, past, fixed = (:A,), solver, _aloss(additional_loss)...)
 _viterbi(m, Y, Y_past; n2t, rng = nothing) = rng === nothing || _is_trig_hmm(m) ?
     SPSM.viterbi(m, Y; n2t, past = (; Y = Y_past)) : SPSM.viterbi(m, Y; n2t, past = (; Y = Y_past), rng)
+_loglikelihoods(m, Y, Y_past; n2t, rng = nothing) = rng === nothing || _is_trig_hmm(m) ?
+    SPSM.loglikelihoods(m, Y, Y_past; n2t) : SPSM.loglikelihoods(m, Y, Y_past; n2t, rng)
+# log(∑ exp(x))
+function _logsumexp(x)
+    m = maximum(x)
+    isfinite(m) || return m
+    return m + log(sum(v -> exp(v - m), x))
+end
+
+# the N×K posterior probabilities of the states of an HMM of initial law `a` and transitions `A` (K×K×T, the step
+# n-1 → n by `A[:, :, n2t[n-1]]`), given the N×K emission log-likelihoods `LL`
+function _posteriors(a::AbstractVector, A::AbstractArray{<:Real,3}, LL::AbstractMatrix, n2t::AbstractVector{<:Integer})
+    N, K = size(LL)
+    logA = log.(A)
+    α = Matrix{Float64}(undef, N, K)
+    α[1, :] = log.(a) .+ view(LL, 1, :)
+    for n in 2:N, j in 1:K
+        α[n, j] = _logsumexp(α[n-1, i] + logA[i, j, n2t[n-1]] for i in 1:K) + LL[n, j]
+    end
+    β = zeros(N, K)
+    for n in N-1:-1:1, i in 1:K
+        β[n, i] = _logsumexp(logA[i, j, n2t[n]] + LL[n+1, j] + β[n+1, j] for j in 1:K)
+    end
+    γ = α .+ β
+    for n in 1:N
+        c = _logsumexp(view(γ, n, :))
+        γ[n, :] .= exp.(view(γ, n, :) .- c)
+    end
+    return γ
+end
+
 _complete_loglikelihood(m, Y, Y_past, z; n2t, rng = nothing) = rng === nothing ?
     SPSM.complete_loglikelihood(m, Y, Y_past, z; n2t) : SPSM.complete_loglikelihood(m, Y, Y_past, z; n2t, rng)
 _rand_emissions(rng, m, z, n2t, Y_past) = SPSM.rand(rng, m, n2t; z, past = (; Y = Y_past)).Y

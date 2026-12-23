@@ -189,19 +189,20 @@ function _shrinkage_weights(m::Seasonal, est::MaximumLikelihood)
 end
 
 """
-    _fit_tail(m::Seasonal, est::MaximumLikelihood, y, t, θ0, T; maxiters, solver, shrink = nothing) -> (coef, info)
+    _fit_tail(m::Seasonal, est::MaximumLikelihood, y, t, θ0, T; maxiters, solver, shrink = nothing, w = nothing) -> (coef, info)
 
 Fit the seasonal family of `m` by maximum likelihood to the values `y` seen at the period indices `t`, from the
 coefficients `θ0`, and return the coefficients and `(converged, iterations)`.
 
-`solver` is the one of the fit, used when `est` has none, and `shrink` a `_Shrinkage` added to the loss. Without values
+`solver` is the one of the fit, used when `est` has none, `shrink` a `_Shrinkage` added to the loss, and `w` the
+weights of the values. Without values
 the coefficients stay at `θ0`.
 """
 function _fit_tail(m::Seasonal, est::MaximumLikelihood, y::AbstractVector{<:Real}, t::AbstractVector{<:Integer},
-        θ0::AbstractVector{<:Real}, T::Integer; maxiters::Integer, solver, shrink = nothing)
+        θ0::AbstractVector{<:Real}, T::Integer; maxiters::Integer, solver, shrink = nothing, w = nothing)
     sv = _tail_solver(m, est, solver)
-    n = length(y)
-    n == 0 && return Vector{Float64}(θ0), (converged = true, iterations = 0)
+    isempty(y) && return Vector{Float64}(θ0), (converged = true, iterations = 0)
+    n = w === nothing ? length(y) : sum(w)
     m0 = SPSM.SmoothDistribution(m.family, T; K = 1, season = m.season, init = Vector{Float64}(θ0))
     kw = merge((; maxiters), est.solve_kwargs)
     if est.tolerance_scale === :sum
@@ -209,7 +210,7 @@ function _fit_tail(m::Seasonal, est::MaximumLikelihood, y::AbstractVector{<:Real
         haskey(est.solve_kwargs, :abstol) && (kw = merge(kw, (; abstol = est.solve_kwargs.abstol / n)))
     end
     adtype = something(est.adtype, derivative_free(m.family) ? ADTypes.NoAutoDiff() : SPSM.default_adtype())
-    sf = SPSM.fit(SPSM.SeasonalFit, m0, y; n2t = t, solver = sv, adtype, solve_kwargs = kw,
+    sf = SPSM.fit(SPSM.SeasonalFit, m0, y, (w === nothing ? () : (w,))...; n2t = t, solver = sv, adtype, solve_kwargs = kw,
         _aloss(_add_loss(bind_loss(est.additional_loss, t, T), shrink))...)
     coef = Vector{Float64}(SPSM.column(m0.family.spec, SPSM.coef(sf.model), 1))
     return coef, (converged = _converged(sf.history), iterations = _iterations(sf.history))
@@ -225,23 +226,27 @@ period indices `t`, is at most `at`.
 loglikelihood.
 """
 function _fit_weight(::LogitLeastSquares, r::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, T::Integer, d::Integer;
-        at::Real)
-    p = [count(i -> r[i] <= at, g) / length(g) for g in SPSM.group_by_time(t, T)]
+        at::Real, w = nothing)
+    groups = SPSM.group_by_time(t, T)
+    p = w === nothing ? [count(i -> r[i] <= at, g) / length(g) for g in groups] :
+        [sum(i -> w[i] * (r[i] <= at), g; init = 0.0) / sum(i -> w[i], g; init = 0.0) for g in groups]
     keep = findall(x -> 0 < x < 1, p)
     if isempty(keep)
         @warn "no period index has amounts on both sides of $at: the probability of the body is constant"
-        return [logit(clamp(isempty(r) ? 0.5 : mean(r .<= at), 1e-6, 1 - 1e-6)); zeros(2d)]
+        share = isempty(r) ? 0.5 : w === nothing ? mean(r .<= at) : sum(w .* (r .<= at)) / sum(w)
+        return [logit(clamp(share, 1e-6, 1 - 1e-6)); zeros(2d)]
     end
     return SPSM.design_matrix(SPSM.TrigBasis(T, d), keep) \ logit.(p[keep])
 end
 
 # the Newton iterations of the paper code (`fit_small_rain_probability`, HMM_Spatial_codepaper d025421), with its names
 function _fit_weight(::MaximumLikelihood, r::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, T::Integer, d::Integer;
-        at::Real, reference = zeros(2d + 1), shrinkage = 0.0)
+        at::Real, reference = zeros(2d + 1), shrinkage = 0.0, w = nothing)
     trials, small = zeros(T), zeros(T)
-    for (rᵢ, tᵢ) in zip(r, t)
-        trials[tᵢ] += 1
-        small[tᵢ] += rᵢ ≤ at
+    for (i, (rᵢ, tᵢ)) in enumerate(zip(r, t))
+        wᵢ = w === nothing ? 1 : w[i]
+        trials[tᵢ] += wᵢ
+        small[tᵢ] += wᵢ * (rᵢ ≤ at)
     end
     days = findall(>(0), trials)
     X, m, c = SPSM.design_matrix(SPSM.TrigBasis(T, d), days), trials[days], small[days]
@@ -263,6 +268,7 @@ function _fit_weight(::MaximumLikelihood, r::AbstractVector{<:Real}, t::Abstract
 end
 
 # the probability of the body of a regime by `est`, from and toward `reference`, the fit over all regimes
-_fit_body(w::SeasonalProbability, est::LogitLeastSquares, r, t, T, at, _) = _fit_weight(est, r, t, T, w.season; at)
-_fit_body(w::SeasonalProbability, est::MaximumLikelihood, r, t, T, at, reference) =
-    _fit_weight(est, r, t, T, w.season; at, reference, shrinkage = _λ(est.shrinkage))
+_fit_body(w::SeasonalProbability, est::LogitLeastSquares, r, t, T, at, _; weights = nothing) =
+    _fit_weight(est, r, t, T, w.season; at, w = weights)
+_fit_body(w::SeasonalProbability, est::MaximumLikelihood, r, t, T, at, reference; weights = nothing) =
+    _fit_weight(est, r, t, T, w.season; at, reference, shrinkage = _λ(est.shrinkage), w = weights)

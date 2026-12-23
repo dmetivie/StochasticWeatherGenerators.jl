@@ -13,6 +13,10 @@ struct NoRegimes <: SWGC.AbstractRegimeSource end
 The algorithm of the product generators: it fits the regimes first, decodes their path, then fits each block given
 the path.
 
+`decode = Posterior()` fits the blocks with the posterior probability of each regime on each day as weights, in place
+of the Viterbi path; it takes the rain occurrence of the regimes and a `Spliced` amount, without a dependence.
+Experimental: may change in minor releases.
+
 `regimes` is the estimator of the regimes ([`BaumWelch`](@ref), [`SpatialEM`](@ref) or a `Chain` of them), and each
 block is given by name, as in `RR = (amount = MixtureEM(maxiter = 100),)`: an estimator or a NamedTuple of the
 estimators of its parts (`occurrence`, `amount` and `dependence` for a `Rain`; `tail` and `weight` for a `Spliced`
@@ -24,8 +28,7 @@ struct TwoStage{R,D,B<:NamedTuple} <: SWGC.AbstractFitAlgorithm
     blocks::B
 end
 function TwoStage(; regimes = nothing, decode = Viterbi(), blocks...)
-    decode isa Posterior && not_available("TwoStage(decode = Posterior())")
-    decode isa Viterbi || throw(ArgumentError("decode must be Viterbi(), got $(repr(decode))"))
+    decode isa Union{Viterbi,Posterior} || throw(ArgumentError("decode must be Viterbi() or Posterior(), got $(repr(decode))"))
     return TwoStage(regimes, decode, NamedTuple(blocks))
 end
 

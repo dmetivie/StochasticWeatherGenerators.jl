@@ -137,7 +137,22 @@ function _resolve_tree(p::ProductGenerator, alg::TwoStage, base)
     names = keys(p.blocks)
     blocks = NamedTuple{names}(Tuple(_resolve_estimator(p.blocks[n], get(alg.blocks, n, nothing), string(n),
                                                         base === nothing ? nothing : get(base.blocks, n, nothing)) for n in names))
+    alg.decode isa Posterior && _check_posterior(p, blocks)
     return TwoStage(regimes, alg.decode, blocks)
+end
+
+# the blocks that a fit with posterior weights can take: a Rain whose occurrence is that of the regimes, with a Spliced
+# amount without a pool and no dependence
+function _check_posterior(p::ProductGenerator, blocks::NamedTuple)
+    p.regimes isa NoRegimes && throw(ArgumentError("decode = Posterior() needs regimes; this generator has none"))
+    for (n, b) in pairs(p.blocks)
+        ok = b isa Rain && !(b.occurrence.season isa Monthly) && blocks[n].occurrence.from === :regimes &&
+             (b.amount === nothing || (b.amount isa Spliced && b.amount.pool === nothing)) && b.dependence === nothing
+        ok || throw(ArgumentError("decode = Posterior() fits a Rain block with a seasonal occurrence fitted by " *
+                                  "OccurrenceFit(from = :regimes), a " *
+                                  "Spliced amount without a pool and dependence = nothing; block $n is not one"))
+    end
+    return nothing
 end
 
 function SWGC.resolve_algorithm(gen::AbstractProductClass, alg::TwoStage, data)
