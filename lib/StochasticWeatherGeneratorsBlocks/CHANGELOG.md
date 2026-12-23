@@ -22,6 +22,9 @@ These changes supersede the names below.
   latent draws.
 - `scope`, `logdensities!`, `latent_past`, `LatentAR1`, `Posterior`, `StateScope` and `EdgeScope` are internal.
 - The months and seasons are read on the period index `period(Leap366())`, and a saved block records its period.
+- `TwoStage(decode = Posterior())` (`Posterior` is not exported) fits a `Rain` block with the posterior probabilities of
+  the regimes as weights: the occurrence of the regimes, a `Spliced` amount without a pool, no dependence. Its
+  block log-likelihood is the expected complete one (`objective = :complete`).
 
 ### Added
 - `Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)`, groups of calendar months that may wrap the year, with

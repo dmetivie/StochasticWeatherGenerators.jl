@@ -88,7 +88,7 @@ struct Viterbi end
 """
     Posterior()
 
-Reserved: decode the regimes by their posterior probabilities.
+Weight each day of the fit of the blocks by the posterior probability of each regime.
 """
 struct Posterior end
 

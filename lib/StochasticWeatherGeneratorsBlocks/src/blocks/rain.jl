@@ -105,6 +105,8 @@ end
 function fit_block(b::Rain, ctx::FitContext)
     est = something(ctx.estimator, default_estimator(b))
     occ, F = _fit_occurrence(b.occurrence, est.occurrence, ctx)
+    _soft(ctx) && !(occ isa DelegatedOccurrenceParams || (occ isa PeriodicOccurrenceParams && occ.reused)) && throw(ArgumentError(
+        "decode = Posterior(): the occurrence of $(ctx.name) must be that of the regimes, which this fit cannot reuse"))
     if b.amount === nothing
         return RainParams(occ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
     end
