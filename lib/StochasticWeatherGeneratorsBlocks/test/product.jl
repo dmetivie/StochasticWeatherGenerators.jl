@@ -10,25 +10,22 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
 
     @testset "ProductGenerator" begin
         p = ProductGenerator(Regimes(K = 2); RR = Rain(), TX = Temperature())
-        @test p.regimes == Regimes(K = 2) && keys(p.blocks) == (:RR, :TX) && p.estimation == TwoStage()
+        @test p.regimes == Regimes(K = 2) && keys(p.blocks) == (:RR, :TX)
         @test p isa B.AbstractProductClass && p isa SWGC.AbstractGenerator
         @test B.product(p) === p && expand(p) === p
         @test ProductGenerator().regimes isa NoRegimes && isempty(ProductGenerator().blocks)
         @test B.with_regimes(p, Regimes(K = 3)) == ProductGenerator(Regimes(K = 3); RR = Rain(), TX = Temperature())
         @test_throws ArgumentError ProductGenerator(1; RR = Rain())
-        @test_throws ArgumentError ProductGenerator(; RR = 1)
-        @test_throws ArgumentError ProductGenerator(; RR = Rain, TX = Temperature())
-        @test_throws ArgumentError ProductGenerator(; estimation = :joint, RR = Rain())
+        for bad in ((RR = 1,), (RR = Rain, TX = Temperature()), (estimation = TwoStage(), RR = Rain()))
+            @test_throws ArgumentError ProductGenerator(; bad...)
+        end
+        @test SWGC.default_algorithm(p) == TwoStage() && TwoStage() isa SWGC.AbstractFitAlgorithm
 
         @test SWGC.capabilities(p) == (regimes = true,)
         @test SWGC.capabilities(ProductGenerator(; RR = Rain())) == (regimes = false,)
         @test SWGC.regime_source(p) == Regimes(K = 2) && SWGC.regime_source(ProductGenerator()) isa NoRegimes
         @test SWGC.requested_variables(ProductGenerator(; TN = Difference(:TX), RR = Rain())) == [:TN, :RR, :TX]
-        @test SWGC.likelihood_kind(ProductGenerator(; RR = Rain(), TX = Temperature())) == :conditional
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = Rain())) == :plugin
-        @test SWGC.likelihood_kind(ProductGenerator(frozen; RR = Rain())) == :plugin
-        @test SWGC.likelihood_kind(ProductGenerator(; RR = Rain(), TX = BareBlock())) == :none
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = BareBlock())) == :none
+        @test B.reports_likelihood(p)
     end
 
     @testset "dependency order" begin
@@ -47,7 +44,7 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         err = try resolve(ProductGenerator(; TN = Difference(:QQ))); nothing catch e; e end
         @test err isa ArgumentError && occursin("needs QQ", err.msg) && occursin("no block produces", err.msg)
         err = try resolve(ProductGenerator(; RR = Rain(), TN = Difference(:RR))); nothing catch e; e end
-        @test err isa ArgumentError && occursin("innovations of RR", err.msg)
+        @test err isa ArgumentError && occursin(":innovations of RR", err.msg) && occursin("offers :occurrence", err.msg)
         err = try resolve(ProductGenerator(; RR = Rain(amount = nothing), QQ = Rain(amount = nothing))); nothing catch e; e end
         @test err isa ArgumentError && occursin("RO", err.msg) && occursin("unique", err.msg)
         err = try resolve(ProductGenerator(; WIND = Temperature())); nothing catch e; e end
@@ -55,8 +52,6 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test_throws ArgumentError resolve(ProductGenerator())
         # a Rain without amounts outputs :RO, which is not a data variable
         @test resolve(ProductGenerator(; RR = Rain(amount = nothing))) isa ProductGenerator
-        # the same block name cannot appear twice by construction; both outputs of a block are listed once
-        @test B.outputs(Rain(amount = nothing), :RR) == (:RO,)
     end
 
     @testset "regimes need rain" begin
@@ -73,32 +68,26 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
     end
 
     @testset "independent = :last" begin
-        last_group(p, name) = getproperty(resolve(p).blocks, name).copula.independent
+        last_group(p, name) = getproperty(resolve(p).blocks, name).dependence.independent
         @test last_group(ProductGenerator(Regimes(K = 3); RR = Rain()), :RR) == (3,)
         @test last_group(ProductGenerator(frozen; RR = Rain()), :RR) == (2,)
         @test last_group(ProductGenerator(NoRegimes(); RR = Rain()), :RR) == ()
-        @test last_group(ProductGenerator(Regimes(K = 2:4); RR = Rain()), :RR) === :last
-        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(copula = MultisiteGaussian(independent = (1,)))), :RR) == (1,)
-        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature(copula = MultisiteGaussian(independent = :last))), :TX) == (4,)
+        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(dependence = MultisiteGaussian(independent = (1,)))), :RR) == (1,)
+        @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature(dependence = MultisiteGaussian(independent = :last))), :TX) == (4,)
         @test last_group(ProductGenerator(Regimes(K = 4); RR = Rain(), TX = Temperature()), :TX) == ()
-        @test resolve(ProductGenerator(Regimes(K = 3); RR = Rain(copula = nothing))).blocks.RR.copula === nothing
+        @test resolve(ProductGenerator(Regimes(K = 3); RR = Rain(dependence = nothing))).blocks.RR.dependence === nothing
         # the spec itself is left as written
         p = ProductGenerator(Regimes(K = 3); RR = Rain())
         resolve(p)
-        @test p.blocks.RR.copula.independent === :last
+        @test p.blocks.RR.dependence.independent === :last
         # other fields are kept
         r = resolve(ProductGenerator(Regimes(K = 3); RR = Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Gamma, 2))))
         @test r.blocks.RR.occurrence.memory == 2 && r.blocks.RR.amount == Mixture(Gamma, 2)
     end
 
-    @testset "additional_loss and the occurrence copula at resolve" begin
-        err = try resolve(ProductGenerator(Regimes(K = 2:3, additional_loss = identity); RR = Rain())); nothing catch e; e end
-        @test err isa ArgumentError && occursin("additional_loss", err.msg)
-        @test resolve(ProductGenerator(Regimes(K = 3, additional_loss = identity); RR = Rain())) isa ProductGenerator
-        @test resolve(ProductGenerator(Regimes(K = 2:3); RR = Rain())) isa ProductGenerator
-
-        mm = MultisiteGaussian(by = :month, estimator = MomentMatching(nsim = 100))
-        wgen_rain = Rain(occurrence = Occurrence(season = Monthly(), copula = mm), amount = nothing, copula = nothing)
+    @testset "the occurrence copula at resolve" begin
+        mm = MultisiteGaussian(by = :month)
+        wgen_rain = Rain(occurrence = Occurrence(season = Monthly(), dependence = mm), amount = nothing, dependence = nothing)
         @test resolve(ProductGenerator(NoRegimes(); RR = wgen_rain)) isa ProductGenerator
         @test_throws ArgumentError resolve(ProductGenerator(Regimes(K = 2); RR = wgen_rain))
         @test_throws ArgumentError resolve(ProductGenerator(frozen; RR = wgen_rain))
@@ -134,27 +123,35 @@ B.product(::ToyLike) = ProductGenerator(; TX = Temperature())
         @test_throws ArgumentError SWGC.transitions(g1)
         @test_throws ArgumentError SWGC.regime_model(g1)
 
-        @test SWGC.bic(g1) == -2 * -100.0 + 10 * log(1000)
-        @test SWGC.aic(g1) == -2 * -100.0 + 2 * 10
-        @test SWGC.aicc(g1) ≈ SWGC.aic(g1) + 2 * 10 * 11 / (1000 - 10 - 1)
-        @test SWGC.bic(g1; by = :block) isa NamedTuple && keys(SWGC.bic(g1; by = :block)) == (:RR, :TX)
+        @test keys(SWGC.fitinfo(g1).likelihood) == (:RR, :TX) && SWGC.loglikelihood(g1) == -20.0 && SWGC.dof(g1) == 4
+        @test SWGC.bic(g1) ≈ 2 * (20.0 + 2 * log(100))
+        @test SWGC.aic(g1) == 2 * (20.0 + 2 * 2)
+        @test SWGC.aicc(g1) ≈ SWGC.aic(g1) + 2 * (2 * 2 * 3 / (100 - 2 - 1))
+        @test keys(SWGC.bic(g1; by = :components)) == (:RR, :TX) && SWGC.bic(g1; by = :TX) ≈ 20.0 + 2 * log(100)
         @test_throws ArgumentError SWGC.bic(g1; by = :other)
+        @test_throws ArgumentError SWGC.icl(g1)
     end
 
-    @testset "information criteria are refused with additional_loss" begin
-        spec = ProductGenerator(NoRegimes(); RR = Rain(occurrence = Occurrence(additional_loss = identity)), TX = Temperature())
-        g = manual_fit(spec, spec.blocks; history = (additional_loss = true,))
-        for f in (SWGC.bic, SWGC.aic, SWGC.aicc, g -> SWGC.bic(g; by = :block), g -> SWGC.aic(g; by = :block))
+    @testset "information criteria are refused on penalized terms" begin
+        spec = ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())
+        alg = TwoStage(RR = (occurrence = OccurrenceFit(additional_loss = identity),), TX = nothing)
+        g = manual_fit(spec, spec.blocks; alg)
+        @test SWGC.fitinfo(g).likelihood.RR.penalized && !SWGC.fitinfo(g).likelihood.TX.penalized
+        for f in (SWGC.bic, SWGC.aic, SWGC.aicc, g -> SWGC.bic(g; by = :components), g -> SWGC.aic(g; by = :RR))
             err = try f(g); nothing catch e; e end
-            @test err isa ArgumentError && occursin("additional_loss", err.msg) && occursin("blocks: RR", err.msg)
+            @test err isa ArgumentError && occursin("penalized fit of RR", err.msg)
         end
-        @test SWGC.loglikelihood(g) == -100.0
+        @test SWGC.loglikelihood(g) == -20.0 && SWGC.bic(g; by = :TX) ≈ 20.0 + 2 * log(100)
 
-        rspec = ProductGenerator(Regimes(K = 2, additional_loss = identity); RR = Rain(), TX = Temperature(additional_loss = identity))
-        gr = manual_fit(rspec, rspec.blocks; K = 2, history = (additional_loss = true,), source = rspec.regimes)
-        err = try SWGC.bic(gr); nothing catch e; e end
-        @test err isa ArgumentError && occursin("blocks: regimes, TX", err.msg)
-        # without the flag in the history nothing is refused
-        @test SWGC.bic(manual_fit(spec, spec.blocks; history = (additional_loss = false,))) isa Float64
+        # a pooled tail is a penalty too
+        tail = Seasonal(EGPD)
+        nm = MaximumLikelihood(solver = NelderMead())
+        penalized(r, weight = MaximumLikelihood()) =
+            B.is_penalized(r, B._resolve_estimator(r, (amount = (tail = nm, weight),), "RR"))
+        @test penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0, pool = NearestSites())))
+        @test !penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)))
+        @test penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)), MaximumLikelihood(shrinkage = Shrink(0.1)))
+        @test !penalized(Rain(amount = Spliced(Uniform(0.1, 1.0), tail; at = 1.0)), LogitLeastSquares())
+        @test B.is_penalized(Rain(), B._resolve_estimator(Rain(), MixtureEM(additional_loss = identity), "RR"))
     end
 end

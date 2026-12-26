@@ -1,8 +1,8 @@
 @testset "simulate" begin
     t = station_table(; dates = Date(2000):Day(1):Date(2001, 12, 31))
     data = WeatherData(t; verbose = false)
-    g = fit(data, SeasonalClimatology(); seed = 1)
-    gk = fit(data, SeasonalClimatology(K = 3, joint = ((:TX, :TN),)); seed = 1)
+    g = fit(SeasonalClimatology(), data; seed = 1)
+    gk = fit(SeasonalClimatology(K = 3, joint = ((:TX, :TN),)), data; seed = 1)
     sd = Date(2002):Date(2002, 3, 31)
     N = length(sd)
 
@@ -26,7 +26,7 @@
 
     @testset "threads do not share the burn-in buffers" begin
         # the default burn-in and `eltype = Float32` simulate through per-thread buffers; members must not share them
-        gs = fit(data, SlowToy(); seed = 1)
+        gs = fit(SlowToy(), data; seed = 1)
         for kw in ((;), (; eltype = Float32), (; burnin = 10))
             s = simulate(gs, sd; nsim = 24, seed = 1, kw...)
             @test all(s[:TX][:, :, m] == fill(m + 0.5, 3, N) for m in 1:24)
@@ -44,21 +44,22 @@
         @test dates(simulate(g, DateTime(2002):Day(1):DateTime(2002, 1, 5); seed = 1)) == collect(Date(2002):Date(2002, 1, 5))
         # NoLeap365: two years always have 730 steps
         tn = rows(t, findall(d -> !(month(d) == 2 && day(d) == 29), t.DATE))
-        gn = fit(WeatherData(tn; calendar = NoLeap365(), verbose = false), SeasonalClimatology(); seed = 1)
+        gn = fit(SeasonalClimatology(), WeatherData(tn; calendar = NoLeap365(), verbose = false); seed = 1)
         @test length(dates(simulate(gn, 2004:2005; seed = 1))) == 730
         @test_throws "NoLeap365" simulate(gn, Date(2004, 2, 28):Date(2004, 3, 1))
         # Day360 has no built-in dates
         ds = d360_dates(2000, 2001)
         d3 = WeatherData((DATE = ds, STAID = fill(1, length(ds)), TX = randn(Xoshiro(1), length(ds))); calendar = Day360())
-        g3 = fit(d3, SeasonalClimatology(); seed = 1)
+        g3 = fit(SeasonalClimatology(), d3; seed = 1)
         @test_throws "CFTime" simulate(g3, 2002:2003)
         s3 = simulate(g3, d360_dates(2002, 2002); seed = 1, nsim = 2)
         @test size(s3[:TX]) == (1, 360, 2) && dates(s3) == d360_dates(2002, 2002)
     end
 
     @testset "members and nsim" begin
-        @test_throws "positive integer" simulate(g, sd; nsim = 0)
-        @test_throws "positive integer" simulate(g, sd; nsim = true)
+        for bad in (0, true)
+            @test_throws "positive integer" simulate(g, sd; nsim = bad)
+        end
         @test_throws "within 1:nsim = 1:3" simulate(g, sd; nsim = 3, members = 2:4)
         @test_throws "duplicates" simulate(g, sd; members = [1, 1])
         @test_throws "numbered from 1" simulate(g, sd; members = 0:2)
@@ -66,7 +67,7 @@
     end
 
     @testset "burn-in and past" begin
-        gp = fit(data, ProbeToy(); seed = 1)
+        gp = fit(ProbeToy(), data; seed = 1)
         sp = simulate(gp, sd; seed = 1, threads = false)
         ctx = LAST_CTX[]
         @test SWGC.nburnin(ctx) == 365 && SWGC.nsteps(ctx) == 365 + N && SWGC.member(ctx) == 1
@@ -111,7 +112,7 @@
         @test all(in(1:3), free[:regime]) && length(unique(free[:regime])) == 3
         @test_throws "`given` needs `past`" simulate(gk, sd; given = (regime = z,))
         # a class with `given_without_past` starts the conditioned simulation without past, with no burn-in
-        gf = fit(data, FreeStartToy(); seed = 1)
+        gf = fit(FreeStartToy(), data; seed = 1)
         sf = simulate(gf, sd; nsim = 2, seed = 1, given = (regime = z,), threads = false)
         @test sf[:regime] == [z z] && SWGC.past(LAST_CTX[]) === nothing && SWGC.nburnin(LAST_CTX[]) == 0
         @test simulate(gf, sd; seed = 1, given = (regime = z, TX = tx))[:TX][:, :, 1] == tx
@@ -131,18 +132,18 @@
             @test_throws "`given.TX` has missing or non-finite values" simulate(gk, sd; past = last5, given = (regime = z, TX = txbad))
         end
         @test_throws "names TX twice" simulate(gk, sd; past = last5, given = (regime = z, TX = tx, TMAX = tx))
-        @test_throws "`burnin` cannot be combined" simulate(gk, sd; past = last5, given = (regime = z,), burnin = 3)
         # a class without regimes may condition on a variable alone
         @test simulate(g, sd; seed = 1, past = last5, given = (TX = tx,))[:TX][:, :, 1] == tx
         @test_throws "this simulation has no regimes" simulate(g, sd; seed = 1)[:regime]
     end
 
     @testset "class errors" begin
-        @test_throws "BrokenToy left NaN in TX for member 1" simulate(fit(data, BrokenToy(:nan)), sd; seed = 1)
-        gt = fit(data, BrokenToy(:throw))
-        @test_throws DomainError simulate(gt, sd; nsim = 8, seed = 1)
-        @test_throws DomainError simulate(gt, sd; nsim = 8, seed = 1, threads = false)
+        @test_throws "BrokenToy left NaN in TX for member 1" simulate(fit(BrokenToy(:nan), data), sd; seed = 1)
+        gt = fit(BrokenToy(:throw), data)
+        for threads in (true, false)
+            @test_throws DomainError simulate(gt, sd; nsim = 8, seed = 1, threads)
+        end
         @test simulate(gt, sd; members = [1, 2, 4], seed = 1)[:TX] == zeros(3, N, 3)
-        @test_throws "BrokenToy does not implement `simulate_member!" simulate(fit(data, BrokenToy(:nosim)), sd)
+        @test_throws "BrokenToy does not implement `simulate_member!" simulate(fit(BrokenToy(:nosim), data), sd)
     end
 end

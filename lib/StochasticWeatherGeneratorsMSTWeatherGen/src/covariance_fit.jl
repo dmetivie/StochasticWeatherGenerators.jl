@@ -54,7 +54,7 @@ end
 function _constant_coefficients(b, η::Real)
     β = zeros(SPSM.nbasis(b))
     SPSM.TimeVaryingParameters.set_constant!(β, b, η) && return β
-    return SPSM.design_matrix(b, 1:366) \ fill(Float64(η), 366)
+    return SPSM.design_matrix(b, 1:_PERIOD) \ fill(Float64(η), _PERIOD)
 end
 
 # ---------------------------------------------------------------- the fitted covariance
@@ -95,7 +95,7 @@ Return the covariance parameters θ_k(t) of label `k` at period index `t`.
 """
 function parameters_at(c::CovarianceFit, k::Integer, t::Integer)
     1 <= k <= _nlabels(c) || throw(ArgumentError("the label must be in 1:$(_nlabels(c)), got $k"))
-    1 <= t <= 366 || throw(ArgumentError("the period index must be in 1:366, got $t"))
+    1 <= t <= _PERIOD || throw(ArgumentError("the period index must be in 1:366, got $t"))
     return NamedTuple{SPSM.paramnames(c.spec)}(SPSM.parameters_at(c.spec, view(c.β, :, k), t))
 end
 
@@ -158,7 +158,7 @@ function _Problem(spec, field, keep::_Keep, n2t::AbstractVector{<:Integer})
             length(first)
         end
     end
-    pos = zeros(Int, 366)
+    pos = zeros(Int, _PERIOD)
     pos[ts] .= at
     group = [keep.later[n] ? pos[n2t[n]] : 1 for n in eachindex(n2t)]
     return _Problem(spec, field, keep, ts[first], [d[first, :] for d in full], group, p)

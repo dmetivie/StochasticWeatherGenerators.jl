@@ -4,7 +4,7 @@ struct _FlatDep <: B.AbstractDependence end
 struct _CompDep <: B.AbstractDependence end
 B.amount_dependence(::_FlatDep) = true
 B.amount_dependence(::_CompDep) = true
-B.dependence_likelihood_kind(::_CompDep) = :composite
+B.dependence_objective(::_CompDep) = :composite
 B.dependence_capabilities(::_CompDep) = (sequential_only = true,)
 
 # a dependence that needs the dry probabilities and keeps what the block hands it
@@ -12,7 +12,7 @@ struct _PdryDep <: B.AbstractDependence end
 const _SEEN = Ref{Any}(nothing)
 B.amount_dependence(::_PdryDep) = true
 B.needs_pdry(::_PdryDep) = true
-B.fit_amount_dependence(::_PdryDep, ctx, a) = (data = a, ctx = ctx)
+B.fit_amount_dependence(::_PdryDep, est, ctx, a) = (data = a, ctx = ctx)
 function B.simulate_amount_levels!(rng, U, ::_PdryDep, θ, s)
     _SEEN[] = s
     for n in axes(U, 2), i in axes(U, 1)
@@ -31,7 +31,7 @@ function levels_of_1_0(rng, O, M, cop, z, n2t)
     x, U = zeros(D), fill(NaN, D, L)
     for n in 1:L
         any(view(O, :, M + n)) || continue
-        cop !== nothing ? B.draw!(rng, x, cop, B.group_index(cop, z[n], n2t[n])) : randn!(rng, x)
+        cop !== nothing ? B.draw!(rng, x, cop; regime = z[n], t = n2t[n]) : randn!(rng, x)
         for s in 1:D
             O[s, M+n] && (U[s, n] = cdf(Normal(), x[s]))
         end
@@ -44,10 +44,10 @@ end
     @testset "defaults" begin
         @test !B.amount_dependence(nothing) && !B.amount_dependence(_NoDep()) && B.amount_dependence(MultisiteGaussian())
         @test !B.needs_pdry(nothing) && !B.needs_pdry(MultisiteGaussian()) && !B.needs_pdry(_FlatDep())
-        @test B.dependence_likelihood_kind(nothing) === :conditional && B.dependence_likelihood_kind(MultisiteGaussian()) === :conditional
+        @test B.dependence_objective(nothing) === :conditional && B.dependence_objective(MultisiteGaussian()) === :conditional
         @test B.dependence_capabilities(nothing) == (;) && B.dependence_capabilities(MultisiteGaussian()) == (;)
         @test B.check_amount_dependence(MultisiteGaussian(), Rain(), nothing) === nothing
-        err = try B.fit_amount_dependence(_FlatDep(), nothing, nothing) catch e e end
+        err = try B.fit_amount_dependence(_FlatDep(), nothing, nothing, nothing) catch e e end
         @test err isa ArgumentError && occursin("_FlatDep", err.msg)
         err = try B.simulate_amount_levels!(Random.Xoshiro(1), zeros(1, 1), _FlatDep(), nothing, nothing) catch e e end
         @test err isa ArgumentError && occursin("_FlatDep", err.msg)
@@ -59,24 +59,21 @@ end
     end
 
     @testset "a Rain takes any dependence of the amounts" begin
-        r = Rain(copula = _FlatDep())
-        @test r.copula isa _FlatDep
-        @test_throws ArgumentError Rain(copula = _NoDep())
-        @test_throws ArgumentError Rain(copula = LogitLeastSquares())
-        @test_throws ArgumentError Rain(copula = MultisiteGaussian(estimator = PearsonResiduals()))
-        # the kind and the capabilities of the block come from its dependence
-        @test SWGC.likelihood_kind(Rain()) === :conditional && SWGC.likelihood_kind(r) === :conditional
+        r = Rain(dependence = _FlatDep())
+        @test r.dependence isa _FlatDep
+        @test_throws ArgumentError Rain(dependence = _NoDep())
+        @test_throws ArgumentError Rain(dependence = LogitLeastSquares())
+        # a user dependence without a default estimator is fitted with `nothing`
+        @test B._resolve_estimator(r, nothing, "RR").dependence === nothing
+        # the objective and the capabilities of the block come from its dependence
+        @test B.likelihood_objective(r) === :conditional
         @test SWGC.capabilities(Rain()) == (;)
-        @test SWGC.likelihood_kind(Rain(copula = _CompDep())) === :composite
-        @test SWGC.capabilities(Rain(copula = _CompDep())) == (sequential_only = true,)
-        @test SWGC.likelihood_kind(Rain(copula = nothing)) === :conditional
-        # the generator is as weak as its weakest block, and :composite is weaker than :plugin and :conditional
-        @test SWGC.likelihood_kind(ProductGenerator(; RR = Rain(copula = _CompDep()))) === :composite
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = Rain(copula = _CompDep()))) === :composite
-        @test SWGC.likelihood_kind(ProductGenerator(Regimes(K = 2); RR = Rain())) === :plugin
+        @test B.likelihood_objective(Rain(dependence = _CompDep())) === :composite
+        @test SWGC.capabilities(Rain(dependence = _CompDep())) == (sequential_only = true,)
+        @test B.likelihood_objective(Rain(dependence = nothing)) === :conditional
         # K is resolved for the dependences that do not know about it
-        res = B._resolve_product(ProductGenerator(Regimes(K = 3); RR = Rain(copula = _FlatDep())), fixture_data().wd)
-        @test res.blocks.RR.copula isa _FlatDep
+        res = B._resolve_product(ProductGenerator(Regimes(K = 3); RR = Rain(dependence = _FlatDep())), fixture_data().wd)
+        @test res.blocks.RR.dependence isa _FlatDep
     end
 
     @testset "the Gaussian and independent paths draw as version 1.0 did" begin
@@ -115,18 +112,22 @@ end
         @test all(isnan, Ud) && rand(rd) == rand(Random.Xoshiro(2))
     end
 
+    fd = fixture_data()
+    wd, z = fd.wd, fd.z
+    # the fit of a memory-2 Rain block whose dependence needs the dry probabilities, kept for the simulation
+    θpdry2 = nothing
+
     @testset "a Rain block hands the dry probabilities to its dependence" begin
-        fd = fixture_data()
-        wd, z = fd.wd, fd.z
         N = length(z)
         for M in (1, 2)
-            b = Rain(occurrence = Occurrence(memory = M, from = :data), copula = _PdryDep())
+            b = Rain(occurrence = Occurrence(memory = M), dependence = _PdryDep())
             ctx = B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS())
             θ = B.fit_block(b, ctx)
-            a = θ.copula.data
+            M == 2 && (θpdry2 = θ)
+            a = θ.dependence.data
             @test a isa B.AmountFitData && a.days == (M+1):N && a.K == 2 && a.T == 366 && a.amount === b.amount
             @test a.RR == Matrix{Float64}(wd[:RR]) && a.wet == (a.RR .> 0) && a.z == z && a.n2t == ctx.n2t
-            @test a.caches.expmix !== nothing && a.caches.laws === nothing && θ.copula.ctx === ctx
+            @test a.caches.expmix !== nothing && a.caches.laws === nothing && θ.dependence.ctx === ctx
             @test all(isnan, a.pdry[:, 1:M]) && !any(isnan, a.pdry[:, (M+1):N])
             # the dry probability by hand from the wet probabilities of the occurrence
             Y = a.RR .> 0
@@ -139,9 +140,9 @@ end
         # the first days are the lags when there is no past, and the past gives the lags otherwise
         past = (RR = Float64.(wd[:RR][:, 1:2]),)
         wd2 = WeatherData((RR = Matrix{Float64}(wd[:RR][:, 3:end]),), dates(wd)[3:end]; stations = stations(wd))
-        b2 = Rain(occurrence = Occurrence(memory = 2, from = :data), copula = _PdryDep())
+        b2 = Rain(occurrence = Occurrence(memory = 2), dependence = _PdryDep())
         θ2 = B.fit_block(b2, B.FitContext(wd2; name = :RR, z = z[3:end], K = 2, past, solver = LBFGS()))
-        a2 = θ2.copula.data
+        a2 = θ2.dependence.data
         @test a2.days == 1:(N-2) && !any(isnan, a2.pdry)
         P2, Y2 = θ2.occurrence.P, wd[:RR] .> 0
         for n in (1, 2, 500), s in 1:3
@@ -149,10 +150,10 @@ end
             @test a2.pdry[s, n] == 1 - P2[z[n+2], s, h, a2.n2t[n]]
         end
         # monthly tables are indexed by the month
-        bm = Rain(occurrence = Occurrence(season = Monthly(), from = :data), copula = _PdryDep())
+        bm = Rain(occurrence = Occurrence(season = Monthly()), dependence = _PdryDep())
         ctx1 = B.FitContext(wd; name = :RR, z = ones(Int, N), K = 1, solver = LBFGS())
         θm = B.fit_block(bm, ctx1)
-        am = θm.copula.data
+        am = θm.dependence.data
         Ym = am.RR .> 0
         @test size(θm.occurrence.P, 4) == 12 && !any(isnan, am.pdry[:, 2:end])
         for n in (2, 300, 1500), s in 1:3
@@ -161,10 +162,8 @@ end
     end
 
     @testset "the simulation computes the dry probabilities and gives them to its dependence" begin
-        fd = fixture_data()
-        wd, z = fd.wd, fd.z
-        b = Rain(occurrence = Occurrence(memory = 2, from = :data), copula = _PdryDep())
-        θ = B.fit_block(b, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()))
+        b = Rain(occurrence = Occurrence(memory = 2), dependence = _PdryDep())
+        θ = θpdry2
         dts = Date(2007, 1, 1):Day(1):Date(2007, 3, 31)
         L = length(dts)
         t = [SWGC.period_index(SWGC.Leap366(), d) for d in dts]
@@ -189,15 +188,13 @@ end
         end
         @test all(out.values.RR[.!O] .== 0)
         # a block without a dependence that needs them leaves them out
-        @test !haskey(B.simulate_block_noise(Rain(occurrence = Occurrence(memory = 2, from = :data)), B.fit_block(
-            Rain(occurrence = Occurrence(memory = 2, from = :data)), B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()));
+        @test !haskey(B.simulate_block_noise(Rain(occurrence = Occurrence(memory = 2)), B.fit_block(
+            Rain(occurrence = Occurrence(memory = 2)), B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()));
             dates = dts, z = zs, past, name = :RR).derived, :pdry)
     end
 
     @testset "a Bool occurrence is the occurrence" begin
-        fd = fixture_data()
-        wd, z = fd.wd, fd.z
-        b = Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(independent = :last))
+        b = Rain(dependence = MultisiteGaussian(independent = :last))
         θ = B.fit_block(b, B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS()))
         dts = Date(2007, 1, 2):Day(1):Date(2007, 2, 20)
         L = length(dts)
@@ -226,10 +223,10 @@ end
             0.3 .* randn(rng, K, 3), 366, [0.0 1 2; 1 0 1; 2 1 0]; QMC_m = 5)
         n = 120
         src = Regimes(sp, (DATE = collect(dates(wd))[1:n], z = rand(rng, 1:K, n)); stations = ["1", "2", "3"])
-        g = SWGC.fit(wd[dates(wd)[1]:Day(1):dates(wd)[n]], ProductGenerator(src; RR = Rain(amount = nothing, copula = nothing));
+        g = SWGC.fit(ProductGenerator(src; RR = Rain(amount = nothing, dependence = nothing)), wd[dates(wd)[1]:Day(1):dates(wd)[n]];
             seed = 1, solver = LBFGS(), verbose = false)
         bs = g[:RO].spec
-        @test g[:RO].occurrence.delegate
+        @test g[:RO].occurrence isa B.DelegatedOccurrenceParams
         Os = rand(Random.Xoshiro(4), Bool, 3, 10)
         outs = B.simulate_block_noise(bs, g[:RO].θ; dates = Date(2007, 1, 1):Day(1):Date(2007, 1, 10), z = ones(Int, 10), K = 2,
             noise = (occurrence = Os,), name = :RR)
@@ -237,11 +234,10 @@ end
     end
 
     @testset "resolve asks the dependence to check the data" begin
-        wd = fixture_data().wd
-        err = try SWGC.resolve(ProductGenerator(; RR = Rain(copula = _CheckDep())), wd) catch e e end
+        err = try SWGC.resolve(ProductGenerator(; RR = Rain(dependence = _CheckDep())), wd) catch e e end
         @test err isa ArgumentError && occursin("_CheckDep refuses", err.msg)
         # a dependence without a check accepts the data
-        @test SWGC.resolve(ProductGenerator(; RR = Rain(copula = _PdryDep())), wd) isa ProductGenerator
+        @test SWGC.resolve(ProductGenerator(; RR = Rain(dependence = _PdryDep())), wd) isa ProductGenerator
         @test SWGC.resolve(ProductGenerator(; RR = Rain()), wd) isa ProductGenerator
     end
 

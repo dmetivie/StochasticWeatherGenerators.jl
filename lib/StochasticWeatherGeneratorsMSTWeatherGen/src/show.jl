@@ -57,7 +57,6 @@ Base.show(io::IO, x::Empirical) =
 function Base.show(io::IO, x::Parametric)
     kws = Pair{Symbol,Any}[]
     x.season === nothing || push!(kws, :season => x.season)
-    x.shrinkage == 0 || push!(kws, :shrinkage => x.shrinkage)
     _show_call(io, "Parametric", (x.family,), kws)
 end
 
@@ -79,11 +78,17 @@ function Base.show(io::IO, x::MSTWeatherGen)
     x.season == DEFAULT_SEASON || push!(kws, :season => x.season)
     push!(kws, :variables => x.variables)
     x.transitions == Window(30) || push!(kws, :transitions => x.transitions)
-    x.estimator == DEFAULT_ESTIMATOR || push!(kws, :estimator => x.estimator)
     x.order == 1 || push!(kws, :order => x.order)
     x.nodes == 12 || push!(kws, :nodes => x.nodes)
     x.switch === :transport || push!(kws, :switch => x.switch)
     _show_call(io, "MSTWeatherGen", (), kws)
+end
+
+function Base.show(io::IO, x::MSTFit)
+    kws = Pair{Symbol,Any}[]
+    x.covariance == DEFAULT_COVARIANCE || push!(kws, :covariance => x.covariance)
+    isempty(x.shrinkage) || push!(kws, :shrinkage => x.shrinkage)
+    _show_call(io, "MSTFit", (), kws)
 end
 
 Base.show(io::IO, x::WeatherTypes) = print(io, "WeatherTypes(", x.transitions, ", ", x.K, ")")

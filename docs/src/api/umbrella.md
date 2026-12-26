@@ -4,7 +4,7 @@ CurrentModule = StochasticWeatherGenerators
 
 # Umbrella: data, plots and helpers
 
-`StochasticWeatherGenerators` re-exports the other four packages, see [Get started](../getstarted.md#The-packages): [Core](core.md), [Blocks](blocks.md), [RegimeHMM](regimehmm.md) and [WGEN](wgen.md). It adds the readers of station data, the shipped datasets, the plots and the penalty helpers, and re-exports `Normal`, `Gamma`, `Exponential`, `Weibull` and `LogNormal` of Distributions, so that the printed models run as they are.
+`StochasticWeatherGenerators` re-exports the other four packages, see [Get started](../getstarted.md#The-packages): [Core](core.md), [Blocks](blocks.md), [RegimeHMM](regimehmm.md) and [Wilks](wilks.md). It adds the readers of station data, the shipped datasets, the plots and the penalty helpers, and re-exports `Normal`, `Gamma`, `Exponential`, `Weibull` and `LogNormal` of Distributions, so that the printed models run as they are.
 
 ```@docs
 StochasticWeatherGenerators

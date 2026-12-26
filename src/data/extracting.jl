@@ -21,7 +21,7 @@ function collect_data_ECA(STAID::Integer, path::String, var::String="RR"; skipto
     file = url ? Base.download(string(path, @sprintf("STAID%06.d.txt", STAID))) : joinpath(path, string("ECA_blend_$(lowercase(var))/$(uppercase(var))_", @sprintf("STAID%06.d.txt", STAID)))
     try
         if isfile(file)
-            return CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
+            return CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", delim=",", stripwhitespace=true, normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
         else
             return @warn "STAID $STAID File does not exists $(file)"
         end
@@ -78,7 +78,7 @@ function collect_data_ECA!(data, path::String, var; validity=false)
             continue
         end
         new_var = CSV.read(joinpath(path, string("ECA_blend_$(lowercase(var))/$(uppercase(var))_", @sprintf("STAID%06.d.txt", i))),
-            DataFrame, comment="#", normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
+            DataFrame, comment="#", delim=",", stripwhitespace=true, normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
         leftjoin!(data[j], new_var[:, col], on=:DATE)
         # insertcols!(data[j], Symbol(var) => new_var[data[j].DATE[1].<=new_var.DATE.<=data[j].DATE[end], Symbol(var)])
     end
@@ -93,7 +93,7 @@ function isvalid_data_ECA(STAID::Integer, date_start, date_end, path::String, va
     file = url ? Base.download(string(path, @sprintf("STAID%06.d.txt", STAID))) : joinpath(path, string("ECA_blend_$(lowercase(var))/$(uppercase(var))_", @sprintf("STAID%06.d.txt", STAID)))
     if isfile(file)
         data = try
-            CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
+            CSV.read(file, DataFrame, skipto=skipto, header=header, comment="#", delim=",", stripwhitespace=true, normalizenames=true, dateformat="yyyymmdd", types=Dict(:DATE => Date))
         finally
             url && rm(file; force=true)
         end

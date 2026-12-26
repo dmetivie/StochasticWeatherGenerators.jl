@@ -8,6 +8,9 @@ and [`ZeroInflated`](@ref).
 """
 abstract type AbstractMargin end
 
+# the number of period indices: MSTWeatherGen works on the Leap366() calendar
+const _PERIOD = SWGC.period(SWGC.Leap366())
+
 # ---------------------------------------------------------------- season values
 
 # the season value `s` checked by Blocks' `season_basis`, integers as Int; a NamedTuple must name exactly `names`
@@ -51,7 +54,8 @@ end
 Empirical(standardize::S) where {S} = Empirical{S}(standardize)
 function Empirical(; standardize = nothing, kws...)
     haskey(kws, :shrinkage) && throw(ArgumentError(
-        "an Empirical margin has no fitted curves to shrink; shrinkage is a keyword of Parametric(F; shrinkage = …)"))
+        "an Empirical margin has no fitted curves to shrink; the shrinkage of a Parametric margin is set by " *
+        "MSTFit(shrinkage = (v = Shrink(λ),))"))
     isempty(kws) || throw(ArgumentError("Empirical takes the keyword standardize only, got $(join(keys(kws), ", "))"))
     return Empirical(standardize === nothing ? nothing : _season_value(standardize, "standardize"; names = (:μ, :σ)))
 end
@@ -69,37 +73,35 @@ function _family_names(F, what)
 end
 
 """
-    Parametric(F; season = nothing, shrinkage = 0.0)
+    Parametric(F; season = nothing)
 
 The margin of the continuous family `F` (`Normal`, `Gamma`, `Weibull`, `LogNormal`, … any family with a
 SmoothPeriodicStatsModels `seasonal_family`) per site, whose parameters are seasonal curves of each label.
 
 `season` is the season of the parameters (a degree, `Seasons(...)`, `Monthly()`, a basis or a NamedTuple per
-parameter); `nothing` takes the model's. `shrinkage = λ` adds `λ‖θ - θ₀‖²` to the fit of each label at a site, with θ
-the coefficients of the label and θ₀ those of the site's fit over all labels, which also starts each label. A site with
-fewer than two values of its own takes θ₀ from the values it pools, with a warning.
+parameter); `nothing` takes the model's. [`MSTFit`](@ref) sets its shrinkage.
 """
 struct Parametric{F,S} <: AbstractMargin
     family::F
     season::S
-    shrinkage::Float64
-    function Parametric{F,S}(family::F, season::S, shrinkage = 0.0) where {F,S}
+    function Parametric{F,S}(family::F, season::S) where {F,S}
         (family isa Type && family <: ContinuousUnivariateDistribution) || throw(ArgumentError(
             "Parametric takes a continuous family such as Normal or Gamma, got $(repr(family)); for an atom at a " *
             "bound, wrap the margin in ZeroInflated(…)"))
         names = _family_names(family, "Parametric($(nameof(family)))")
         season === nothing || _season_value(season, "Parametric($(nameof(family)))"; names)
-        (shrinkage isa Real && !(shrinkage isa Bool) && isfinite(shrinkage) && shrinkage >= 0) || throw(ArgumentError(
-            "shrinkage must be a finite nonnegative number, got $(repr(shrinkage))"))
-        return new{F,S}(family, season, shrinkage + 0.0)    # + 0.0 turns -0.0 into 0.0, so that hash agrees with ==
+        return new{F,S}(family, season)
     end
 end
-Parametric(family::F, season::S, shrinkage = 0.0) where {F,S} = Parametric{F,S}(family, season, shrinkage)
-function Parametric(family; season = nothing, shrinkage = 0.0)
+Parametric(family::F, season::S) where {F,S} = Parametric{F,S}(family, season)
+function Parametric(family; season = nothing, kws...)
+    haskey(kws, :shrinkage) && throw(ArgumentError(
+        "the shrinkage of a Parametric margin belongs to the algorithm: MSTFit(shrinkage = (v = Shrink(λ),))"))
+    isempty(kws) || throw(ArgumentError("Parametric takes the keyword season only, got $(join(keys(kws), ", "))"))
     F = family isa Union{DataType,UnionAll} ? Base.typename(family).wrapper : family
     F isa Type && F <: ContinuousUnivariateDistribution && season !== nothing &&
         (season = _season_value(season, "Parametric($(nameof(F)))"; names = _family_names(F, "Parametric")))
-    return Parametric(F, season, shrinkage)
+    return Parametric(F, season)
 end
 
 """
@@ -209,13 +211,11 @@ _label_path(path) = LabelPath(Blocks._path_columns(path)...)
 
 const DEFAULT_SEASON = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)
 
-const DEFAULT_ESTIMATOR = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1)
+const DEFAULT_COVARIANCE = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1)
 
 """
     MSTWeatherGen(; regimes = nothing, season = Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11),
-                  variables, transitions = Window(30),
-                  estimator = PairwiseCensored(pairs = SampledPairs(ncenters = 15, npartners = 15), maxlag = 1),
-                  order = 1, nodes = 12, switch = :transport)
+                  variables, transitions = Window(30), order = 1, nodes = 12, switch = :transport)
 
 The multivariate space-time weather generator of Obakrim et al. (2025): given weather-type labels, a latent Gaussian
 field over the variables and sites with a Gneiting-Matérn covariance per label, and per-variable margins.
@@ -227,39 +227,37 @@ field over the variables and sites with a Gneiting-Matérn covariance per label,
   `π²`); the others are constant.
 - `variables` is a NamedTuple of margins, such as `(RR = ZeroInflated(Empirical()), TX = Parametric(Normal; season = 2))`.
 - `transitions` is `Window(L)` or a season value.
-- `estimator` fits the covariance of each label by the censored pairwise likelihood; its `start`, `lower` and `upper`
-  name parameters as the season does, and the bounds narrow the parameter space.
 - `order` is the order of the vector autoregression of the latent field, and `nodes` the number of period indices
   where smooth covariances are built for simulation.
 - `switch` sets the latent state at a change of cell (label, season level or node): `:transport` moves the state of
   the last `order` days to the stationary law of the new cell by the optimal transport map; `:carryover` keeps it, as
   the paper does, which distorts the variance of the days after the change.
 """
-struct MSTWeatherGen{R,S,V<:NamedTuple,T,E} <: SWGC.AbstractGenerator
+struct MSTWeatherGen{R,S,V<:NamedTuple,T} <: SWGC.AbstractGenerator
     regimes::R
     season::S
     variables::V
     transitions::T
-    estimator::E
     order::Int
     nodes::Int
     switch::Symbol
-    function MSTWeatherGen{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes,
-            switch) where {R,S,V<:NamedTuple,T,E}
+
+    function MSTWeatherGen{R,S,V,T}(regimes, season, variables, transitions, order, nodes,
+            switch) where {R,S,V<:NamedTuple,T}
         (regimes === nothing || regimes isa LabelPath) || throw(ArgumentError(
             "regimes must be nothing or a path, a table with a date and a z column or (dates, z), got a $(typeof(regimes))"))
         _season_value(season, "the model"; names = :any)
         _check_variables(variables, season)
         season isa NamedTuple && _expand_names(season, length(variables), "the model season")
         transitions isa Window || _season_value(transitions, "transitions")
-        _check_estimator(estimator, length(variables))
-        _check_count(order, "order")
-        _check_count(nodes, "nodes")
+        SWGC.check_count(order, "order")
+        SWGC.check_count(nodes, "nodes")
         _check_switch(switch)
-        return new{R,S,V,T,E}(regimes, season, variables, transitions, estimator, order, nodes, switch)
+        return new{R,S,V,T}(regimes, season, variables, transitions, order, nodes, switch)
     end
 end
-function MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes, switch = :transport)
+
+function MSTWeatherGen(regimes, season, variables, transitions, order, nodes, switch = :transport)
     variables === nothing && throw(ArgumentError(
         "MSTWeatherGen needs `variables`, a NamedTuple of margins such as (RR = ZeroInflated(Empirical()), TX = Empirical())"))
     variables isa NamedTuple || throw(ArgumentError(
@@ -268,13 +266,17 @@ function MSTWeatherGen(regimes, season, variables, transitions, estimator, order
     path = _label_path(regimes)
     s = _season_value(season, "the model"; names = :any)
     tr = transitions isa Window ? transitions : _season_value(transitions, "transitions")
-    return MSTWeatherGen{typeof(path),typeof(s),typeof(variables),typeof(tr),typeof(estimator)}(path, s, variables, tr,
-        estimator, _check_count(order, "order"), _check_count(nodes, "nodes"), _check_switch(switch))
+    return MSTWeatherGen{typeof(path),typeof(s),typeof(variables),typeof(tr)}(path, s, variables, tr,
+        SWGC.check_count(order, "order"), SWGC.check_count(nodes, "nodes"), _check_switch(switch))
 end
 
-MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing, transitions = Window(30),
-    estimator = DEFAULT_ESTIMATOR, order = 1, nodes = 12, switch = :transport) =
-    MSTWeatherGen(regimes, season, variables, transitions, estimator, order, nodes, switch)
+function MSTWeatherGen(; regimes = nothing, season = DEFAULT_SEASON, variables = nothing, transitions = Window(30),
+        order = 1, nodes = 12, switch = :transport, kws...)
+    haskey(kws, :estimator) && throw(ArgumentError(
+        "the estimator of the covariance belongs to the algorithm: fit(model, data, MSTFit(covariance = PairwiseCensored(…)))"))
+    isempty(kws) || throw(ArgumentError("MSTWeatherGen has no keyword $(join(keys(kws), ", "))"))
+    return MSTWeatherGen(regimes, season, variables, transitions, order, nodes, switch)
+end
 
 _check_switch(s) = s isa Symbol && s in (:transport, :carryover) ? s :
     throw(ArgumentError("switch must be :transport or :carryover, got $(repr(s))"))
@@ -352,9 +354,10 @@ function covariance_settings(e::PairwiseCensored, p::Integer)
     return NamedTuple{names}(Tuple(lower)), NamedTuple{names}(Tuple(upper)), start
 end
 
-function _check_estimator(e, p::Integer)
+# the checks of the covariance estimator `e` that do not depend on the number of variables
+function _check_covariance(e)
     e isa PairwiseCensored || throw(ArgumentError(
-        "the estimator of MSTWeatherGen is PairwiseCensored(…), got $(repr(e))"))
+        "the covariance of MSTFit is fitted by PairwiseCensored(…), got $(repr(e))"))
     e.given === nothing || e.given === :none || throw(ArgumentError(
         "MSTWeatherGen fits the unconditional likelihood of its field: the estimator needs given = :none (or nothing), " *
         "got given = $(repr(e.given))"))
@@ -365,20 +368,21 @@ function _check_estimator(e, p::Integer)
             "the $name of the MSTWeatherGen estimator names the parameters, as in $name = (c = 50.0,); the vector " *
             "[c, a, α, β, δ, ν] is that of a ConditionalField, got $(repr(v))"))
     end
+    return e
+end
+
+function _check_estimator(e, p::Integer)
+    _check_covariance(e)
     covariance_settings(e, p)
     return e
 end
 
-function _check_count(n, what)
-    (n isa Integer && !(n isa Bool) && n >= 1) || throw(ArgumentError("$what must be an integer of at least 1, got $(repr(n))"))
-    return Int(n)
-end
 
 # the level of each period index of an indicator or constant basis, and the number of levels; `nothing` when smooth
-_levels(::SPSM.ConstantBasis) = (ones(Int, 366), 1)
+_levels(::SPSM.ConstantBasis) = (ones(Int, _PERIOD), 1)
 function _levels(b::SPSM.IndicatorBasis)
-    lev = Vector{Int}(undef, 366)
-    for t in 1:366
+    lev = Vector{Int}(undef, _PERIOD)
+    for t in 1:_PERIOD
         g = b.split_by(t)
         j = findfirst(==(g), b.levels)
         j === nothing && throw(ArgumentError(

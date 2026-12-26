@@ -22,8 +22,8 @@ end
     wd, z = fd.wd, fd.z
     N = length(z)
     ctx = B.FitContext(wd; name = :RR, z, K = 2, solver = LBFGS())
-    θ = B.fit_block(Rain(occurrence = Occurrence(from = :data)), ctx)
-    @test θ isa B.RainParams && !θ.occurrence.reused && !θ.occurrence.delegate && !θ.occurrence.monthly
+    θ = B.fit_block(Rain(occurrence = Occurrence()), ctx)
+    @test θ isa B.RainParams && θ.occurrence isa B.PeriodicOccurrenceParams && !θ.occurrence.reused
 
     @testset "occurrence" begin
         ref = readfix("rain_occurrence.json")
@@ -31,7 +31,7 @@ end
         @test isapprox(B._hmm_coefs(θ.occurrence.model).B, θB; rtol = 1e-6, atol = 1e-8)
         @test isapprox(θ.occurrence.P, fixture_pcurves(); rtol = 1e-6)
         @test size(θ.occurrence.P) == (2, 3, 2, 366) && θ.occurrence.dof == 2 * 3 * 2 * 3
-        @test θ.occurrence.nobs == 3 * (N - 1) && θ.occurrence.thresholds === nothing && θ.occurrence.copula === nothing
+        @test θ.occurrence.nobs == 3 * (N - 1) && B._occ_dependence(θ.occurrence) === nothing
         RO = Float64.(wd[:RR] .> 0)
         @test θ.occurrence.pwet ≈ vec(mean(RO[:, 2:end]; dims = 2))
         # the log-likelihood is the sum of the Bernoulli terms
@@ -58,13 +58,13 @@ end
         @test B.nparams(Rain(), θ) == θ.occurrence.dof + θ.amount_dof
         # the cached laws are the mixtures of the model
         fb = B.FittedBlock(Rain(), θ, 0.0, 0, 0)
-        mm = B.marginal(fb, 2, 1, 100)
+        mm = B._marginal(fb, 2, 1, 100)
         @test mm isa MixtureModel && probs(mm) ≈ w[:, 100, 1, 2] && scale.(components(mm)) ≈ θ.expmix[2][:, 100, 1, 2]
     end
 
-    @testset "copula" begin
+    @testset "dependence" begin
         ref = readfix("rain_cov.json")
-        cop = θ.copula
+        cop = θ.dependence
         RR = Float64.(wd[:RR])
         cors, covs = nestedarray(ref["cor_RR"]), nestedarray(ref["cov_RR"])
         for k in 1:2
@@ -75,11 +75,9 @@ end
         @test cop.by === :regime && cop.independent == (2,)      # `:last` is the driest regime
         @test cop.used[1] == cop.estimated[1] && cop.used[2] == Matrix(1.0I, 3, 3)
         @test all(C -> isposdef(C) && all(diag(C) .≈ 1), cop.estimated)
-        θm = B.fit_block(Rain(occurrence = Occurrence(from = :data),
-            copula = MultisiteGaussian(by = :month, estimator = PairwiseRank())), ctx)
-        @test length(θm.copula.estimated) == 12 && θm.copula.independent == ()
-        θp = B.fit_block(Rain(occurrence = Occurrence(from = :data), copula = MultisiteGaussian(by = :pooled)), ctx)
-        @test length(θp.copula.estimated) == 1
+        θm = B.fit_block(Rain(occurrence = Occurrence(),
+            dependence = MultisiteGaussian(by = :month)), ctx)
+        @test length(θm.dependence.estimated) == 12 && θm.dependence.independent == ()
     end
 end
 
@@ -91,7 +89,7 @@ ranks(x) = invperm(sortperm(x))
     Σ = [1.0 0.6 0.2; 0.6 1.0 0.5; 0.2 0.5 1.0]
     X = exp.((Matrix(cholesky(Σ).L * randn(rng, 3, n)) .+ 5) ./ 3)
     mask = trues(3, n)
-    dep = MultisiteGaussian(estimator = PairwiseRank())
+    dep = MultisiteGaussian()
     C = only(B.fit_dependence(dep, PairwiseRank(), X, mask, [1:n]))
     @test isapprox(C, Σ; atol = 0.08) && isposdef(C) && all(diag(C) .≈ 1)
     # the rank correlation is mapped as 2 sin(π ρₛ / 6)

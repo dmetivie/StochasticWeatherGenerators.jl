@@ -2,6 +2,13 @@
 
 ## [0.1.0] - Unreleased
 
+### Changed before the first release
+These changes supersede the names below.
+- `ConditionalField` has no `estimator`: `PairwiseCensored(…)` is given in the algorithm, as
+  `TwoStage(RR = (dependence = PairwiseCensored(…),))`. A `Rain` takes the field as `dependence`, not `copula`.
+- `draw!(rng, x, θ; regime, t, past, lower, upper)`, the signature of Blocks, for the stationary and the seasonal
+  fields.
+
 ### Added
 - `season`, `by` and `switch`, keywords of `ConditionalField`: a covariance per regime (`by = :regime`) whose parameters
   change with the day of the year as trigonometric curves of degree `season`, on the links onto the bounds of the

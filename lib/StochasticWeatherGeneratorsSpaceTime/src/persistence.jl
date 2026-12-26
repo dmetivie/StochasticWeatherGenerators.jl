@@ -52,15 +52,14 @@ end
 
 function SWGC.to_plain(x::ConditionalField)
     return SWGC.to_plain(x, (structure=x.structure isa Type ? Blocks.encode_field(x.structure) : x.structure, lag=x.lag,
-        sampler=x.sampler, season=x.season, by=x.by, switch=x.switch, estimator=x.estimator, threshold=x.threshold,
+        sampler=x.sampler, season=x.season, by=x.by, switch=x.switch, threshold=x.threshold,
         ties=x.ties, resolution=x.resolution, clamp=x.clamp, distances=x.distances))
 end
 
 function SWGC.from_plain(::Type{ConditionalField}, fields::NamedTuple, version::VersionNumber)
-    f = _saved_fields(ConditionalField, fields, version;
-        added=(sampler=ForwardSampler(), season=0, by=:pooled, switch=:carryover))
+    f = _saved_fields(ConditionalField, fields, version)
     return ConditionalField(Blocks.decode_field(f.structure); lag=f.lag, sampler=f.sampler, season=f.season, by=f.by,
-        switch=f.switch, estimator=f.estimator, threshold=f.threshold, ties=f.ties, resolution=f.resolution, clamp=f.clamp,
+        switch=f.switch, threshold=f.threshold, ties=f.ties, resolution=f.resolution, clamp=f.clamp,
         distances=f.distances)
 end
 

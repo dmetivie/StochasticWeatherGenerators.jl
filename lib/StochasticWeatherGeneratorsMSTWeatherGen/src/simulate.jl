@@ -48,15 +48,15 @@ function _nodes(season, n::Integer)
         lev, L = lv
         return Int[something(findfirst(==(l), lev), 0) for l in 1:L], lev
     end
-    n = min(Int(n), 366)
-    τ = [floor(Int, 366 * (j - 0.5) / n) + 1 for j in 1:n]
-    return τ, [argmin(j -> _cyclic_distance(t, τ[j]), 1:n) for t in 1:366]
+    n = min(Int(n), _PERIOD)
+    τ = [floor(Int, _PERIOD * (j - 0.5) / n) + 1 for j in 1:n]
+    return τ, [argmin(j -> _cyclic_distance(t, τ[j]), 1:n) for t in 1:_PERIOD]
 end
 
 # the period indices of the day before and the day after a day of period index t: 29 February (60) is skipped by the
 # years without it
-_previous(t) = t == 1 ? (366,) : t == 61 ? (60, 59) : (t - 1,)
-_next(t) = t == 366 ? (1,) : t == 59 ? (60, 61) : (t + 1,)
+_previous(t) = t == 1 ? (_PERIOD,) : t == 61 ? (60, 59) : (t - 1,)
+_next(t) = t == _PERIOD ? (1,) : t == 59 ? (60, 61) : (t + 1,)
 
 """
     visited_labels(R::FittedRegimes) -> BitMatrix
@@ -70,7 +70,7 @@ function visited_labels(R)
     changed = true
     while changed
         changed = false
-        for t in 1:366, k in 1:K
+        for t in 1:_PERIOD, k in 1:K
             reach[k, t] && continue
             if any(reach[j, s] && R.A[j, k, s] > 0 for s in _previous(t) for j in 1:K)
                 reach[k, t] = true
@@ -151,13 +151,13 @@ end
 function _reachable_pairs(R, reach::BitMatrix, cell::Matrix{Int}, node::Vector{Int}, order::Int)
     K = R.K
     pairs = Set{Tuple{Int,Int}}()
-    for t in 1:366, s in _previous(t), j in 1:K, k in 1:K
+    for t in 1:_PERIOD, s in _previous(t), j in 1:K, k in 1:K
         (reach[j, s] && reach[k, t] && R.A[j, k, s] > 0) || continue
         a, b = cell[j, node[s]], cell[k, node[t]]
         a != b && a > 0 && b > 0 && push!(pairs, (a, b))
     end
     order >= 2 || return sort!(collect(pairs))
-    for t1 in 1:366, k1 in 1:K
+    for t1 in 1:_PERIOD, k1 in 1:K
         R.clim[k1, t1] > 0 || continue
         a = cell[k1, node[t1]]
         front = Set([(k1, t1)])
@@ -190,7 +190,7 @@ function latent_factors(c::CovarianceFit, R, distances::AbstractMatrix, order::I
     R.K == K || throw(DimensionMismatch("the regimes have $(R.K) labels and the covariance $K"))
     reach = visited_labels(R)
     cell = zeros(Int, K, nn)
-    for t in 1:366, k in 1:K
+    for t in 1:_PERIOD, k in 1:K
         reach[k, t] && (cell[k, node[t]] = 1)
     end
     todo = [(k, ν) for ν in 1:nn for k in 1:K if cell[k, ν] == 1]

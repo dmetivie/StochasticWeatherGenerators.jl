@@ -6,8 +6,8 @@
 Supertype of the blocks of a [`ProductGenerator`](@ref): the model of one variable given the regimes and its parents.
 
 A block implements [`fit_block`](@ref), [`simulate_block!`](@ref) and [`nparams`](@ref), and optionally
-[`outputs`](@ref), [`inputs`](@ref), [`memory`](@ref), [`scope`](@ref), [`innovations`](@ref),
-[`derived_quantities`](@ref), `likelihood_kind` and `capabilities`.
+[`outputs`](@ref), [`inputs`](@ref), [`memory`](@ref), `scope`, [`innovations`](@ref),
+[`derived_quantities`](@ref), [`likelihood_objective`](@ref), [`is_penalized`](@ref) and `capabilities`.
 
 Experimental: may change in minor releases.
 """
@@ -69,7 +69,13 @@ Return the [`AbstractScope`](@ref) of `block`; the default is [`StateScope`](@re
 """
 scope(b::AbstractBlock) = StateScope()
 
-SWGC.likelihood_kind(b::AbstractBlock) = :none
+"""
+    likelihood_objective(block)
+
+Return the objective of the log-likelihood that `block` reports (see `LikelihoodTerm`); the default is
+`:conditional`, given the regimes, the parents and the previous days.
+"""
+likelihood_objective(b::AbstractBlock) = :conditional
 SWGC.capabilities(b::AbstractBlock) = (;)
 
 """
@@ -80,11 +86,41 @@ Return what `block` offers to its children besides its values, such as `:innovat
 derived_quantities(b::AbstractBlock) = (:innovations,)
 
 """
-    has_additional_loss(block)
+    fitted_quantity(block, θ, q, values, ctx::FitContext)
 
-Return `true` when `block` or one of its parts is fitted with an `additional_loss`.
+Return the derived quantity `q` of the fitted `block` with parameters `θ` on its training `values`, for a child whose
+input is `variable => q`.
 """
-has_additional_loss(b::AbstractBlock) = false
+fitted_quantity(b::AbstractBlock, θ, q::Symbol, values, ctx) =
+    q === :innovations ? innovations(b, θ, values, ctx) :
+    not_available("the derived quantity $(repr(q)) of a $(nameof(typeof(b))) block at fit time")
+
+"""
+    is_penalized(estimator)
+    is_penalized(block, estimator)
+
+Return `true` when the fit maximises more than the log-likelihood: an `additional_loss`, a shrinkage, or data pooled
+from other stations. An estimator is not penalized by default, and a block is as penalized as its estimator.
+"""
+is_penalized(est) = false
+is_penalized(b::AbstractBlock, est) = is_penalized(est)
+
+"""
+    default_estimator(x)
+
+Return the estimator of the block or part `x` when the algorithm gives none: a NamedTuple of the estimators of its
+parts, a single estimator, or `nothing` for a block fitted without one.
+"""
+default_estimator(x) = nothing
+
+"""
+    accepts_estimator(x, est)
+
+Return `true` when the block or part `x` can be fitted by the estimator `est`; the default accepts its
+[`default_estimator`](@ref) type only.
+"""
+accepts_estimator(x, est) = est === nothing ? default_estimator(x) === nothing :
+    Base.typename(typeof(est)) === Base.typename(typeof(default_estimator(x)))
 
 """
     fit_block(block, ctx::FitContext)
@@ -131,10 +167,10 @@ latent_past(b::AbstractBlock, past) = nothing
 # ---------------------------------------------------------------- fit context
 
 """
-    FitContext(data::WeatherData; name, z, K, past, maxmemory, parents, regimes, solver, rng, verbose, additional_loss)
+    FitContext(data::WeatherData; name, z, K, past, maxmemory, parents, regimes, solver, rng, verbose, estimator, weights)
 
-What a block sees when it fits: the complete window `data`, the hard regime path `z` in `1:K`, the days `past` before
-the window and the outputs of its `parents`.
+What a block sees when it fits: the complete window `data`, the hard regime path `z` in `1:K` and the N×K regime
+`weights` (one-hot on `z` when not given), the days `past` before the window and the outputs of its `parents`. `estimator` is the estimator of the block in the algorithm of the fit.
 
 The accessors are `hard_regimes`, `weights`, `observations`, `past_observations` and `parent_output`.
 `past` is a NamedTuple of D×M matrices or a `WeatherData`, of which the last complete days are kept.
@@ -154,7 +190,7 @@ struct FitContext{D<:WeatherData,W<:AbstractMatrix,R,S,G<:AbstractRNG}
     solver::S
     rng::G
     verbose::Bool
-    additional_loss::Any
+    estimator::Any
 end
 
 # the trailing run of days complete in every station, at most `m` of them, as a Matrix{Float64}
@@ -176,18 +212,30 @@ end
 
 function FitContext(data::WeatherData; name::Symbol, z::AbstractVector{<:Integer} = ones(Int, length(dates(data))),
         K::Integer = maximum(z), past = nothing, maxmemory = nothing, parents::NamedTuple = (;), regimes = nothing,
-        solver = nothing, rng::AbstractRNG = Random.Xoshiro(0), verbose::Bool = false, additional_loss = nothing,
+        solver = nothing, rng::AbstractRNG = Random.Xoshiro(0), verbose::Bool = false, estimator = nothing,
         weights = nothing)
-    weights === nothing || not_available("soft regime weights in FitContext")
     length(z) == length(dates(data)) || throw(DimensionMismatch(
         "z has $(length(z)) values for $(length(dates(data))) days"))
     zi = collect(Int, z)
-    W = _onehot(zi, K)
+    W = weights === nothing ? _onehot(zi, K) : _check_weights(weights, length(zi), K)
     cal = SWGC.calendar(data)
     n2t = Int[SWGC.period_index(cal, d) for d in dates(data)]
     return FitContext(name, data, _past_namedtuple(past, maxmemory), W, zi, Int(K), n2t, SWGC.period(cal), cal,
-        parents, regimes, solver, rng, verbose, additional_loss)
+        parents, regimes, solver, rng, verbose, estimator)
 end
+
+# soft regime weights: an N×K matrix of nonnegative numbers whose rows sum to one
+function _check_weights(W::AbstractMatrix{<:Real}, N::Integer, K::Integer)
+    size(W) == (N, K) || throw(DimensionMismatch("the weights are $(join(size(W), "×")), expected $N×$K"))
+    all(x -> isfinite(x) && x >= 0, W) || throw(ArgumentError("the weights must be finite and nonnegative"))
+    all(n -> isapprox(sum(view(W, n, :)), 1; atol = 1e-8), 1:N) ||
+        throw(ArgumentError("the weights of each day must sum to one"))
+    return Matrix{Float64}(W)
+end
+_check_weights(W, N, K) = throw(ArgumentError("the weights must be an N×K matrix, got a $(typeof(W))"))
+
+# whether the regimes of the fit are posterior weights rather than a path
+_soft(ctx::FitContext) = !(ctx.W isa SPSM.OneHot)
 
 """
     hard_regimes(ctx::FitContext)
@@ -199,7 +247,8 @@ hard_regimes(ctx::FitContext) = ctx.z
 """
     weights(ctx::FitContext)
 
-Return the N×K regime weights of the window (hard, as `OneHot`).
+Return the N×K regime weights of the window: `OneHot` on the regime path, or the posterior probabilities of a fit
+with `decode = Posterior()`.
 """
 weights(ctx::FitContext) = ctx.W
 
@@ -228,7 +277,8 @@ end
 """
     parent_output(ctx::FitContext, v)
 
-Return `(values, innovations)` of the parent variable `v` of the block being fitted.
+Return `(values, innovations, derived)` of the parent variable `v` of the block being fitted; `derived` holds the
+quantity `q` of an input `v => q`.
 """
 function parent_output(ctx::FitContext, v::Symbol)
     haskey(ctx.parents, v) || throw(ArgumentError(

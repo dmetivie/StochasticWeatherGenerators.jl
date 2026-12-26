@@ -1,16 +1,16 @@
 # L2: the occurrence given the correlated normals, and the calibration of a simulated ensemble.
 
-# a fitted WGEN assembled from monthly tables `P` (1×D×H×12) and matrices `Ω`, as the engine would store it
-function manual_wgen(P, Ω; order = round(Int, log2(size(P, 3))), spec = WGEN(order = order, counting = :legacy))
+# a fitted Wilks1998 assembled from monthly tables `P` (1×D×H×12) and matrices `Ω`, as the engine would store it
+function manual_wgen(P, Ω; order = round(Int, log2(size(P, 3))), spec = Wilks1998(order = order))
     wd = rr_data()
     D = size(P, 2)
     cop = B.GaussianDependenceParams(:month, Ω)
-    occ = B.OccurrenceParams(nothing, P, quantile.(Normal(), P), cop, fill(0.4, D), false, false, true, 0.0, 0, 0)
+    occ = B.MonthlyOccurrenceParams(P, quantile.(Normal(), P), cop, fill(0.4, D), 0.0, 0, 0)
     θ = B.RainParams(occ, nothing, nothing, nothing, nothing, 0.0, 0, 0)
     fb = B.FittedBlock(B.product(spec).blocks.RR, θ, nothing, 0, 0)
-    R, _ = B.fit_regimes(B.NoRegimes(), wd, (;), nothing)
+    R, _ = B.fit_regimes(B.NoRegimes(), nothing, wd, (;), nothing)
     params = B.ProductParams(R, (RR = fb,), [:RR], order, nothing)
-    return SWGC.FittedGenerator(spec, params, SWGC.FitInfo(wd; loglikelihood = nothing, dof = nothing, nobs = 0, history = (;)))
+    return SWGC.FittedGenerator(spec, params, SWGC.FitInfo(wd; history = (;)))
 end
 
 # the occurrences of `U` thresholded at the monthly tables, the slow way (state updated day by day, oldest day first)
@@ -81,7 +81,7 @@ end
     months = month.(days)
     paircor(M, m, i, j) = cor(M[i, months .== m], M[j, months .== m])
     for p in (1, 2)
-        g = fit(wd, WGEN(order = p); seed = 11, verbose = false)
+        g = fit(Wilks1998(order = p), wd; seed = 11, verbose = false)
         sims = simulate(g, days; nsim = 200, seed = 5)
         S = sims[:RO]                              # D × N × members
         @test size(S) == (3, length(days), 200)

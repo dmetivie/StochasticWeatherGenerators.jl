@@ -12,6 +12,9 @@
     N = size(RR, 2)
     margins = codepaper_margins()
     reflaws = B.rain_distributions(θref, T; a = 0.1, b = 1.0)
+    # the context of the fit of the Rain block `b` given the true regimes, its amounts by `amount`
+    rain_ctx(b, amount) = B.FitContext(cp.wd; name = :RR, z, K, past = cp.past, solver = LBFGS(),
+        estimator = B._resolve_estimator(b, (occurrence = OccurrenceFit(from = :data), amount), "RR"))
 
     @testset "M1: the laws" begin
         # the same laws from the cache of a Spliced part
@@ -45,9 +48,9 @@
         e = cpfix("egpd_cell.json")
         y, t, θ0, uref = Float64.(e["y"]), Int.(e["t"]), Float64.(e["theta0"]), Float64.(e["u"])
         @test length(y) == e["n"] && e["retcode"] == "Success"
-        spec = Seasonal(EGPD; season = 2, solver = NelderMead(), maxiters = e["maxiters"],
+        est = MaximumLikelihood(solver = NelderMead(), maxiters = e["maxiters"],
             additional_loss = CurveTarget(:κ; target = 1.0, scale = e["penalty"]))
-        u, info = B._fit_tail(spec, y, t, θ0, T; maxiters = e["maxiters"], solver = nothing)
+        u, info = B._fit_tail(Seasonal(EGPD; season = 2), est, y, t, θ0, T; maxiters = e["maxiters"], solver = nothing)
         reldiff = maximum(abs.(u .- uref) ./ max.(abs.(uref), 1e-300))
         @info "M3: EGPD cell fit" iterations = (info.iterations, e["iterations"]) max_relative_difference = reldiff
         # the objective of the paper code at the coefficients, times n
@@ -67,9 +70,8 @@
     end
 
     @testset "M4: the margins of a Rain block given the true regimes" begin
-        b = Rain(occurrence = Occurrence(from = :data), amount = margins, copula = nothing)
-        ctx = B.FitContext(cp.wd; name = :RR, z, K, past = cp.past, solver = LBFGS())
-        θ = B.fit_block(b, ctx)
+        b = Rain(amount = margins, dependence = nothing)
+        θ = B.fit_block(b, rain_ctx(b, codepaper_estimator()))
         sp = θ.amounts
         @test size(sp.weight) == (K, D, 5) && size(sp.tailcoef) == (K, D, 15) && size(sp.pooled) == (D, 15)
         @test isempty(sp.fallback) && θ.amount_nobs == count(RR .>= 0.1)
@@ -115,14 +117,13 @@
     @testset "M6: the margins of the paper code at d025421: pooled starts, maximum likelihood, shrinkage" begin
         S = cpfix_d025421("margins.json")
         @test S["settings"]["maxiters"] == 10_000 && S["settings"]["maxiters_pooled"] == 5000
-        ctx = B.FitContext(cp.wd; name = :RR, z, K, past = cp.past, solver = LBFGS())
+        b = Rain(amount = margins, dependence = nothing)
         for name in ("none", "tame")
             λ, λξ = S["shrinkage"][name]["shrinkage"], S["shrinkage"][name]["ξ_shrinkage"]
             fix = S["fits"][name]
             ref, pref = fixmargins(fix["margins"]), fixmargins(fix["pooled"])
-            spec = codepaper_margins(; maxiters = 10_000, pooled_maxiters = 5000, shrinkage = λ,
-                harmonic_shrinkage = λξ == 0 ? (;) : (ξ = λξ,), weight = SeasonalProbability(season = 2, shrinkage = λ))
-            sp = B.fit_block(Rain(occurrence = Occurrence(from = :data), amount = spec, copula = nothing), ctx).amounts
+            est = codepaper_estimator(; maxiters = 10_000, pooled_maxiters = 5000, shrinkage = Shrink(λ; extra = λξ == 0 ? (;) : (ξ = λξ,)), weight = MaximumLikelihood(shrinkage = Shrink(λ)))
+            sp = B.fit_block(b, rain_ctx(b, est)).amounts
             @test isempty(sp.fallback)
             for s in 1:D
                 @test sp.pooled[s, :] ≈ [pref.κ[1, s, :]; pref.σ[1, s, :]; pref.ξ[1, s, :]] rtol = 1e-6

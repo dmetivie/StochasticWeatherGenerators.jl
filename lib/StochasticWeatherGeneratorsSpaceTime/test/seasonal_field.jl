@@ -34,10 +34,6 @@
             @test eval(Meta.parse(repr(x))) == x
             @test SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(x)))) == x
         end
-        # a file written before season, by and switch reads as a stationary field
-        plain = JSON.parse(JSON.json(SWGC.to_plain(ConditionalField(lag = 3))))
-        foreach(k -> delete!(plain["fields"], k), ("season", "by", "switch"))
-        @test SWGC.from_plain(plain) == ConditionalField(lag = 3)
     end
 
     @testset "the fitted field: structures and read-outs" begin
@@ -115,7 +111,7 @@
         X2 = zeros(D, L)
         for n in w
             m = min(n - 1, lag)
-            Blocks.draw!(rng, view(X2, :, n), θ, X2[:, n-1:-1:n-m]; regime = z[n], t = n2t[n], lower = lo[:, n], upper = up[:, n])
+            Blocks.draw!(rng, view(X2, :, n), θ; past = X2[:, n-1:-1:n-m], regime = z[n], t = n2t[n], lower = lo[:, n], upper = up[:, n])
         end
         @test X2 == X
     end
@@ -189,18 +185,17 @@
     end
 
     @testset "fit and simulation of a Rain block" begin
-        margins = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 1, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
-            maxiters = 60, additional_loss = CurveTarget(:κ)); at = 1.0, weight = SeasonalProbability(season = 1))
         est = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5])
-        ctx() = Blocks.FitContext(cp.wd; name = :RR, z, K = 2, past = cp.past, solver = LBFGS(), rng = Xoshiro(7))
-        rain(; kw...) = Rain(occurrence = Occurrence(from = :data), amount = margins,
-            copula = ConditionalField(GneitingMatern; ties = :jitter, distances = h, estimator = est, kw...))
-        θs = Blocks.fit_block(rain(), ctx())
-        θ = Blocks.fit_block(rain(season = 1, by = :regime, switch = :transport), ctx())
-        f = θ.copula
+        rain(; kw...) = Rain(amount = field_margins(), dependence = ConditionalField(GneitingMatern; ties = :jitter, distances = h, kw...))
+        ctx(b) = Blocks.FitContext(cp.wd; name = :RR, z, K = 2, past = cp.past, solver = LBFGS(), rng = Xoshiro(7),
+            estimator = rain_estimator(b; amount = field_margins_estimator(maxiters = 60), dependence = est))
+        fit_rain(; kw...) = (b = rain(; kw...); Blocks.fit_block(b, ctx(b)))
+        θs = fit_rain()
+        θ = fit_rain(season = 1, by = :regime, switch = :transport)
+        f = θ.dependence
         @test f isa ST.SeasonalFieldParams && f.season == 1 && f.by === :regime && size(f.β) == (18, 2)
         # the stationary fit starts it; the margins and the occurrence are the same
-        @test f.stationary == θs.copula.structure && f.npairs == θs.copula.npairs == (9, 24) && f.lag == 10
+        @test f.stationary == θs.dependence.structure && f.npairs == θs.dependence.npairs == (9, 24) && f.lag == 10
         @test θ.amounts.tailcoef == θs.amounts.tailcoef && θ.occurrence.P == θs.occurrence.P
         @test f.days == [count(==(1), z), count(==(2), z)] && all(f.iterations .> 0) && all(isfinite, f.loglik)
         # each regime does not lower the likelihood of its start
@@ -219,9 +214,9 @@
             @test f.loglik[g] >= ST._field_loglikelihood(P, F, β0)
         end
         # pooled over the regimes, constant per regime
-        fp = Blocks.fit_block(rain(season = 1), ctx()).copula
+        fp = fit_rain(season = 1).dependence
         @test size(fp.β) == (18, 1) && fp.days == [N] && fp.by === :pooled
-        fr = Blocks.fit_block(rain(by = :regime), ctx()).copula
+        fr = fit_rain(by = :regime).dependence
         @test size(fr.β) == (6, 2) && all(g -> all(==(fr.structures[g, 1]), fr.structures[g, :]), 1:2)
         # a regime without days takes the pooled fit
         f3 = ST._fit_seasonal_field(ConditionalField(season = 1, by = :regime), F, z, n2t, 3, m, lower, upper, h, (9, 24);

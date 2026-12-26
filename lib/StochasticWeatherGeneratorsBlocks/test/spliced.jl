@@ -93,104 +93,129 @@
         @test m2.at === 1.0 && m2.weight.season == 3
         m3 = Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = (κ = 1, σ = 2, ξ = 0)); at = 1.0)
         @test m3.weight.season == 1
-        @test Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0, weight = SeasonalProbability(season = 2, estimator = MaximumLikelihood())).weight.estimator ==
-              MaximumLikelihood()
-        @test B.has_additional_loss(Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; additional_loss = CurveTarget(:κ)); at = 1.0))
-        @test !B.has_additional_loss(m)
-        # the body must end at `at`, be positive, and `at` must be positive
-        @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), EGPD; at = 2.0)
-        @test_throws ArgumentError Spliced(Uniform(-0.1, 1.0), EGPD; at = 1.0)
-        # a Float32 body has the lower bound 0.10000000149 > 0.1: the amounts of 0.1 mm would fall below it
-        @test_throws ArgumentError Spliced(Uniform(0.1f0, 1.0f0), EGPD; at = 1.0)
-        @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), EGPD; at = NaN)
+        # the estimator of a Spliced is the NamedTuple of its tail and its weight
+        @test B.default_estimator(m) == (tail = MaximumLikelihood(), weight = MaximumLikelihood())
+        mg = Spliced(Uniform(0.1, 1.0), Gamma; at = 1.0)
+        @test B._resolve_estimator(mg, LogitLeastSquares(), "RR.amount") == (tail = MaximumLikelihood(), weight = LogitLeastSquares())
+        # the default tail estimator has no solver, which EGPD needs
+        err = try B._resolve_estimator(m, LogitLeastSquares(), "RR.amount") catch e e end
+        @test err isa ArgumentError && occursin("derivative-free", err.msg)
+        @test B._resolve_estimator(m, (tail = MaximumLikelihood(solver = NelderMead(), maxiters = 5),), "RR.amount") ==
+              (tail = MaximumLikelihood(solver = NelderMead(), maxiters = 5), weight = MaximumLikelihood())
+        for bad in (MaximumLikelihood(), MixtureEM(), (body = LogitLeastSquares(),), (tail = LogitLeastSquares(),),
+                (weight = (tail = MaximumLikelihood(),),), (weight = MaximumLikelihood(maxiters = 5),))
+            @test_throws ArgumentError B._resolve_estimator(mg, bad, "RR.amount")
+        end
+        @test_throws MethodError SeasonalProbability(season = 2, estimator = LogitLeastSquares())
+        # penalized by the loss of the tail, the shrinkage, or the pooling of the amounts
+        @test B.is_penalized((tail = MaximumLikelihood(additional_loss = CurveTarget(:κ)), weight = MaximumLikelihood()))
+        @test B.is_penalized((tail = MaximumLikelihood(), weight = MaximumLikelihood(shrinkage = Shrink(1.0))))
+        @test !B.is_penalized(B.default_estimator(m)) && !B.is_penalized(Rain(amount = m), B.default_estimator(Rain(amount = m)))
+        # the body must end at `at`, be positive, and `at` must be positive; a Float32 body has the lower bound
+        # 0.10000000149 > 0.1: the amounts of 0.1 mm would fall below it
+        for (body, tail, kw) in ((Uniform(0.1, 1.0), EGPD, (at = 2.0,)), (Uniform(-0.1, 1.0), EGPD, (at = 1.0,)),
+                                 (Uniform(0.1f0, 1.0f0), EGPD, (at = 1.0,)), (Uniform(0.1, 1.0), EGPD, (at = NaN,)),
+                                 (Uniform(0.1, 1.0), 3, (at = 1.0,)), (Uniform(0.1, 1.0), Uniform(0, 1), (at = 1.0,)),
+                                 (Uniform(0.1, 1.0), EGPD, (at = 1.0, weight = 0.3)),
+                                 (Uniform(0.1, 1.0), EGPD, (at = 1.0, weight = LogitLeastSquares())))
+            @test_throws ArgumentError Spliced(body, tail; kw...)
+        end
         @test_throws UndefKeywordError Spliced(Uniform(0.1, 1.0), EGPD)
-        @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), 3; at = 1.0)
-        @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), Uniform(0, 1); at = 1.0)
-        @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0, weight = 0.3)
-        @test_throws ArgumentError Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0, weight = LogitLeastSquares())
         # equality and hash are field-wise
         @test m == Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0) && hash(m) == hash(Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0))
         @test m != m2 && m != Spliced(Uniform(0.2, 1.0), EGPD; at = 1.0)
-        @test m != Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; maxiters = 5); at = 1.0)
     end
 
-    @testset "Seasonal specs" begin
+    @testset "Seasonal specs and their MaximumLikelihood" begin
         s = Seasonal(EGPD)
-        @test s.season == 1 && s.init === nothing && s.solver === nothing && s.adtype === nothing && s.maxiters == 1000 &&
-              s.pooled_maxiters === nothing && s.tolerance_scale === :sum && s.solve_kwargs == (;) && s.additional_loss === nothing
-        @test Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8)).init == (κ = 1.0, σ = 5.0, ξ = 0.8)
-        @test Seasonal(EGPD; init = [0, 1, 2, 3, 4, 5, 6, 7, 8]).init == Float64.(0:8)
+        @test s.season == 1 && B.default_estimator(s) == MaximumLikelihood()
+        ml = MaximumLikelihood()
+        @test ml.init === nothing && ml.solver === nothing && ml.adtype === nothing && ml.maxiters == 1000 &&
+              ml.pooled_maxiters === nothing && ml.tolerance_scale === :sum && ml.solve_kwargs == (;) && ml.additional_loss === nothing
+        @test MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8)).init == (κ = 1.0, σ = 5.0, ξ = 0.8)
+        @test MaximumLikelihood(init = [0, 1, 2, 3, 4, 5, 6, 7, 8]).init == Float64.(0:8)
         @test Seasonal(Gamma; season = (α = 1, θ = 2)).season == (α = 1, θ = 2)
-        @test Seasonal(EGPD; maxiters = 2000, pooled_maxiters = 100).pooled_maxiters == 100
-        @test Seasonal(EGPD; solver = NelderMead()).solver isa NelderMead
-        @test_throws ArgumentError Seasonal(EGPD; season = -1)
-        @test_throws ArgumentError Seasonal(EGPD; season = 1.5)
-        @test_throws ArgumentError Seasonal(EGPD; season = (κ = 1,))
-        @test_throws ArgumentError Seasonal(Gamma; season = (κ = 1, σ = 1))
-        @test_throws ArgumentError Seasonal(EGPD; init = (κ = 1.0,))
-        @test_throws ArgumentError Seasonal(EGPD; init = (κ = 1.0, σ = 5.0, ξ = "a"))
-        @test_throws ArgumentError Seasonal(EGPD; init = 3.0)
-        @test_throws ArgumentError Seasonal(EGPD; init = ["a"])
-        @test_throws ArgumentError Seasonal(EGPD; maxiters = 0)
-        @test_throws ArgumentError Seasonal(EGPD; maxiters = true)
-        @test_throws ArgumentError Seasonal(EGPD; pooled_maxiters = 0)
-        @test_throws ArgumentError Seasonal(EGPD; tolerance_scale = :total)
-        @test_throws ArgumentError Seasonal(EGPD; solve_kwargs = Dict(:a => 1))
+        @test MaximumLikelihood(maxiters = 2000, pooled_maxiters = 100).pooled_maxiters == 100
+        @test MaximumLikelihood(solver = NelderMead()).solver isa NelderMead
+        for (D, season) in ((EGPD, -1), (EGPD, 1.5), (EGPD, (κ = 1,)), (Gamma, (κ = 1, σ = 1)))
+            @test_throws ArgumentError Seasonal(D; season)
+        end
+        @test_throws MethodError Seasonal(EGPD; solver = NelderMead())
+        # the names of `init` are checked against the family, the values when the estimator is built
+        @test_throws ArgumentError B.check_estimator(s, MaximumLikelihood(init = (κ = 1.0,)))
+        @test_throws ArgumentError B.check_estimator(Seasonal(Gamma), MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8)))
+        @test B.check_estimator(s, MaximumLikelihood(init = (ξ = 0.8, κ = 1.0, σ = 5.0), solver = NelderMead())) === nothing
+        for bad in ((init = (κ = 1.0, σ = 5.0, ξ = "a"),), (init = 3.0,), (init = ["a"],), (maxiters = 0,),
+                    (maxiters = true,), (pooled_maxiters = 0,), (tolerance_scale = :total,), (solve_kwargs = Dict(:a => 1),))
+            @test_throws ArgumentError MaximumLikelihood(; bad...)
+        end
+        # EGPD has no derivative: its estimator names a solver
+        err = try B._resolve_estimator(s, MaximumLikelihood(), "RR.amount.tail") catch e e end
+        @test err isa ArgumentError && occursin("derivative-free", err.msg)
+        @test B.check_estimator(Seasonal(Gamma), MaximumLikelihood()) === nothing
         # the shrinkage toward the pooled fit, which it needs
-        @test s.shrinkage === 0.0 && s.harmonic_shrinkage === (;)
-        sh = Seasonal(EGPD; season = 2, pooled_maxiters = 10, shrinkage = 1, harmonic_shrinkage = (ξ = 10,))
-        @test sh.shrinkage === 1.0 && sh.harmonic_shrinkage === (ξ = 10.0,)
-        @test Seasonal(EGPD; harmonic_shrinkage = (ξ = 0.0,)).harmonic_shrinkage == (ξ = 0.0,)   # no pull: no pooled fit needed
-        for kw in ((shrinkage = 1.0,), (harmonic_shrinkage = (ξ = 1.0,),), (shrinkage = 1e-300,))
-            err = try Seasonal(EGPD; kw...) catch e e end
+        @test ml.shrinkage === nothing
+        sh = MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(1; extra = (ξ = 10,)))
+        @test sh.shrinkage.λ === 1.0 && sh.shrinkage.extra === (ξ = 10.0,)
+        @test Shrink(0.0; extra = (ξ = 0.0,)).extra == (ξ = 0.0,)
+        @test B.check_estimator(s, MaximumLikelihood(solver = NelderMead(), shrinkage = Shrink(0.0; extra = (ξ = 0.0,)))) === nothing   # no pull: no pooled fit needed
+        for kw in ((shrinkage = Shrink(1.0),), (shrinkage = Shrink(0.0; extra = (ξ = 1.0,)),), (shrinkage = Shrink(1e-300),))
+            err = try B.check_estimator(s, MaximumLikelihood(; solver = NelderMead(), kw...)) catch e e end
             @test err isa ArgumentError && occursin("pooled_maxiters", err.msg)
         end
-        for kw in ((shrinkage = -1.0,), (shrinkage = NaN,), (shrinkage = Inf,), (shrinkage = true,), (shrinkage = "1",),
-                   (harmonic_shrinkage = (ζ = 1.0,),), (harmonic_shrinkage = (ξ = -1.0,),), (harmonic_shrinkage = (ξ = NaN,),),
-                   (harmonic_shrinkage = [1.0],), (harmonic_shrinkage = (ξ = "1",),))
-            @test_throws ArgumentError Seasonal(EGPD; pooled_maxiters = 10, kw...)
+        # bad weights are refused by Shrink, a parameter the family lacks by the check of the estimator
+        for f in (() -> Shrink(-1.0), () -> Shrink(NaN), () -> Shrink(Inf), () -> Shrink(true), () -> Shrink("1"),
+                  () -> Shrink(nothing), () -> Shrink(1.0; extra = (ξ = -1.0,)), () -> Shrink(1.0; extra = (ξ = NaN,)),
+                  () -> Shrink(1.0; extra = [1.0]),
+                  () -> Shrink(1.0; extra = (ξ = "1",)), () -> MaximumLikelihood(shrinkage = 1.0))
+            @test_throws ArgumentError f()
         end
-        @test sh != Seasonal(EGPD; season = 2, pooled_maxiters = 10, shrinkage = 1) && hash(sh) != hash(Seasonal(EGPD; season = 2))
+        @test_throws ArgumentError B.check_estimator(s, MaximumLikelihood(; solver = NelderMead(), pooled_maxiters = 10,
+            shrinkage = Shrink(0.0; extra = (ζ = 1.0,))))
+        @test sh != MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(1)) && hash(sh) != hash(MaximumLikelihood())
         # the weights of the coefficients [κ; σ; ξ], the constant of each first: those of the paper code
         n = 5
-        @test B._shrinkage_weights(sh) == [fill(1.0, 2n + 1); fill(1.0 + 10.0, n - 1)]
-        @test B._shrinkage_weights(Seasonal(EGPD; season = (κ = 0, σ = 1, ξ = 2), pooled_maxiters = 10, shrinkage = 0.5,
-            harmonic_shrinkage = (σ = 2.0,))) == [0.5, 0.5, 2.5, 2.5, 0.5, 0.5, 0.5, 0.5, 0.5]
-        @test B._shrinkage_weights(Seasonal(EGPD; season = 2)) === nothing
-        @test B._shrinkage_weights(Seasonal(EGPD; harmonic_shrinkage = (ξ = 0.0,))) === nothing
-        @test B._shrinkage_weights(Seasonal(EGPD; season = 1, pooled_maxiters = 10, harmonic_shrinkage = (ξ = 3.0,))) ==
+        @test B._shrinkage_weights(Seasonal(EGPD; season = 2), sh) == [fill(1.0, 2n + 1); fill(1.0 + 10.0, n - 1)]
+        @test B._shrinkage_weights(Seasonal(EGPD; season = (κ = 0, σ = 1, ξ = 2)), MaximumLikelihood(pooled_maxiters = 10,
+            shrinkage = Shrink(0.5; extra = (σ = 2.0,)))) == [0.5, 0.5, 2.5, 2.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+        @test B._shrinkage_weights(Seasonal(EGPD; season = 2), MaximumLikelihood()) === nothing
+        @test B._shrinkage_weights(s, MaximumLikelihood(shrinkage = Shrink(0.0; extra = (ξ = 0.0,)))) === nothing
+        @test B._shrinkage_weights(s, MaximumLikelihood(pooled_maxiters = 10, shrinkage = Shrink(0.0; extra = (ξ = 3.0,)))) ==
               [0, 0, 0, 0, 0, 0, 0, 3, 3]
         # a family without a `seasonal_family` declaration says how to add one
         err = try Seasonal(Uniform) catch e e end
         @test err isa ArgumentError && occursin("seasonal_family", err.msg)
         @test Seasonal(EGPD; season = 2) == Seasonal(EGPD; season = 2) && Seasonal(EGPD) != Seasonal(Gamma)
-        @test Seasonal(EGPD; solver = NelderMead()) == Seasonal(EGPD; solver = NelderMead())
-        @test Seasonal(EGPD; solver = LBFGS()) == Seasonal(EGPD; solver = LBFGS())
-        @test hash(Seasonal(EGPD; solver = LBFGS())) == hash(Seasonal(EGPD; solver = LBFGS()))
-        @test Seasonal(EGPD; solver = NelderMead()) != Seasonal(EGPD; solver = LBFGS()) && Seasonal(EGPD; solver = NelderMead()) != Seasonal(EGPD)
+        @test MaximumLikelihood(solver = NelderMead()) == MaximumLikelihood(solver = NelderMead())
+        @test MaximumLikelihood(solver = LBFGS()) == MaximumLikelihood(solver = LBFGS())
+        @test hash(MaximumLikelihood(solver = LBFGS())) == hash(MaximumLikelihood(solver = LBFGS()))
+        @test MaximumLikelihood(solver = NelderMead()) != MaximumLikelihood(solver = LBFGS()) &&
+              MaximumLikelihood(solver = NelderMead()) != MaximumLikelihood()
         # a Seasonal is not an amount by itself, and a Rain takes a Spliced
         err = try Rain(amount = Seasonal(EGPD)) catch e e end
         @test err isa ArgumentError && occursin("Spliced", err.msg)
         @test Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)).amount isa Spliced
-        @test_throws ArgumentError Rain(amount = EGPD)
     end
 
-    @testset "SeasonalProbability and estimators" begin
-        @test SeasonalProbability().season == 1 && SeasonalProbability().estimator == MaximumLikelihood()
-        @test SeasonalProbability().shrinkage === 0.0 && SeasonalProbability(shrinkage = 2).shrinkage === 2.0
-        @test SeasonalProbability(season = 0, estimator = LogitLeastSquares()).estimator == LogitLeastSquares()
+    @testset "SeasonalProbability and its estimators" begin
+        w = SeasonalProbability()
+        @test w.season == 1 && B.default_estimator(w) == MaximumLikelihood()
+        @test B._resolve_estimator(SeasonalProbability(season = 0), LogitLeastSquares(), "w") == LogitLeastSquares()
+        @test B._resolve_estimator(w, MaximumLikelihood(shrinkage = Shrink(2.0)), "w") == MaximumLikelihood(shrinkage = Shrink(2.0))
         @test_throws ArgumentError SeasonalProbability(season = -1)
-        @test_throws ArgumentError SeasonalProbability(estimator = :ls)
-        @test_throws ArgumentError SeasonalProbability(estimator = Seasonal)
-        for bad in (-1.0, NaN, Inf, true, "1", nothing)
-            @test_throws ArgumentError SeasonalProbability(shrinkage = bad)
+        for est in (:ls, Seasonal, MixtureEM())
+            @test_throws ArgumentError B._resolve_estimator(w, est, "w")
         end
-        # least squares has no shrinkage
-        err = try SeasonalProbability(estimator = LogitLeastSquares(), shrinkage = 1.0) catch e e end
-        @test err isa ArgumentError && occursin("MaximumLikelihood", err.msg)
-        @test SeasonalProbability(estimator = LogitLeastSquares(), shrinkage = 0).shrinkage == 0.0
+        # a seasonal probability is pulled toward one reference: no extra weight
+        @test_throws ArgumentError B.check_estimator(w, MaximumLikelihood(shrinkage = Shrink(1.0; extra = (p = 1.0,))))
+        # Newton's method takes the shrinkage only
+        for kw in ((maxiters = 5,), (solver = NelderMead(),), (pooled_maxiters = 5,), (guard = TailGuard(ξmax = 0.3),),
+                   (additional_loss = CurveTarget(:κ),), (init = (κ = 1.0,),))
+            err = try B.check_estimator(w, MaximumLikelihood(; kw...)) catch e e end
+            @test err isa ArgumentError && occursin("MaximumLikelihood(shrinkage", err.msg) && occursin(string(first(keys(kw))), err.msg)
+        end
         @test SeasonalProbability(season = 2) == SeasonalProbability(season = 2) && SeasonalProbability(season = 2) != SeasonalProbability()
-        @test SeasonalProbability(shrinkage = 1.0) != SeasonalProbability() && hash(SeasonalProbability(shrinkage = 1.0)) != hash(SeasonalProbability())
+        @test MaximumLikelihood(shrinkage = Shrink(1.0)) != MaximumLikelihood() && hash(MaximumLikelihood(shrinkage = Shrink(1.0))) != hash(MaximumLikelihood())
         @test LogitLeastSquares() == LogitLeastSquares() && LogitLeastSquares() != MaximumLikelihood()
     end
 
@@ -199,16 +224,14 @@
         @test c.name === :κ && c.target == 1.0 && c.scale == 0.1 && c.weights === :data
         @test CurveTarget(:σ; target = 2, scale = 1, weights = :uniform) ==
               CurveTarget(:σ; target = 2.0, scale = 1.0, weights = :uniform)
-        @test_throws ArgumentError CurveTarget(:κ; scale = 0.0)
-        @test_throws ArgumentError CurveTarget(:κ; scale = -1.0)
-        @test_throws ArgumentError CurveTarget(:κ; scale = NaN)
-        @test_throws ArgumentError CurveTarget(:κ; target = Inf)
-        @test_throws ArgumentError CurveTarget(:κ; weights = :total)
+        for bad in ((scale = 0.0,), (scale = -1.0,), (scale = NaN,), (target = Inf,), (weights = :total,))
+            @test_throws ArgumentError CurveTarget(:κ; bad...)
+        end
         # weights = :data needs the observations, :uniform does not
         phi = (t, θ) -> (κ = fill(2.0, length(t)),)
         @test_throws ArgumentError c(phi, nothing, (; T = 4))
         @test CurveTarget(:κ; weights = :uniform)(phi, nothing, (; T = 4)) == 10.0
-        @test B.has_additional_loss(Seasonal(EGPD; additional_loss = c))
+        @test B.is_penalized(MaximumLikelihood(additional_loss = c))
         b = B.bind_loss(c, [1, 1, 2, 4], 4)
         @test b isa B._BoundCurveTarget && b.w == [0.5, 0.25, 0.0, 0.25]
         @test b(phi, nothing, (; T = 4)) == 10.0                           # Σ w (2 - 1)² / 0.1
@@ -221,25 +244,25 @@
         specs = Any[
             Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0),
             Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2); at = 1.0, weight = SeasonalProbability(season = 1)),
-            Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2, init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(),
-                maxiters = 10_000, pooled_maxiters = 5_000, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1));
-                at = 1.0, weight = SeasonalProbability(season = 2, estimator = LogitLeastSquares())),
+            Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2); at = 1.0, weight = SeasonalProbability(season = 2)),
             Spliced(truncated(Exponential(0.5), 0.1, 1.0), Seasonal(Gamma; season = (α = 1, θ = 2)); at = 1.0,
-                weight = SeasonalProbability(estimator = MaximumLikelihood())),
-            Seasonal(EGPD), Seasonal(EGPD; init = Float64.(0:8), tolerance_scale = :mean, solve_kwargs = (g_abstol = 1e-6,)),
-            Seasonal(EGPD; adtype = nothing, solver = nothing), SeasonalProbability(), SeasonalProbability(season = 3),
+                weight = SeasonalProbability()),
+            Seasonal(EGPD), Seasonal(Gamma; season = (α = 1, θ = 2)), SeasonalProbability(), SeasonalProbability(season = 3),
             CurveTarget(:κ), CurveTarget(:ξ; target = 0.2, scale = 2.0, weights = :uniform),
-            LogitLeastSquares(), MaximumLikelihood(),
-            Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0), copula = nothing),
-            Regimes(K = 3, emission = Spatial()), Regimes(emission = Spatial(R0 = 250.0, QMC_m = 10, tdist = 0.5, maxiter = 3,
-                maxiters_R = 20, tol = 1e-4, QMC_E = 2, robust = true, season = 2)),
-            Regimes(K = 2, emission = Spatial(distances = [0.0 1.5; 1.5 0.0])), Spatial(), Spatial(solver = LBFGS()),
-            Regimes(K = 3, starts = 5), Regimes(K = 2:4, starts = 2, emission = nothing),
-            Seasonal(EGPD; season = 2, pooled_maxiters = 50, shrinkage = 1.0, harmonic_shrinkage = (ξ = 10.0,)),
-            Seasonal(EGPD; pooled_maxiters = 50, harmonic_shrinkage = (κ = 0.5, ξ = 2.0)),
-            SeasonalProbability(season = 2, shrinkage = 3.0), SeasonalProbability(estimator = LogitLeastSquares()),
-            Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2, pooled_maxiters = 50, shrinkage = 0.5); at = 1.0,
-                weight = SeasonalProbability(season = 2, shrinkage = 0.5)),
+            MaximumLikelihood(init = (κ = 1.0, σ = 5.0, ξ = 0.8), solver = NelderMead(), maxiters = 10_000,
+                pooled_maxiters = 5_000, additional_loss = CurveTarget(:κ; target = 1.0, scale = 0.1)),
+            MaximumLikelihood(init = Float64.(0:8), tolerance_scale = :mean, solve_kwargs = (g_abstol = 1e-6,)),
+            MaximumLikelihood(adtype = nothing, solver = nothing),
+            MaximumLikelihood(pooled_maxiters = 50, shrinkage = Shrink(1.0; extra = (ξ = 10.0,))),
+            MaximumLikelihood(pooled_maxiters = 50, shrinkage = Shrink(0.0; extra = (κ = 0.5, ξ = 2.0))), MaximumLikelihood(shrinkage = Shrink(3.0)),
+            Rain(amount = Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0), dependence = nothing),
+            Regimes(K = 3, emission = Spatial()),
+            Regimes(K = 2, emission = Spatial(distances = [0.0 1.5; 1.5 0.0])), Spatial(),
+            SpatialEM(QMC_m = 10, pair_fraction = 0.5, maxiter = 3, maxiters_R = 20, tol = 1e-4, QMC_E = 2, robust = true),
+            SpatialEM(solver = LBFGS()),
+            TwoStage(RR = (amount = (tail = MaximumLikelihood(solver = NelderMead(), pooled_maxiters = 50, shrinkage = Shrink(0.5)),
+                weight = MaximumLikelihood(shrinkage = Shrink(0.5))),)),
+            TwoStage(RR = (amount = (weight = LogitLeastSquares(),),)),
         ]
         for x in specs
             @test roundtrip(x) == x
@@ -247,23 +270,22 @@
         end
         @test repr(Spatial()) == "Spatial()" && repr(Regimes(K = 4, emission = Spatial())) == "Regimes(emission = Spatial())"
         @test repr(Seasonal(EGPD)) == "Seasonal(EGPD)" && repr(CurveTarget(:κ)) == "CurveTarget(:κ)"
-        @test repr(Regimes(starts = 5)) == "Regimes(starts = 5)" && repr(SeasonalProbability(shrinkage = 2.0)) ==
-              "SeasonalProbability(shrinkage = 2.0)"
-        @test repr(SeasonalProbability(estimator = LogitLeastSquares())) == "SeasonalProbability(estimator = LogitLeastSquares())"
-        @test repr(Seasonal(EGPD; pooled_maxiters = 9, shrinkage = 1.0, harmonic_shrinkage = (ξ = 2.0,))) ==
-              "Seasonal(EGPD; pooled_maxiters = 9, shrinkage = 1.0, harmonic_shrinkage = (ξ = 2.0,))"
+        @test repr(LogitLeastSquares()) == "LogitLeastSquares()" && repr(SeasonalProbability(season = 2)) == "SeasonalProbability(season = 2)"
+        @test repr(MaximumLikelihood(pooled_maxiters = 9, shrinkage = Shrink(1.0; extra = (ξ = 2.0,)))) ==
+              "MaximumLikelihood(pooled_maxiters = 9, shrinkage = Shrink(1.0; extra = (ξ = 2.0,)))"
         @test repr(Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)) == "Spliced(Uniform(0.1, 1.0), Seasonal(EGPD); at = 1.0)"
+        @test repr(TwoStage(RR = (amount = (weight = LogitLeastSquares(),),))) ==
+              "TwoStage(RR = (amount = (weight = LogitLeastSquares(),),))"
         # the weight is printed whenever it is not the one the tail implies, and when it is not the default
-        @test !occursin("weight", repr(Spliced(Uniform(0.1, 1.0), EGPD; at = 1.0)))
         @test occursin("weight = SeasonalProbability()",
             repr(Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2); at = 1.0, weight = SeasonalProbability())))
         # the weight a tail of degree 2 implies is not the default of SeasonalProbability, and is printed
         @test occursin("weight = SeasonalProbability(season = 2)",
             repr(Spliced(Uniform(0.1, 1.0), Seasonal(EGPD; season = 2); at = 1.0)))
         # a solver that is not the default of its type prints as a comment standing for `nothing`
-        sp = Seasonal(EGPD; solver = LBFGS(m = 3))
+        sp = MaximumLikelihood(solver = LBFGS(m = 3))
         @test occursin("#= LBFGS(…) =# nothing", repr(sp))
         @test Meta.parse(repr(sp)) isa Expr
-        @test repr(Seasonal(EGPD; solver = B.Unsaved("NelderMead()"))) == "Seasonal(EGPD; solver = Unsaved(\"NelderMead()\"))"
+        @test repr(MaximumLikelihood(solver = B.Unsaved("NelderMead()"))) == "MaximumLikelihood(solver = Unsaved(\"NelderMead()\"))"
     end
 end

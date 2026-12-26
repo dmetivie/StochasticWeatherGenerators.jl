@@ -14,7 +14,7 @@ StochasticWeatherGeneratorsMSTWeatherGen
 
 ## The specification and the margins
 
-`Seasons`, `Monthly` and `NearestSites` are re-exported from [Blocks](blocks.md) ([`Seasons`](@ref StochasticWeatherGeneratorsBlocks.Seasons), [`Monthly`](@ref StochasticWeatherGeneratorsBlocks.Monthly), [`NearestSites`](@ref StochasticWeatherGeneratorsBlocks.NearestSites)), and the estimator `PairwiseCensored` with its pair designs `SampledPairs` and `AllPairs` from [SpaceTime](spacetime.md) ([`PairwiseCensored`](@ref StochasticWeatherGeneratorsSpaceTime.PairwiseCensored), [`SampledPairs`](@ref StochasticWeatherGeneratorsSpaceTime.SampledPairs), [`AllPairs`](@ref StochasticWeatherGeneratorsSpaceTime.AllPairs)).
+`Seasons`, `Monthly`, `NearestSites` and `Shrink` are re-exported from [Blocks](blocks.md) ([`Seasons`](@ref StochasticWeatherGeneratorsBlocks.Seasons), [`Monthly`](@ref StochasticWeatherGeneratorsBlocks.Monthly), [`NearestSites`](@ref StochasticWeatherGeneratorsBlocks.NearestSites), [`Shrink`](@ref StochasticWeatherGeneratorsBlocks.Shrink)), and the estimator `PairwiseCensored` with its pair designs `SampledPairs` and `AllPairs` from [SpaceTime](spacetime.md) ([`PairwiseCensored`](@ref StochasticWeatherGeneratorsSpaceTime.PairwiseCensored), [`SampledPairs`](@ref StochasticWeatherGeneratorsSpaceTime.SampledPairs), [`AllPairs`](@ref StochasticWeatherGeneratorsSpaceTime.AllPairs)).
 
 ```@docs
 MSTWeatherGen
@@ -28,10 +28,11 @@ LabelPath
 
 ## The fit and the read-outs
 
-`fit(data, model; seed)` calls the method of `fit_generator` below. The transitions of the labels are read with [`transitions`](@ref StochasticWeatherGeneratorsCore.transitions)`(g)`, a `K × K × 366` array.
+`fit(model, data, MSTFit(…); seed)` calls the method of `fit_generator` below. The transitions of the labels are read with [`transitions`](@ref StochasticWeatherGeneratorsCore.transitions)`(g)`, a `K × K × 366` array.
 
 ```@docs
-SWGC.fit_generator(::SWGC.WeatherData, ::MSTWeatherGen)
+MSTFit
+SWGC.fit_generator(::MSTWeatherGen, ::SWGC.WeatherData, ::MSTFit)
 MSTParams
 covariance(::_MSTFit, ::Any, ::Any)
 parameters(::_MSTFit, ::Any)

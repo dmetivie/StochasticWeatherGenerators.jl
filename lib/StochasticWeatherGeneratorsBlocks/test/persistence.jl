@@ -2,11 +2,8 @@ struct MyFamilyForTest end
 
 @testset "persistence of specs" begin
     plain_roundtrip(x) = SWGC.from_plain(JSON.parse(JSON.json(SWGC.to_plain(x))))
-    helpers = if isdefined(SPSM, :RidgePenalty) && isdefined(SPSM, :DifferencePenalty) && isdefined(SPSM, :CurvePenalty)
-        [SPSM.RidgePenalty(1.0), SPSM.DifferencePenalty(2.0; order = 3, cyclic = false), SPSM.CurvePenalty(10.0; order = 2)]
-    else
-        []
-    end
+    helpers = [SPSM.RidgePenalty(1.0), SPSM.DifferencePenalty(2.0; order = 3, cyclic = false),
+        SPSM.CurvePenalty(10.0; order = 2)]
 
     @testset "spec round trip" begin
         for s in spec_examples()
@@ -19,24 +16,22 @@ struct MyFamilyForTest end
 
     @testset "additional_loss helpers" begin
         for h in helpers
-            for s in (Temperature(additional_loss = h), Difference(:TX; additional_loss = h), Regimes(additional_loss = h),
-                      Occurrence(additional_loss = h), Mixture(Exponential, 2; additional_loss = h),
-                      ProductGenerator(Regimes(K = 2, additional_loss = h); RR = Rain(occurrence = Occurrence(additional_loss = h))))
+            for s in (AR1Fit(additional_loss = h), MaximumLikelihood(additional_loss = h), BaumWelch(additional_loss = h),
+                      SpatialEM(additional_loss = h), OccurrenceFit(additional_loss = h), MixtureEM(additional_loss = h),
+                      TwoStage(regimes = BaumWelch(additional_loss = h), RR = (occurrence = OccurrenceFit(additional_loss = h),)))
                 @test plain_roundtrip(s) == s
             end
         end
         @test B._encode_loss(nothing) === nothing
-        if !isempty(helpers)
-            @test B._encode_loss(helpers[1]) == (additional_loss = "RidgePenalty", λ = 1.0)
-            @test B._encode_loss(helpers[2]) == (additional_loss = "DifferencePenalty", λ = 2.0, order = 3, cyclic = false)
-            @test B._encode_loss(helpers[3]) == (additional_loss = "CurvePenalty", λ = 10.0, order = 2)
-        end
+        @test B._encode_loss(helpers[1]) == (additional_loss = "RidgePenalty", λ = 1.0)
+        @test B._encode_loss(helpers[2]) == (additional_loss = "DifferencePenalty", λ = 2.0, order = 3, cyclic = false)
+        @test B._encode_loss(helpers[3]) == (additional_loss = "CurvePenalty", λ = 10.0, order = 2)
     end
 
     @testset "a user additional_loss function cannot be saved" begin
         f(phi, θ, p) = 0.0
-        for s in (Temperature(additional_loss = f), Regimes(additional_loss = f),
-                  ProductGenerator(; RR = Rain(occurrence = Occurrence(additional_loss = f))))
+        for s in (AR1Fit(additional_loss = f), BaumWelch(additional_loss = f),
+                  TwoStage(RR = (occurrence = OccurrenceFit(additional_loss = f),)))
             err = try SWGC.to_plain(s); nothing catch e; e end
             @test err isa ArgumentError && occursin("user additional_loss function cannot be saved", err.msg)
         end

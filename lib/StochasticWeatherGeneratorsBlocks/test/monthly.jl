@@ -27,9 +27,6 @@
     @testset "month_of_index follows the calendar" begin
         days = Date(2004, 1, 1):Day(1):Date(2004, 12, 31)
         @test [B.month_of_index(SWGC.period_index(cal, d)) for d in days] == month.(days)
-        @test B.month_of_index(60) == 2     # 29 February
-        @test B.month_of_index(61) == 3
-        @test B.month_of_index(366) == 12
     end
 
     @testset "legacy counting equals the legacy fit_markov_chain" begin
@@ -155,11 +152,11 @@
         P, tot = @test_logs (:warn, r"never observed.*regime 2") B._fit_monthly_table(Y, nothing, ones(Int, N), 2, n2t, 1, :calendar)
         P1 = B._fit_monthly_table(Y, nothing, ones(Int, N), 1, n2t, 1, :calendar)[1]
         @test all(P[2, :, :, :] .== 0) && P[1:1, :, :, :] == P1
-        @test_throws ArgumentError B._fit_monthly_table(Y, nothing, ones(Int, N), 2, n2t, 1, :legacy)
-        @test_throws ArgumentError B._fit_monthly_table(Y, nothing, fill(2, N), 1, n2t, 1, :calendar)
-        @test_throws ArgumentError B._fit_monthly_table(Y, nothing, ones(Int, N), 1, fill(367, N), 1, :calendar)
-        @test_throws ArgumentError B._fit_monthly_table(Y, nothing, ones(Int, N), 1, n2t, 1, :other)
-        @test_throws ArgumentError B._fit_monthly_table(Y, nothing, ones(Int, N), 1, n2t, -1, :calendar)
+        for (z, K, t, M, counting) in ((ones(Int, N), 2, n2t, 1, :legacy), (fill(2, N), 1, n2t, 1, :calendar),
+                                       (ones(Int, N), 1, fill(367, N), 1, :calendar), (ones(Int, N), 1, n2t, 1, :other),
+                                       (ones(Int, N), 1, n2t, -1, :calendar))
+            @test_throws ArgumentError B._fit_monthly_table(Y, nothing, z, K, t, M, counting)
+        end
         @test_throws DimensionMismatch B._fit_monthly_table(Y, nothing, ones(Int, N - 1), 1, n2t, 1, :calendar)
     end
 
@@ -184,7 +181,7 @@
 
     @testset "MomentMatching" begin
         mm = MomentMatching(nsim = 4000)
-        dep = MultisiteGaussian(by = :month, estimator = mm)
+        dep = MultisiteGaussian(by = :month)
 
         @testset "correlation of counts" begin
             a, b = rand(Xoshiro(2), Bool, 500), rand(Xoshiro(3), Bool, 500)
@@ -290,9 +287,9 @@
             Ω = fit2(rand(Xoshiro(8), Bool, 5, 480), fill(0.4, 1, 5, 2, 12), months)
             @test all(C -> size(C) == (5, 5) && issymmetric(C) && isposdef(C) && all(diag(C) .== 1), Ω)
             # input checks
-            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :pooled, estimator = mm), mm, Yr, P1, months, 1;
+            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :pooled), mm, Yr, P1, months, 1;
                 rng = Xoshiro(1))
-            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :month, estimator = mm, independent = (1,)), mm, Yr, P1,
+            @test_throws ArgumentError B.fit_dependence(MultisiteGaussian(by = :month, independent = (1,)), mm, Yr, P1,
                 months, 1; rng = Xoshiro(1))
             @test_throws ArgumentError B.fit_dependence(dep, mm, Yr, P1, months, 1; rng = Xoshiro(1), weights = ones(480))
             @test_throws DimensionMismatch fit2(Yr, P1, months, 2)

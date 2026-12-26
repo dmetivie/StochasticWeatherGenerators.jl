@@ -34,55 +34,46 @@ Return the class `alg` with its regime source replaced by `regimes`; classes tha
 with_regimes(alg::AbstractProductClass, regimes) = alg
 
 """
-    ProductGenerator(regimes = NoRegimes(); estimation = TwoStage(), blocks...)
+    ProductGenerator(regimes = NoRegimes(); blocks...)
 
 The generator with a regime source and one block per variable, written as keywords: `ProductGenerator(Regimes(K = 3);
 RR = Rain(), TX = Temperature())`.
 
 Blocks are fitted given the regimes, in the order of their dependencies.
 """
-struct ProductGenerator{R,B<:NamedTuple,E} <: AbstractProductClass
+struct ProductGenerator{R,B<:NamedTuple} <: AbstractProductClass
     regimes::R
     blocks::B
-    estimation::E
 end
 
-function ProductGenerator(regimes = NoRegimes(); estimation = TwoStage(), blocks...)
+function ProductGenerator(regimes = NoRegimes(); blocks...)
     regimes isa SWGC.AbstractRegimeSource || throw(ArgumentError(
         "the first argument must be a regime source (NoRegimes(), Regimes(…)), got a $(typeof(regimes))"))
-    estimation isa TwoStage || throw(ArgumentError("estimation must be TwoStage(), got $(repr(estimation))"))
     for (name, b) in pairs(blocks)
         b isa AbstractBlock || throw(ArgumentError("$name must be a block (Rain(), Temperature(), …), got a $(typeof(b))"))
     end
-    return ProductGenerator(regimes, NamedTuple(blocks), estimation)
+    return ProductGenerator(regimes, NamedTuple(blocks))
 end
 
 product(p::ProductGenerator) = p
-with_regimes(p::ProductGenerator, regimes) = ProductGenerator(regimes; estimation = p.estimation, p.blocks...)
+with_regimes(p::ProductGenerator, regimes) = ProductGenerator(regimes; p.blocks...)
 
 # ---------------------------------------------------------------- class hooks
 
 SWGC.capabilities(alg::AbstractProductClass) = (regimes = !(product(alg).regimes isa NoRegimes),)
 SWGC.regime_source(alg::AbstractProductClass) = product(alg).regimes
 
-const KIND_ORDER = (:exact, :conditional, :plugin, :composite, :mc_noisy, :none)
+SWGC.default_algorithm(::AbstractProductClass) = TwoStage()
 
-_weakest(a::Symbol, b::Symbol) = findfirst(==(a), KIND_ORDER) >= findfirst(==(b), KIND_ORDER) ? a : b
-
-function SWGC.likelihood_kind(p::ProductGenerator)
-    kind = :exact
-    for b in values(p.blocks)
-        kind = _weakest(kind, SWGC.likelihood_kind(b))
-    end
-    K = _nregimes(p.regimes)
-    kind = K === 1 ? kind : _weakest(kind, :plugin)
-    p.regimes isa Regimes && p.regimes.emission isa Spatial && (kind = _weakest(kind, :mc_noisy))
-    return kind
-end
-
-# the variables of the blocks and of their parents
+# the data variables of the blocks, their outputs, and those of their parents
 function SWGC.requested_variables(p::ProductGenerator)
-    vars = collect(keys(p.blocks))
+    vars = Symbol[]
+    for (name, b) in pairs(p.blocks)
+        fitted = [o for o in outputs(b, name) if o !== :RO]
+        for v in (isempty(fitted) ? [name] : fitted)
+            v in vars || push!(vars, v)
+        end
+    end
     for (name, b) in pairs(p.blocks), entry in inputs(b)
         v = entry isa Pair ? first(entry) : entry
         v in vars || push!(vars, v)
@@ -133,14 +124,13 @@ struct FittedRegimes{S,H}
     freq::Vector{Float64}
     loglikelihood::Union{Nothing,Float64}
     dof::Int
-    selection::Any           # Vector of NamedTuples or nothing
     owns_occurrence::Bool    # Stage-1 emission reused as the rain occurrence
     history::Any             # (converged, iterations, loglikelihood) of the Baum-Welch fit, or nothing
 end
 
-FittedRegimes(source, hmm, K, A, path, pathdates, fullpath, fulldates, clim, freq, loglikelihood, dof, selection,
+FittedRegimes(source, hmm, K, A, path, pathdates, fullpath, fulldates, clim, freq, loglikelihood, dof,
     owns_occurrence) = FittedRegimes(source, hmm, K, A, path, pathdates, fullpath, fulldates, clim, freq,
-    loglikelihood, dof, selection, owns_occurrence, nothing)
+    loglikelihood, dof, owns_occurrence, nothing)
 
 """
     ProductParams

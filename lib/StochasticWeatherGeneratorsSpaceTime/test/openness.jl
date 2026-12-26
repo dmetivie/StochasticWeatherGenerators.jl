@@ -9,8 +9,9 @@
     @test filter(s -> !Base.ispublic(SWGC, s), usedC) == Symbol[]
     @test !occursin("StochasticWeatherGeneratorsBlocks.", src) && !occursin("StochasticWeatherGeneratorsCore.", src)
     # and what it extends is a protocol function of the blocks
-    for f in (:amount_dependence, :needs_pdry, :dependence_likelihood_kind, :dependence_capabilities, :check_amount_dependence,
-        :fit_amount_dependence, :simulate_amount_levels!, :dependence_correlation, :cov!, :draw!, :memory)
+    for f in (:amount_dependence, :needs_pdry, :dependence_objective, :dependence_capabilities, :check_amount_dependence,
+        :fit_amount_dependence, :simulate_amount_levels!, :dependence_correlation, :cov!, :draw!, :memory, :default_estimator,
+        :accepts_estimator, :check_estimator)
         @test Base.ispublic(Blocks, f) && any(m -> m.module === ST, methods(getfield(Blocks, f)))
     end
 end

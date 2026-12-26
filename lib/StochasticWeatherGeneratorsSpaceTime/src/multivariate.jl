@@ -116,7 +116,7 @@ and `R²` for `k < j`. The values are the R code's starts: ranges of 1 day, expo
 `ν = 1`; and `w = 0.1` and partial correlations 0. For `GneitingMatern` they are `(c, a, α, β, δ, ν)`, the codepaper's.
 """
 function default_start(::Type{MultivariateGneitingMatern}, p::Integer)
-    _check_count("p", p, 1)
+    SWGC.check_count(p, "p", 1)
     temporal = (a₁=1.0, α₁=0.1, a₂=1.0, α₂=0.1, β=0.1, d₁=1.0, ε₁=0.1, d₂=1.0, ε₂=0.1, δ=0.1, g₁=1.0, λ₁=0.1, g₂=1.0,
         λ₂=0.1, μ=0.1)
     variable = (c=1.0, ν=1.0, A=0.1, B=0.1, C=0.1, w=0.1)
@@ -136,7 +136,7 @@ For `MultivariateGneitingMatern` they are the parameter space: `(0, Inf)` for th
 exponents, `A`, `B`, `C` and `w`, and `(-1, 1)` for the partial correlations. For `GneitingMatern` they are the codepaper's.
 """
 function default_bounds(::Type{MultivariateGneitingMatern}, p::Integer)
-    _check_count("p", p, 1)
+    SWGC.check_count(p, "p", 1)
     positive, unit, correlation = (0.0, Inf), (0.0, 1.0), (-1.0, 1.0)
     temporal = (positive, unit, positive, unit, unit, positive, unit, positive, unit, unit, positive, unit, positive, unit,
         unit)

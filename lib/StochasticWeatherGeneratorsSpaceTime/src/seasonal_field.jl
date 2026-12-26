@@ -383,7 +383,7 @@ The sweeps are an approximation: each uses the stationary law of its day, not th
 """
 function simulate_seasonal_field_gibbs(rng::AbstractRNG, θ::SeasonalFieldParams, Y, pdry, z, n2t; sweeps=10,
     switch::Symbol=:carryover)
-    _check_count("sweeps", sweeps, 0)
+    SWGC.check_count(sweeps, "sweeps", 0)
     X = simulate_seasonal_field(rng, θ, Y, pdry, z, n2t; switch)
     N, lag = size(Y, 2), θ.lag
     lower, upper = _truncation_bounds(Y, pdry)
@@ -422,11 +422,12 @@ end
 
 # one step of the sampler: the day `x` of regime `regime` and day of the year `t`, given the `past` days (columns, the most
 # recent first) within `lower` and `upper`
-function Blocks.draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, θ::SeasonalFieldParams, past::AbstractMatrix{<:Real};
-    regime::Integer, t::Integer, lower=fill(-Inf, length(x)), upper=fill(Inf, length(x)))
-    m = min(size(past, 2), θ.lag)
+function Blocks.draw!(rng::AbstractRNG, x::AbstractVector{<:Real}, θ::SeasonalFieldParams; regime::Integer = 1,
+    t::Integer = 1, past = nothing, lower = nothing, upper = nothing)
+    P = _past(past, x)
+    m = min(size(P, 2), θ.lag)
     W, Σ = _forward(θ, _group(θ, regime), Int(t), m)
-    μ = W * vec(past[:, 1:m])
-    x .= vec(TruncatedMVN.sample(rng, TruncatedMVNormal(μ, Σ, lower, upper), 1))
+    μ = W * vec(P[:, 1:m])
+    x .= vec(TruncatedMVN.sample(rng, TruncatedMVNormal(μ, Σ, _bound(lower, x, -Inf), _bound(upper, x, Inf)), 1))
     return x
 end

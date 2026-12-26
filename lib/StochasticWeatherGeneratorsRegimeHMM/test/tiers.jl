@@ -8,7 +8,7 @@
     frozen = Regimes(fixture_hmm(), (DATE = dts, z = z); stations = string.(stations(wd)))
 
     @testset "T0: frozen regimes, default blocks" begin
-        swg = fit(wd, RegimeHMM(regimes = frozen); solver = LBFGS(), seed = 1, verbose = false)
+        swg = fit(RegimeHMM(regimes = frozen), wd; solver = LBFGS(), seed = 1, verbose = false)
         @test keys(SWGC.spec(swg).blocks) == (:RR, :TX, :TN, :QQ, :ETPP)
         sims = simulate(swg, 2007:2007; nsim = 3, seed = 50000, past = wd[Date(2006, 12, 25):Day(1):Date(2006, 12, 31)])
         @test size(sims[:RR]) == (3, 365, 3) && all(in(1:2), sims[:regime])
@@ -19,12 +19,13 @@
         model = RegimeHMM(
             regimes = frozen,
             RR = Rain(occurrence = Occurrence(memory = 2), amount = Mixture(Exponential, Gamma),
-                copula = MultisiteGaussian(by = :regime, estimator = PairwiseRank())),
+                dependence = MultisiteGaussian(by = :regime)),
             TX = Temperature(season = (μ = 2, ρ = 0, σ = 1)),
             TN = Difference(:TX, Gamma; season = 1),
             QQ = Variable(Normal; dynamics = AR1(), clip = 0.0),
-            ETPP = Variable(Normal; dynamics = AR1(), clip = 0.0, copula = nothing))
-        swg = fit(wd, model; solver = LBFGS(), seed = 1, verbose = false)
+            ETPP = Variable(Normal; dynamics = AR1(), clip = 0.0, dependence = nothing))
+        alg = TwoStage(RR = (amount = MixtureEM(maxiter = 2000), dependence = PairwiseRank()))
+        swg = fit(model, wd, alg; solver = LBFGS(), seed = 1, verbose = false)
         s = SWGC.spec(swg)
         @test s isa RegimeHMM && keys(s.blocks) == (:RR, :TX, :TN, :QQ, :ETPP)
         @test s.blocks.RR.occurrence.memory == 2 && s.blocks.TX == model.blocks.TX
@@ -37,26 +38,28 @@
         @test size(curve(swg, :TX, :μ; station = 2)) == (2, 366)
         @test size(curve(swg, :RR, :p; station = 1, regime = 1)) == (366,)
         @test size(SWGC.transitions(swg)) == (2, 2, 366) && all(sum(SWGC.transitions(swg); dims = 2) .≈ 1)
-        @test SWGC.correlation(swg, :RR; regime = 1) == swg[:RR].copula.used[1]
+        @test SWGC.correlation(swg, :RR; regime = 1) == swg[:RR].dependence.used[1]
         @test size(SWGC.correlation(swg, :TX; regime = 2)) == (3, 3)
-        @test_throws ArgumentError SWGC.correlation(swg, :ETPP; regime = 1)         # no copula
+        @test_throws ArgumentError SWGC.correlation(swg, :ETPP; regime = 1)         # no dependence
         @test_throws ArgumentError curve(swg, :TX, :θ; station = 1)
         @test SWGC.regime_model(swg) isa SPSM.SmoothARPeriodicHMM
         @test occursin("RegimeHMM(", sprint(show, MIME"text/plain"(), swg))
 
         # the information criteria, by block
         info = SWGC.fitinfo(swg)
-        @test SWGC.bic(swg) ≈ -2 * info.loglikelihood + info.dof * log(info.nobs)
-        by = SWGC.bic(swg; by = :block)
+        by = SWGC.bic(swg; by = :components)
+        @test SWGC.bic(swg) ≈ sum(by)
         @test by isa NamedTuple && all(v -> haskey(by, v), (:RR, :TX, :TN, :QQ, :ETPP))
         @test by.TX ≈ -2 * swg[:TX].loglik + swg[:TX].dof * log(swg[:TX].nobs)
-        @test SWGC.aic(swg; by = :block).TN ≈ -2 * swg[:TN].loglik + 2 * swg[:TN].dof
+        @test SWGC.aic(swg; by = :TN) ≈ -2 * swg[:TN].loglik + 2 * swg[:TN].dof
 
-        # the fitted spec refits to the same parameters
-        swg2 = fit(wd, s; solver = LBFGS(), seed = 1, verbose = false)
+        # the fitted spec and algorithm refit to the same parameters
+        a = SWGC.fitalgorithm(swg)
+        @test a.blocks.RR.amount == MixtureEM(maxiter = 2000) && a.blocks.TN == MaximumLikelihood()
+        swg2 = fit(s, wd, a; solver = LBFGS(), seed = 1, verbose = false)
         @test swg2[:TX].μ == swg[:TX].μ && swg2[:RR].expmix === swg[:RR].expmix === nothing || swg2[:RR].mixtures == swg[:RR].mixtures
-        @test swg2[:TN].shape == swg[:TN].shape && swg2[:QQ].copula.estimated == swg[:QQ].copula.estimated
-        @test SWGC.fitinfo(swg2).loglikelihood == info.loglikelihood && SWGC.spec(swg2) == s
+        @test swg2[:TN].shape == swg[:TN].shape && swg2[:QQ].dependence.estimated == swg[:QQ].dependence.estimated
+        @test SWGC.fitinfo(swg2).likelihood == info.likelihood && SWGC.spec(swg2) == s
 
         # a station is added under the same frozen regimes: the other stations keep their parameters
         extra = WeatherData((RR = 1.1 .* Float64.(wd[:RR])[1:1, :], TX = Float64.(wd[:TX])[1:1, :] .+ 0.5,
@@ -64,7 +67,7 @@
             dts; stations = [4])
         wd4 = merge(wd, extra)
         @test stations(wd4) == [1, 2, 3, 4]
-        swg4 = fit(wd4, s; solver = LBFGS(), seed = 1, verbose = false)
+        swg4 = fit(s, wd4, a; solver = LBFGS(), seed = 1, verbose = false)
         @test size(swg4[:TX].μ) == (2, 366, 4) && isapprox(swg4[:TX].μ[:, :, 1:3], swg[:TX].μ; rtol = 1e-6)
         @test isapprox(swg4[:TN].shape[:, :, 1:3], swg[:TN].shape; rtol = 1e-6)
         @test size(SWGC.correlation(swg4, :TX; regime = 1)) == (4, 4)

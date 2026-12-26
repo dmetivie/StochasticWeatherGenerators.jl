@@ -25,7 +25,7 @@ SmoothPeriodicStatsModels = "3d8e1505-165e-443f-a184-83a230b5a9e5"
 StochasticWeatherGeneratorsBlocks = "5d2e8c4a-7b13-4f6e-a9d2-3c81f0b6e7a4"
 StochasticWeatherGeneratorsCore = "f9e87b90-698c-42a8-ad50-8a90f121d9fa"
 StochasticWeatherGeneratorsRegimeHMM = "b17f4e92-3a6c-4d85-8e0b-9c2d71a5f6e3"
-StochasticWeatherGeneratorsWGEN = "e4a9c360-12d8-4b7f-b5e1-6f03d8a2c9b7"
+StochasticWeatherGeneratorsWilks = "24886db2-eb53-4923-8d00-7ebb0896e2d4"
 
 [weakdeps]
 GeoMakie = "db073c08-6b98-4ee5-b6a4-5efafb3259c6"
@@ -38,7 +38,7 @@ SmoothPeriodicStatsModels = {path = "../SmoothPeriodicStatsModels"}
 StochasticWeatherGeneratorsBlocks = {path = "lib/StochasticWeatherGeneratorsBlocks"}
 StochasticWeatherGeneratorsCore = {path = "lib/StochasticWeatherGeneratorsCore"}
 StochasticWeatherGeneratorsRegimeHMM = {path = "lib/StochasticWeatherGeneratorsRegimeHMM"}
-StochasticWeatherGeneratorsWGEN = {path = "lib/StochasticWeatherGeneratorsWGEN"}
+StochasticWeatherGeneratorsWilks = {path = "lib/StochasticWeatherGeneratorsWilks"}
 
 [extensions]
 GeoMakieExt = ["GeoMakie", "NaturalEarth"]
@@ -62,10 +62,10 @@ Optimization = "5"
 OptimizationOptimJL = "0.4"
 Printf = "1.11"
 SimpleNonlinearSolve = "2"
-SmoothPeriodicStatsModels = "4.2, 5"
+SmoothPeriodicStatsModels = "4.3, 5"
 StatsBase = "0.34"
 StochasticWeatherGeneratorsBlocks = "1.1"
 StochasticWeatherGeneratorsCore = "1"
 StochasticWeatherGeneratorsRegimeHMM = "1"
-StochasticWeatherGeneratorsWGEN = "1"
+StochasticWeatherGeneratorsWilks = "1"
 julia = "1.12"

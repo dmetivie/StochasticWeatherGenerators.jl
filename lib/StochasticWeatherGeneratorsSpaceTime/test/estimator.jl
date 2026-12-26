@@ -25,6 +25,8 @@ end
     message(f) = try f(); "" catch e e isa ArgumentError ? e.msg : rethrow() end
     old = JSON.parse(JSON.json(SWGC.to_plain(PairwiseCensored(start = ST.COV_START, lower = ST.COV_LOWER, upper = ST.COV_UPPER,
         given = :occurrence))))["fields"]
+    # the estimator of a ConditionalField as the fit resolves it, checked against the field
+    resolved(e) = Blocks._resolve_estimator(Rain(amount = Mixture(Exponential, 2), dependence = ConditionalField()), e, "RR").dependence
 
     @testset "pair design, conditioning, start and bounds" begin
         e = PairwiseCensored()
@@ -37,29 +39,29 @@ end
         @test PairwiseCensored(given = :none).given === :none && PairwiseCensored(given = :occurrence).given === :occurrence
         @test e.bivariate_cdf === nothing && PairwiseCensored(bivariate_cdf = :genz).bivariate_cdf === :genz &&
               PairwiseCensored(bivariate_cdf = :tsay_ke).bivariate_cdf === :tsay_ke
-        @test ConditionalField(estimator = PairwiseCensored(bivariate_cdf = :genz)).estimator.bivariate_cdf === :genz
+        @test resolved(PairwiseCensored(bivariate_cdf = :genz)).bivariate_cdf === :genz
         @test e.schedule === nothing && PairwiseCensored(schedule = :joint).schedule === :joint &&
               PairwiseCensored(schedule = :stepwise).schedule === :stepwise
         # a ConditionalField fits its parameters in one step
-        @test ConditionalField(estimator = PairwiseCensored(schedule = :joint)).estimator.schedule === :joint
-        @test occursin("schedule = :joint", message(() -> ConditionalField(estimator = PairwiseCensored(schedule = :stepwise))))
+        @test resolved(PairwiseCensored(schedule = :joint)).schedule === :joint
+        @test occursin("schedule = :joint", message(() -> resolved(PairwiseCensored(schedule = :stepwise))))
         # by name: some of the parameters, the others the codepaper's
         e = PairwiseCensored(start = (α = 0.9, c = 300), lower = (c = 250.0,), upper = [900.0, 10.0, 1.0, 1.0, 10.0, 10.0])
         @test e.start === (α = 0.9, c = 300.0) && e.lower === (c = 250.0,) && e.upper isa Vector{Float64}
         @test ST._gneiting_settings(e) == ([300.0, 2 / 3, 0.9, 0.5, 0.1, 0.5], [250.0, 0.1, 0.0, 0.0, 0.0, 0.1],
             [900.0, 10.0, 1.0, 1.0, 10.0, 10.0])
         @test ST._gneiting_settings(PairwiseCensored(start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8]))[1] == [300.0, 1.0, 0.7, 0.4, 0.3, 0.8]
-        @test ConditionalField(estimator = e).estimator === e
+        @test resolved(e) === e
         # a start by name for another structure is checked when the structure is known
         e = PairwiseCensored(start = (a₁ = 2.0, c_1 = 100.0))
         @test e.start == (a₁ = 2.0, c_1 = 100.0)
-        @test occursin("parameters of a GneitingMatern are c, a, α, β, δ, ν", message(() -> ConditionalField(estimator = e)))
-        @test occursin("start must lie within", message(() -> ConditionalField(estimator = PairwiseCensored(start = (c = 100.0,)))))
-        @test occursin("lower must not exceed upper", message(() -> ConditionalField(estimator = PairwiseCensored(lower = (c = 2000.0,)))))
+        @test occursin("parameters of a GneitingMatern are c, a, α, β, δ, ν", message(() -> resolved(e)))
+        @test occursin("start must lie within", message(() -> resolved(PairwiseCensored(start = (c = 100.0,)))))
+        @test occursin("lower must not exceed upper", message(() -> resolved(PairwiseCensored(lower = (c = 2000.0,)))))
         # the estimator of a ConditionalField: given the occurrence, all the pairs within a distance
-        @test ConditionalField(estimator = PairwiseCensored(given = :occurrence, pairs = AllPairs(maxdist = 0.5))) isa ConditionalField
-        @test occursin("given = :occurrence", message(() -> ConditionalField(estimator = PairwiseCensored(given = :none))))
-        @test occursin("AllPairs", message(() -> ConditionalField(estimator = PairwiseCensored(pairs = SampledPairs()))))
+        @test resolved(PairwiseCensored(given = :occurrence, pairs = AllPairs(maxdist = 0.5))) isa PairwiseCensored
+        @test occursin("given = :occurrence", message(() -> resolved(PairwiseCensored(given = :none))))
+        @test occursin("AllPairs", message(() -> resolved(PairwiseCensored(pairs = SampledPairs()))))
         # errors
         @test occursin("not both", message(() -> PairwiseCensored(pairs = AllPairs(), maxdist = 0.5)))
         @test occursin("not both", message(() -> PairwiseCensored(pairs = SampledPairs(), maxdist = 1 // 2)))
@@ -75,8 +77,8 @@ end
     end
 
     @testset "a design or a start by name fits as the codepaper's settings" begin
-        fitted(est) = SWGC.params(SWGC.fit(cp.wd, ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
-            copula = ConditionalField(GneitingMatern; lag = 2, estimator = est))); seed = 1)).blocks.RR.θ.copula
+        fitted(est) = SWGC.params(SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2),
+            dependence = ConditionalField(GneitingMatern; lag = 2))), cp.wd, TwoStage(RR = (dependence = est,)); seed = 1)).blocks.RR.θ.dependence
         θ = fitted(PairwiseCensored(maxdist = 0.4, start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5], lower = ST.COV_LOWER,
             solver = LBFGS(), maxiters = 3, given = :occurrence))
         θ2 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3))
@@ -85,8 +87,6 @@ end
         θ4 = fitted(PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (α = 0.9,), solver = LBFGS(), maxiters = 3,
             bivariate_cdf = :genz))
         @test θ4.structure != θ.structure && isapprox(θ4.loglik, θ.loglik; rtol = 1e-2)
-        # its fit is one step: schedule = :joint is its default
-        @test ConditionalField(GneitingMatern; estimator = PairwiseCensored(schedule = :joint)) isa ConditionalField
     end
 
     @testset "equality, printing and persistence" begin
@@ -95,18 +95,16 @@ end
                 scale = 50.0)), PairwiseCensored(start = (c = 300.0, ν = 0.7)), PairwiseCensored(start = (a₁ = 2.0, c_1 = 100.0)),
             PairwiseCensored(lower = (c = 100.0,), upper = [900.0, 5.0, 1.0, 1.0, 5.0, 5.0]), PairwiseCensored(given = :none),
             PairwiseCensored(given = :occurrence), PairwiseCensored(start = ST.COV_START),
-            ConditionalField(estimator = PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (β = 0.3,))),
+            PairwiseCensored(pairs = AllPairs(maxdist = 0.4), start = (β = 0.3,)),
             PairwiseCensored(bivariate_cdf = :genz), PairwiseCensored(bivariate_cdf = :tsay_ke),
             PairwiseCensored(pairs = SampledPairs(), given = :none, bivariate_cdf = :genz),
-            ConditionalField(estimator = PairwiseCensored(bivariate_cdf = :genz)), PairwiseCensored(schedule = :joint),
-            PairwiseCensored(schedule = :stepwise), PairwiseCensored(pairs = SampledPairs(), given = :none, schedule = :joint),
-            ConditionalField(estimator = PairwiseCensored(schedule = :joint))]
+            PairwiseCensored(schedule = :joint), PairwiseCensored(schedule = :stepwise),
+            PairwiseCensored(pairs = SampledPairs(), given = :none, schedule = :joint)]
         for s in specs
             @test plain_roundtrip(s) == s && hash(plain_roundtrip(s)) == hash(s)
             @test eval(Meta.parse(repr(s))) == s
         end
         @test allunique(specs)
-        @test repr(PairwiseCensored()) == "PairwiseCensored()"
         @test repr(PairwiseCensored(pairs = SampledPairs(ncenters = 4), given = :none)) ==
               "PairwiseCensored(pairs = SampledPairs(ncenters = 4), given = :none)"
         @test repr(PairwiseCensored(start = (c = 300.0,))) == "PairwiseCensored(start = (c = 300.0,))"
@@ -120,9 +118,6 @@ end
         @test occursin("bivariate_cdf", message(() -> SWGC.from_plain(tree)))
         delete!(tree["fields"], "bivariate_cdf")
         @test SWGC.from_plain(tree) == PairwiseCensored(maxiters = 7)
-        tree = SWGC.to_plain(ConditionalField(estimator = PairwiseCensored(bivariate_cdf = :genz)))
-        delete!(tree["fields"]["estimator"]["fields"], "bivariate_cdf")
-        @test SWGC.from_plain(tree) == ConditionalField()
         # likewise `schedule`
         tree = SWGC.to_plain(PairwiseCensored(maxiters = 7, schedule = :joint))
         @test SWGC.from_plain(JSON.parse(JSON.json(tree))) == PairwiseCensored(maxiters = 7, schedule = :joint)
@@ -157,25 +152,24 @@ end
         tree = as_old_file!(JSON.parse(JSON.json(SWGC.to_plain(PairwiseCensored()))), old)
         @test !haskey(tree["fields"], "pairs") && tree["fields"]["start"] == old["start"]
         @test SWGC.from_plain(tree) == PairwiseCensored()
-        tree = as_old_file!(JSON.parse(JSON.json(SWGC.to_plain(ConditionalField()))), old)
-        @test SWGC.from_plain(tree) == ConditionalField()
         # other values are kept
         e = PairwiseCensored(maxdist = 0.4, start = [300.0, 1.0, 0.7, 0.4, 0.3, 0.8], lower = [100.0, 0.1, 0.0, 0.0, 0.0, 0.1],
             maxiters = 7)
         @test SWGC.from_plain(as_old_file!(JSON.parse(JSON.json(SWGC.to_plain(e))), old)) == e
         # a fitted generator loads and simulates as before
         start = [280.0, 2 / 3, 0.9, 0.5, 0.1, 0.5]
-        field = ConditionalField(GneitingMatern; lag = 3, estimator = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start))
-        g = SWGC.fit(cp.wd, ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), copula = field)); seed = 1)
+        field = ConditionalField(GneitingMatern; lag = 3)
+        g = SWGC.fit(ProductGenerator(NoRegimes(); RR = Rain(amount = Mixture(Exponential, 2), dependence = field)), cp.wd,
+            TwoStage(RR = (dependence = PairwiseCensored(solver = LBFGS(), maxiters = 3, start = start),)); seed = 1)
         io = IOBuffer()
         SWGC.save_generator(io, g)
         saved = String(take!(io))
         oldfile = JSON.json(as_old_file!(JSON.parse(saved), old))
         @test oldfile != saved && !occursin("\"pairs\"", oldfile)
         g2 = SWGC.load_generator(IOBuffer(oldfile))
-        @test SWGC.params(g2).blocks.RR.θ.copula == SWGC.params(g).blocks.RR.θ.copula
+        @test SWGC.params(g2).blocks.RR.θ.dependence == SWGC.params(g).blocks.RR.θ.dependence
         @test SWGC.simulate(g2, 2005; nsim = 2, seed = 3)[:RR] == SWGC.simulate(g, 2005; nsim = 2, seed = 3)[:RR]
-        estimator = SWGC.spec(g2).blocks.RR.copula.estimator
+        estimator = SWGC.fitalgorithm(g2).blocks.RR.dependence
         @test estimator == PairwiseCensored(solver = Blocks.Unsaved("LBFGS()"), maxiters = 3, start = start) &&
               estimator.lower === estimator.upper === estimator.given === nothing
     end

@@ -1,0 +1,42 @@
+name: Tutorials
+
+# Runs the tutorials once, on demand. Their figures are pushed to the orphan branch `tutorial-figures`, and their pages
+# are uploaded: commit the pages of the artifact in `docs/src/examples` for the documentation to show them.
+on:
+  workflow_dispatch:
+    inputs:
+      tutorials:
+        description: 'Names of the tutorials to run, separated by spaces (empty: all)'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the figures of the tutorials
+        run: git fetch --depth=1 origin tutorial-figures:tutorial-figures || echo "no branch tutorial-figures yet"
+      - uses: julia-actions/setup-julia@latest
+        with:
+          version: '1'
+      - name: Install dependencies
+        run: |
+          julia --project=docs/ -e '
+            using Pkg;
+            Pkg.develop(PackageSpec(path=pwd()));
+            Pkg.instantiate()'
+      - name: Run the tutorials
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          julia --threads 4 --project=docs/ docs/build_tutorials.jl ${{ github.event.inputs.tutorials }}
+      - name: Push the figures
+        run: git push --force origin tutorial-figures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tutorials
+          path: docs/src/examples/*.md

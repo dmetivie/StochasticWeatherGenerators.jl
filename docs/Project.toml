@@ -26,7 +26,7 @@ StochasticWeatherGeneratorsCore = "f9e87b90-698c-42a8-ad50-8a90f121d9fa"
 StochasticWeatherGeneratorsMSTWeatherGen = "d528aed6-0b03-4481-b1a7-a0b211806171"
 StochasticWeatherGeneratorsRegimeHMM = "b17f4e92-3a6c-4d85-8e0b-9c2d71a5f6e3"
 StochasticWeatherGeneratorsSpaceTime = "4d62a1f8-ad29-404f-b528-67ced96004ba"
-StochasticWeatherGeneratorsWGEN = "e4a9c360-12d8-4b7f-b5e1-6f03d8a2c9b7"
+StochasticWeatherGeneratorsWilks = "24886db2-eb53-4923-8d00-7ebb0896e2d4"
 Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 
 [sources]
@@ -37,7 +37,7 @@ StochasticWeatherGeneratorsCore = {path = "../lib/StochasticWeatherGeneratorsCor
 StochasticWeatherGeneratorsMSTWeatherGen = {path = "../lib/StochasticWeatherGeneratorsMSTWeatherGen"}
 StochasticWeatherGeneratorsRegimeHMM = {path = "../lib/StochasticWeatherGeneratorsRegimeHMM"}
 StochasticWeatherGeneratorsSpaceTime = {path = "../lib/StochasticWeatherGeneratorsSpaceTime"}
-StochasticWeatherGeneratorsWGEN = {path = "../lib/StochasticWeatherGeneratorsWGEN"}
+StochasticWeatherGeneratorsWilks = {path = "../lib/StochasticWeatherGeneratorsWilks"}
 
 [compat]
 CSV = "0.10, 1"
@@ -59,6 +59,6 @@ NaturalEarth = "0.1.0"
 Optimization = "5"
 OptimizationOptimJL = "0.4"
 Random = "1.11"
-SmoothPeriodicStatsModels = "4.2, 5"
+SmoothPeriodicStatsModels = "4.3, 5"
 StatsBase = "0.34"
 Tables = "1"

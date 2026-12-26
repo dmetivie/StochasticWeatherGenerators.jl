@@ -2,51 +2,16 @@
 # seasonal probability of the body of a spliced amount.
 
 """
-    LogitLeastSquares()
-
-The estimator of a seasonal probability by least squares on the logit of the daily proportions.
-
-Days whose proportion is 0, 1 or undefined are left out.
-"""
-struct LogitLeastSquares end
-
-"""
-    MaximumLikelihood()
-
-The estimator of a seasonal probability by maximum likelihood of the daily counts, by Newton's method.
-"""
-struct MaximumLikelihood end
-
-"""
-    SeasonalProbability(; season = 1, estimator = MaximumLikelihood(), shrinkage = 0.0)
+    SeasonalProbability(; season = 1)
 
 The seasonal probability that a wet-day amount falls in the body of a [`Spliced`](@ref) law, a trigonometric curve of
-degree `season`.
-
-`shrinkage` adds `shrinkage ‖θ - θ₀‖²` to the loss of each regime, `θ₀` the coefficients fitted to all the regimes of
-its station; it needs `MaximumLikelihood()`.
+degree `season`, fitted by [`MaximumLikelihood`](@ref) or [`LogitLeastSquares`](@ref).
 """
-struct SeasonalProbability{E} <: AbstractPart
+struct SeasonalProbability <: AbstractPart
     season::Int
-    estimator::E
-    shrinkage::Float64
 end
 
-function SeasonalProbability(; season = 1, estimator = MaximumLikelihood(), shrinkage = 0.0)
-    season = _check_degree(season, "season of SeasonalProbability")
-    (estimator isa LogitLeastSquares || estimator isa MaximumLikelihood) || throw(ArgumentError(
-        "estimator must be LogitLeastSquares() or MaximumLikelihood(), got $(repr(estimator))"))
-    shrinkage = _check_shrinkage(shrinkage, "shrinkage")
-    shrinkage > 0 && estimator isa LogitLeastSquares && throw(ArgumentError(
-        "shrinkage needs estimator = MaximumLikelihood(), got LogitLeastSquares()"))
-    return SeasonalProbability(season, estimator, shrinkage)
-end
-
-function _check_shrinkage(v, name)
-    (v isa Real && !(v isa Bool) && isfinite(v) && v >= 0) ||
-        throw(ArgumentError("$name must be a finite nonnegative number, got $(repr(v))"))
-    return Float64(v)
-end
+SeasonalProbability(; season = 1) = SeasonalProbability(_check_degree(season, "season of SeasonalProbability"))
 
 """
     CurveTarget(name; target = 1.0, scale = 0.1, weights = :data)
@@ -79,72 +44,50 @@ derivative_free(::Type) = false
 derivative_free(::Type{<:EGPD}) = true
 
 """
-    Seasonal(F; season = 1, init = nothing, solver = nothing, adtype = nothing, maxiters = 1000,
-             pooled_maxiters = nothing, shrinkage = 0.0, harmonic_shrinkage = (;), tolerance_scale = :sum,
-             solve_kwargs = (;), additional_loss = nothing)
+    Seasonal(F; season = 1)
 
-The distribution family `F` whose parameters are trigonometric curves of degree `season`, fitted by maximum likelihood.
-
-`init` is a NamedTuple of starting parameter values or a coefficient vector. `solver = nothing` takes the solver of the
-fit; `EGPD` needs a derivative-free one. `pooled_maxiters` first fits each station over all its regimes, and starts its
-regimes from that fit. `shrinkage` then adds `shrinkage ‖θ - θ₀‖²` to the loss of each regime, `θ₀` the pooled fit, and
-`harmonic_shrinkage = (ξ = w,)` adds `w` more on the harmonics of `ξ`. `tolerance_scale = :sum` rescales the solver
-tolerances `g_abstol` and `abstol` to the sum of the log-likelihood, `:mean` leaves `solve_kwargs` as given.
+The distribution family `F` whose parameters are trigonometric curves of degree `season` (an Int or a NamedTuple of
+degrees by parameter), fitted by [`MaximumLikelihood`](@ref).
 """
-struct Seasonal{F,S,I,V,A,L} <: AbstractPart
+struct Seasonal{F,S} <: AbstractPart
     family::Type{F}
     season::S
-    init::I
-    solver::V
-    adtype::A
-    maxiters::Int
-    pooled_maxiters::Union{Nothing,Int}
-    shrinkage::Float64
-    harmonic_shrinkage::NamedTuple
-    tolerance_scale::Symbol
-    solve_kwargs::NamedTuple
-    additional_loss::L
 end
 
-function Seasonal(F::Type{<:Distribution}; season = 1, init = nothing, solver = nothing, adtype = nothing,
-        maxiters = 1000, pooled_maxiters = nothing, shrinkage = 0.0, harmonic_shrinkage = (;), tolerance_scale = :sum,
-        solve_kwargs = (;), additional_loss = nothing)
-    names = _family_names(F)
-    season = _check_season(season, "Seasonal"; names)
-    if init isa NamedTuple
-        Set(keys(init)) == Set(names) || throw(ArgumentError(
-            "init must name exactly $(join(repr.(names), ", ")), got $(join(repr.(keys(init)), ", "))"))
-        all(v -> v isa Real, values(init)) || throw(ArgumentError("init must hold numbers, got $(repr(init))"))
-    elseif init isa AbstractVector
-        all(v -> v isa Real, init) || throw(ArgumentError("init must hold numbers, got $(repr(init))"))
-        init = collect(Float64, init)
-    elseif init !== nothing
-        throw(ArgumentError("init must be a NamedTuple of parameter values, a coefficient vector or nothing, got $(repr(init))"))
-    end
-    (maxiters isa Integer && !(maxiters isa Bool) && maxiters >= 1) ||
-        throw(ArgumentError("maxiters must be a positive integer, got $(repr(maxiters))"))
-    (pooled_maxiters === nothing || (pooled_maxiters isa Integer && !(pooled_maxiters isa Bool) && pooled_maxiters >= 1)) ||
-        throw(ArgumentError("pooled_maxiters must be a positive integer or nothing, got $(repr(pooled_maxiters))"))
-    shrinkage = _check_shrinkage(shrinkage, "shrinkage")
-    harmonic_shrinkage isa NamedTuple || throw(ArgumentError(
-        "harmonic_shrinkage must be a NamedTuple such as (ξ = 1.0,), got $(repr(harmonic_shrinkage))"))
-    for (nm, w) in pairs(harmonic_shrinkage)
+Seasonal(F::Type{<:Distribution}; season = 1) =
+    Seasonal(F, _check_season(season, "Seasonal"; names = _family_names(F)))
+
+# the checks of a maximum-likelihood fit of `m`: the names of `init` and of the extra weights of `shrinkage`, the pooled fit that
+# the shrinkage pulls toward, and the solver of a family without derivatives
+function check_estimator(m::Seasonal, est::MaximumLikelihood)
+    names = _family_names(m.family)
+    est.init isa NamedTuple && Set(keys(est.init)) != Set(names) && throw(ArgumentError(
+        "init must name exactly $(join(repr.(names), ", ")), got $(join(repr.(keys(est.init)), ", "))"))
+    for nm in keys(_extra(est.shrinkage))
         nm in names || throw(ArgumentError(
-            "harmonic_shrinkage names $(repr(nm)), which is not a parameter of $(nameof(F)) ($(join(repr.(names), ", ")))"))
-        _check_shrinkage(w, "harmonic_shrinkage.$nm")
+            "Shrink(extra) names $(repr(nm)), which is not a parameter of $(nameof(m.family)) ($(join(repr.(names), ", ")))"))
     end
-    harmonic_shrinkage = NamedTuple{keys(harmonic_shrinkage)}(Float64.(values(harmonic_shrinkage)))
-    (shrinkage > 0 || any(>(0), values(harmonic_shrinkage))) && pooled_maxiters === nothing && throw(ArgumentError(
-        "shrinkage pulls each regime toward the pooled fit of its station: set pooled_maxiters"))
-    tolerance_scale in (:sum, :mean) ||
-        throw(ArgumentError("tolerance_scale must be :sum or :mean, got $(repr(tolerance_scale))"))
-    solve_kwargs isa NamedTuple || throw(ArgumentError("solve_kwargs must be a NamedTuple, got $(repr(solve_kwargs))"))
-    return Seasonal(F, season, init, solver, adtype, Int(maxiters),
-        pooled_maxiters === nothing ? nothing : Int(pooled_maxiters), shrinkage, harmonic_shrinkage, tolerance_scale,
-        solve_kwargs, additional_loss)
+    _shrinks(est.shrinkage) && est.pooled_maxiters === nothing &&
+        throw(ArgumentError("shrinkage pulls each regime toward the pooled fit of its station: set pooled_maxiters"))
+    est.solver === nothing && derivative_free(m.family) && throw(ArgumentError(
+        "Seasonal($(nameof(m.family))) has no derivative in its parameters: pass a derivative-free solver, " *
+        "e.g. `MaximumLikelihood(solver = NelderMead())`"))
+    return nothing
 end
 
-has_additional_loss(m::Seasonal) = m.additional_loss !== nothing
+# a seasonal probability takes the shrinkage of a maximum-likelihood fit only
+function check_estimator(::SeasonalProbability, est::MaximumLikelihood)
+    d = MaximumLikelihood()
+    isempty(_extra(est.shrinkage)) || throw(ArgumentError(
+        "a SeasonalProbability takes a Shrink(λ) without extra, got $(repr(est.shrinkage))"))
+    for f in (:init, :solver, :adtype, :maxiters, :pooled_maxiters, :tolerance_scale, :solve_kwargs, :additional_loss,
+            :guard)
+        _eq(getfield(est, f), getfield(d, f)) || throw(ArgumentError(
+            "a SeasonalProbability is fitted by MaximumLikelihood(shrinkage = Shrink(λ)) by Newton's method: " *
+            "$f is not used, leave it at its default"))
+    end
+    return nothing
+end
 
 # the parameter names of a family, from its `seasonal_family` declaration
 _family_names(F::Type{<:Distribution}) = SPSM.paramnames(SPSM.seasonal_family(F, SPSM.ConstantBasis()).spec)
@@ -190,30 +133,30 @@ _link_start(::SPSM.IdentityLink, v) = v
 _link_start(link, v) = not_available("a Seasonal init with the link $(nameof(typeof(link)))")
 
 # the starting coefficients of a fit: constant curves from a NamedTuple, a given vector, or zeros
-function _init_coefficients(m::Seasonal)
+function _init_coefficients(m::Seasonal, est::MaximumLikelihood)
     spec = SPSM.seasonal_family(m.family, SPSM.ConstantBasis()).spec
     names = SPSM.paramnames(spec)
     total = sum(_ncoef_of(m, nm) for nm in names)
-    if m.init isa AbstractVector
-        length(m.init) == total || throw(ArgumentError(
-            "init has $(length(m.init)) coefficients, but Seasonal($(nameof(m.family)); season = $(m.season)) has $total"))
-        return Vector{Float64}(m.init)
-    elseif m.init === nothing
+    if est.init isa AbstractVector
+        length(est.init) == total || throw(ArgumentError(
+            "init has $(length(est.init)) coefficients, but Seasonal($(nameof(m.family)); season = $(m.season)) has $total"))
+        return Vector{Float64}(est.init)
+    elseif est.init === nothing
         return zeros(total)
     end
     return Float64[c for (j, nm) in enumerate(names)
-                   for c in [_link_start(spec.links[j], m.init[nm]); zeros(_ncoef_of(m, nm) - 1)]]
+                   for c in [_link_start(spec.links[j], est.init[nm]); zeros(_ncoef_of(m, nm) - 1)]]
 end
 
-# the solver of the fit of `m`: its own, else the one of the fit, with the refusals of a missing or unsaved one
-function _tail_solver(m::Seasonal, fitsolver)
-    _check_saved_solver(m.solver, "Seasonal($(nameof(m.family)))")
-    _check_saved_solver(m.adtype, "Seasonal($(nameof(m.family)))")
-    if m.solver === nothing && derivative_free(m.family)
+# the solver of the fit of `m`: that of `est`, else the one of the fit, with the refusals of a missing or unsaved one
+function _tail_solver(m::Seasonal, est::MaximumLikelihood, fitsolver)
+    _check_saved_solver(est.solver, "MaximumLikelihood")
+    _check_saved_solver(est.adtype, "MaximumLikelihood")
+    if est.solver === nothing && derivative_free(m.family)
         throw(ArgumentError("Seasonal($(nameof(m.family))) has no derivative in its parameters: " *
-                            "pass a derivative-free solver, e.g. `solver = NelderMead()`"))
+                            "pass a derivative-free solver, e.g. `MaximumLikelihood(solver = NelderMead())`"))
     end
-    return m.solver === nothing ? fitsolver : m.solver
+    return est.solver === nothing ? fitsolver : est.solver
 end
 
 # the term `Σⱼ wⱼ (θⱼ - refⱼ)²` of an `additional_loss`, that pulls the coefficients toward `ref`
@@ -238,35 +181,37 @@ _add_loss(::Nothing, ::Nothing) = nothing
 _add_loss(a, b) = _SumLoss(a, b)
 
 # the weight of each coefficient of `m` in its pull toward the pooled fit, or `nothing` when there is none
-function _shrinkage_weights(m::Seasonal)
-    w = Float64[j == 1 ? m.shrinkage : m.shrinkage + get(m.harmonic_shrinkage, nm, 0.0)
+function _shrinkage_weights(m::Seasonal, est::MaximumLikelihood)
+    λ, extra = _λ(est.shrinkage), _extra(est.shrinkage)
+    w = Float64[j == 1 ? λ : λ + get(extra, nm, 0.0)
                 for nm in _family_names(m.family) for j in 1:_ncoef_of(m, nm)]
     return all(iszero, w) ? nothing : w
 end
 
 """
-    _fit_tail(m::Seasonal, y, t, θ0, T; maxiters, solver, shrink = nothing) -> (coef, info)
+    _fit_tail(m::Seasonal, est::MaximumLikelihood, y, t, θ0, T; maxiters, solver, shrink = nothing, w = nothing) -> (coef, info)
 
 Fit the seasonal family of `m` by maximum likelihood to the values `y` seen at the period indices `t`, from the
 coefficients `θ0`, and return the coefficients and `(converged, iterations)`.
 
-`solver` is the one of the fit, used when `m` has none, and `shrink` a `_Shrinkage` added to the loss. Without values the
-coefficients stay at `θ0`.
+`solver` is the one of the fit, used when `est` has none, `shrink` a `_Shrinkage` added to the loss, and `w` the
+weights of the values. Without values
+the coefficients stay at `θ0`.
 """
-function _fit_tail(m::Seasonal, y::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, θ0::AbstractVector{<:Real},
-        T::Integer; maxiters::Integer, solver, shrink = nothing)
-    sv = _tail_solver(m, solver)
-    n = length(y)
-    n == 0 && return Vector{Float64}(θ0), (converged = true, iterations = 0)
+function _fit_tail(m::Seasonal, est::MaximumLikelihood, y::AbstractVector{<:Real}, t::AbstractVector{<:Integer},
+        θ0::AbstractVector{<:Real}, T::Integer; maxiters::Integer, solver, shrink = nothing, w = nothing)
+    sv = _tail_solver(m, est, solver)
+    isempty(y) && return Vector{Float64}(θ0), (converged = true, iterations = 0)
+    n = w === nothing ? length(y) : sum(w)
     m0 = SPSM.SmoothDistribution(m.family, T; K = 1, season = m.season, init = Vector{Float64}(θ0))
-    kw = merge((; maxiters), m.solve_kwargs)
-    if m.tolerance_scale === :sum
-        kw = merge(kw, (; g_abstol = get(m.solve_kwargs, :g_abstol, 1e-8) / n))
-        haskey(m.solve_kwargs, :abstol) && (kw = merge(kw, (; abstol = m.solve_kwargs.abstol / n)))
+    kw = merge((; maxiters), est.solve_kwargs)
+    if est.tolerance_scale === :sum
+        kw = merge(kw, (; g_abstol = get(est.solve_kwargs, :g_abstol, 1e-8) / n))
+        haskey(est.solve_kwargs, :abstol) && (kw = merge(kw, (; abstol = est.solve_kwargs.abstol / n)))
     end
-    adtype = something(m.adtype, derivative_free(m.family) ? ADTypes.NoAutoDiff() : SPSM.default_adtype())
-    sf = SPSM.fit(SPSM.SeasonalFit, m0, y; n2t = t, solver = sv, adtype, solve_kwargs = kw,
-        _aloss(_add_loss(bind_loss(m.additional_loss, t, T), shrink))...)
+    adtype = something(est.adtype, derivative_free(m.family) ? ADTypes.NoAutoDiff() : SPSM.default_adtype())
+    sf = SPSM.fit(SPSM.SeasonalFit, m0, y, (w === nothing ? () : (w,))...; n2t = t, solver = sv, adtype, solve_kwargs = kw,
+        _aloss(_add_loss(bind_loss(est.additional_loss, t, T), shrink))...)
     coef = Vector{Float64}(SPSM.column(m0.family.spec, SPSM.coef(sf.model), 1))
     return coef, (converged = _converged(sf.history), iterations = _iterations(sf.history))
 end
@@ -281,23 +226,27 @@ period indices `t`, is at most `at`.
 loglikelihood.
 """
 function _fit_weight(::LogitLeastSquares, r::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, T::Integer, d::Integer;
-        at::Real)
-    p = [count(i -> r[i] <= at, g) / length(g) for g in SPSM.group_by_time(t, T)]
+        at::Real, w = nothing)
+    groups = SPSM.group_by_time(t, T)
+    p = w === nothing ? [count(i -> r[i] <= at, g) / length(g) for g in groups] :
+        [sum(i -> w[i] * (r[i] <= at), g; init = 0.0) / sum(i -> w[i], g; init = 0.0) for g in groups]
     keep = findall(x -> 0 < x < 1, p)
     if isempty(keep)
         @warn "no period index has amounts on both sides of $at: the probability of the body is constant"
-        return [logit(clamp(isempty(r) ? 0.5 : mean(r .<= at), 1e-6, 1 - 1e-6)); zeros(2d)]
+        share = isempty(r) ? 0.5 : w === nothing ? mean(r .<= at) : sum(w .* (r .<= at)) / sum(w)
+        return [logit(clamp(share, 1e-6, 1 - 1e-6)); zeros(2d)]
     end
     return SPSM.design_matrix(SPSM.TrigBasis(T, d), keep) \ logit.(p[keep])
 end
 
 # the Newton iterations of the paper code (`fit_small_rain_probability`, HMM_Spatial_codepaper d025421), with its names
 function _fit_weight(::MaximumLikelihood, r::AbstractVector{<:Real}, t::AbstractVector{<:Integer}, T::Integer, d::Integer;
-        at::Real, reference = zeros(2d + 1), shrinkage = 0.0)
+        at::Real, reference = zeros(2d + 1), shrinkage = 0.0, w = nothing)
     trials, small = zeros(T), zeros(T)
-    for (rᵢ, tᵢ) in zip(r, t)
-        trials[tᵢ] += 1
-        small[tᵢ] += rᵢ ≤ at
+    for (i, (rᵢ, tᵢ)) in enumerate(zip(r, t))
+        wᵢ = w === nothing ? 1 : w[i]
+        trials[tᵢ] += wᵢ
+        small[tᵢ] += wᵢ * (rᵢ ≤ at)
     end
     days = findall(>(0), trials)
     X, m, c = SPSM.design_matrix(SPSM.TrigBasis(T, d), days), trials[days], small[days]
@@ -318,7 +267,8 @@ function _fit_weight(::MaximumLikelihood, r::AbstractVector{<:Real}, t::Abstract
     return θ
 end
 
-# the probability of the body of a regime: `w`'s estimator, from and toward `reference`, the fit over all regimes
-_fit_body(w::SeasonalProbability{LogitLeastSquares}, r, t, T, at, _) = _fit_weight(w.estimator, r, t, T, w.season; at)
-_fit_body(w::SeasonalProbability{MaximumLikelihood}, r, t, T, at, reference) =
-    _fit_weight(w.estimator, r, t, T, w.season; at, reference, shrinkage = w.shrinkage)
+# the probability of the body of a regime by `est`, from and toward `reference`, the fit over all regimes
+_fit_body(w::SeasonalProbability, est::LogitLeastSquares, r, t, T, at, _; weights = nothing) =
+    _fit_weight(est, r, t, T, w.season; at, w = weights)
+_fit_body(w::SeasonalProbability, est::MaximumLikelihood, r, t, T, at, reference; weights = nothing) =
+    _fit_weight(est, r, t, T, w.season; at, reference, shrinkage = _λ(est.shrinkage), w = weights)

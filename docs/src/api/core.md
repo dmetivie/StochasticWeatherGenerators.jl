@@ -35,6 +35,19 @@ WeatherSimulation
 members
 ```
 
+## Algorithms
+
+See [Fitting: models and algorithms](../fitting.md).
+
+```@docs
+AbstractFitAlgorithm
+default_algorithm
+resolve_algorithm
+Chain
+stages
+fitalgorithm
+```
+
 ## Read-outs and criteria
 
 ```@docs
@@ -44,12 +57,17 @@ decode
 transitions
 correlation
 regime_model
-likelihood_kind
 params
+loglikelihood
+dof
+nobs
 bic
+icl
+LikelihoodTerm
 ```
 
-`loglikelihood`, `dof`, `nobs`, `aic` and `aicc` are the verbs of StatsAPI, defined for a `FittedGenerator` like `bic`: `bic(g; by = :block)` gives the BIC of each block, and `aic`, `aicc` and `bic` refuse the generators whose likelihood cannot compare models (see `likelihood_kind`) and the penalized fits (see [Penalized fits](../additional_loss.md)).
+`loglikelihood`, `dof`, `nobs`, `bic`, `aic` and `aicc` are the verbs of StatsAPI. Each part of a fit reports a
+`LikelihoodTerm`; see [Comparing models](../comparing.md).
 
 ## Persistence
 
@@ -74,7 +92,7 @@ A class is a subtype of `AbstractGenerator` that implements `resolve`, `fit_gene
 ```@docs
 AbstractGenerator
 resolve
-fit_generator(::Any, ::Any)
+fit_generator(::Any, ::Any, ::Any)
 simulate_member!(::Any, ::Any, ::Any, ::Any)
 requested_variables
 declared_kinds
@@ -84,8 +102,10 @@ regime_source
 nregimes
 component
 simulated_variables
-bic_by
 default_solver
+check_count
+check_positive
+check_distances
 ```
 
 ### Calendars, sites and time

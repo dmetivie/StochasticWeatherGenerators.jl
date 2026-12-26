@@ -1,39 +1,50 @@
 # Difference: a variable defined as a parent minus a positive difference, such as TN = TX - ΔT with ΔT Gamma.
 
 """
-    Difference(parent, marginal = Gamma; season = 1, coupling = :raw, coupling_season = 1, copula = nothing,
-               additional_loss = nothing)
+    Difference(parent, marginal = Gamma; season = 1, coupling = :raw, coupling_season = 1, dependence = nothing)
 
 The block of a variable equal to its `parent` minus a positive difference with Gamma `marginal`, whose parameters have
 trigonometric degree `season` (an Int or a NamedTuple `(α, θ)`).
 
-The difference is coupled to the innovation of the parent by a seasonal correlation of degree `coupling_season`.
+The difference is coupled to the innovation of the parent by a seasonal correlation of degree `coupling_season`. It is
+fitted by [`MaximumLikelihood`](@ref), of which it uses `solver` and `additional_loss`.
 """
-struct Difference{F,S,P} <: AbstractBlock
+struct Difference{F,S} <: AbstractBlock
     parent::Symbol
     marginal::Type{F}
     season::S
     coupling::Symbol
     coupling_season::Int
-    copula::Nothing
-    additional_loss::P
+    dependence::Nothing
 end
 
 function Difference(parent::Symbol, marginal::Type = Gamma; season = 1, coupling = :raw, coupling_season = 1,
-        copula = nothing, additional_loss = nothing)
+        dependence = nothing)
     marginal === Gamma || not_available("Difference with the marginal $(nameof(marginal))")
     coupling === :innovation && not_available("Difference(coupling = :innovation)")
     coupling === :raw || throw(ArgumentError("coupling must be :raw, got $(repr(coupling))"))
-    copula === nothing || not_available("Difference(copula = …)")
+    dependence === nothing || not_available("Difference(dependence = …)")
     season = _check_season(season, "Difference"; names = (:α, :θ))
     cs = _check_degree(coupling_season, "coupling_season of Difference")
-    return Difference(parent, marginal, season, coupling, cs, nothing, additional_loss)
+    return Difference(parent, marginal, season, coupling, cs, nothing)
 end
 
 # the values and the standardized innovations of the parent are read
 inputs(d::Difference) = (d.parent => :innovations,)
-SWGC.likelihood_kind(::Difference) = :conditional
-has_additional_loss(d::Difference) = d.additional_loss !== nothing
+default_estimator(::Difference) = MaximumLikelihood()
+
+# a difference takes the solver and the additional loss of a maximum-likelihood fit only
+function check_estimator(::Difference, est::MaximumLikelihood)
+    d = MaximumLikelihood()
+    for f in (:init, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :guard, :tolerance_scale,
+            :solve_kwargs)
+        _eq(getfield(est, f), getfield(d, f)) || throw(ArgumentError(
+            "a Difference uses the solver and the additional_loss of MaximumLikelihood: $f is not used, leave it at " *
+            "its default"))
+    end
+    _check_saved_solver(est.solver, "MaximumLikelihood")
+    return nothing
+end
 
 """
     DifferenceParams
@@ -83,7 +94,8 @@ function fit_block(b::Difference, ctx::FitContext)
                             "e.g. $shown. Correct or drop these days: the difference must be positive for a Gamma law " *
                             "(use a `window` that excludes them)"))
     end
-    solver = _solver(ctx)
+    est = something(ctx.estimator, default_estimator(b))
+    solver = something(est.solver, _solver(ctx))
     cells = _cell_days(ctx.z, ctx.n2t, K, T)
     visited = [k for k in 1:K if count(==(k), ctx.z) >= 2]
     marginals = Any[]
@@ -93,12 +105,12 @@ function fit_block(b::Difference, ctx::FitContext)
     sname(s) = SWGC.stations(ctx.data)[s]
     for s in 1:D
         m0 = _distribution_model(Gamma, T, K, b.season)
-        m = _fit_distribution(m0, Δ[s, :], ctx.z, K; n2t = ctx.n2t, solver, additional_loss = b.additional_loss)
+        m = _fit_distribution(m0, Δ[s, :], ctx.z, K; n2t = ctx.n2t, solver, additional_loss = est.additional_loss)
         if length(visited) < K
             @warn "Difference $name: regime(s) $(join(setdiff(1:K, visited), ", ")) have fewer than 2 days at station " *
                   "$(sname(s)); the law of all regimes is used for them"
             pooled = _fit_distribution(_distribution_model(Gamma, T, 1, b.season), Δ[s, :], ones(Int, N), 1;
-                n2t = ctx.n2t, solver, additional_loss = b.additional_loss)
+                n2t = ctx.n2t, solver, additional_loss = est.additional_loss)
             for k in setdiff(1:K, visited), p in (:α, :θ)
                 getproperty(_coef(m), p)[:, k] .= getproperty(_coef(pooled), p)[:, 1]
             end

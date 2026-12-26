@@ -52,13 +52,13 @@ end
 
 # the legacy fit, as a generator: frozen true regimes, every other block by default, the rain occurrence refitted
 fixture_spec() = (fd = fixture_data();
-    RegimeHMM(regimes = Regimes(fixture_hmm(), (DATE = collect(dates(fd.wd)), z = fd.z)),
-        RR = Rain(occurrence = Occurrence(from = :data))))
+    RegimeHMM(regimes = Regimes(fixture_hmm(), (DATE = collect(dates(fd.wd)), z = fd.z)), RR = Rain()))
+const FIXTURE_ALG = TwoStage(RR = (occurrence = OccurrenceFit(from = :data),))
 
 const FIXTURE_FIT = Ref{Any}(nothing)
 function fixture_fit()
-    FIXTURE_FIT[] === nothing && (FIXTURE_FIT[] = fit(fixture_data().wd, fixture_spec(); solver = LBFGS(), seed = 1,
-        verbose = false))
+    FIXTURE_FIT[] === nothing && (FIXTURE_FIT[] = fit(fixture_spec(), fixture_data().wd, FIXTURE_ALG; solver = LBFGS(),
+        seed = 1, verbose = false))
     return FIXTURE_FIT[]
 end
 

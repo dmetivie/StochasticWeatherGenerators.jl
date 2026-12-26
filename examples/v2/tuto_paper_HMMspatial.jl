@@ -18,7 +18,7 @@ It is applied to the same set of 10 stations in France as in the previous tutori
 """
 
 md"""
-The spatial HMM is fitted with [`SmoothPeriodicStatsModels.jl`](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl) (Stage 1). Its hidden states and emission are then handed to a `RegimeHMM` of `StochasticWeatherGenerators.jl`, which generates the rain occurrences from the spatial emission and compares them with the independent model and with WGEN, with the same `fit` and `simulate` verbs as in the previous tutorial.
+The spatial HMM is fitted with [`SmoothPeriodicStatsModels.jl`](https://github.com/dmetivie/SmoothPeriodicStatsModels.jl) (Stage 1). Its hidden states and emission are then handed to a `RegimeHMM` of `StochasticWeatherGenerators.jl`, which generates the rain occurrences from the spatial emission and compares them with the independent model and with the Wilks (1998) model, with the same `fit` and `simulate` verbs as in the previous tutorial.
 """
 
 md"""
@@ -260,7 +260,7 @@ Yall = BitMatrix(RR .> 0) # D × (N + 1), the emission convention
 
 Y_past = Yall[:, 1:local_order] # the days before the window
 
-Y = Yall[:, 1+local_order:end] # D × N
+Y = Yall[:, 1+local_order:end]; # D × N
 
 md"""
 ### Map of stations
@@ -372,7 +372,7 @@ coefficient iterates: `ps_iters[1]` is the starting point, so iteration `i` is `
 
 ps_best = ps_iters[iter_best+1]
 hmm_spa_smooth = SmoothARPeriodicHMMSpatial(fill(1 / K, K), ps_best.A, ps_best.B, ps_best.R, T, my_distance; QMC_m=QMC_m)
-hmm_spa = ARPeriodicHMMSpatial(hmm_spa_smooth)
+hmm_spa = ARPeriodicHMMSpatial(hmm_spa_smooth);
 
 #-
 
@@ -493,7 +493,7 @@ The Viterbi sequence of hidden states of the spatial HMM is computed by `SmoothP
 
 ẑ = viterbi(hmm_spa, Y, Y_past; n2t=n2t)
 
-ẑ_per_cat = [findall(ẑ .== k) for k in 1:K]
+ẑ_per_cat = [findall(ẑ .== k) for k in 1:K];
 
 CSV.write(joinpath(save_tuto_path, "z_hat_spa_K_$(K)_d_$(𝐃𝐞𝐠)_m_$(local_order).csv"), DataFrame([:DATE, :z] .=> [every_year, ẑ])); #src
 
@@ -538,13 +538,15 @@ The generators of `StochasticWeatherGenerators.jl` take their weather regimes fr
 regimes_spa = Regimes(hmm_spa_smooth, (DATE=every_year, z=ẑ); stations=string.(STAID))
 
 md"""
-In the rain block, `Occurrence(from = :regimes)` takes the rain occurrences from the emission of the regimes instead of fitting them again: the occurrences are sampled from the spatial emission, with its dependence between stations.
+In the rain block, the estimator `OccurrenceFit(from = :regimes)` (the default, given in the algorithm `TwoStage`) takes the rain occurrences from the emission of the regimes instead of fitting them again: the occurrences are sampled from the spatial emission, with its dependence between stations.
 Here we only generate the rain occurrences (`amount = nothing`), as the variable `RO`, 0.0 or 1.0; adding the amounts is the same as in the previous tutorial.
 """
 
-model_spa = RegimeHMM(regimes=regimes_spa, RR=Rain(occurrence=Occurrence(from=:regimes), amount=nothing))
+model_spa = RegimeHMM(regimes=regimes_spa, RR=Rain(occurrence=Occurrence(), amount=nothing))
 
-@time "Fit (spatial regimes)" swg_spa = fit(obs, model_spa; window=window, seed=1)
+alg_reuse = TwoStage(RR=(occurrence=OccurrenceFit(from=:regimes),))
+
+@time "Fit (spatial regimes)" swg_spa = fit(model_spa, obs, alg_reuse; window=window, seed=1)
 
 md"""
 The generator holds the spatial HMM and its path (`decode(swg_spa).regime == ẑ`). A generator with the regimes of an arbitrary HMM cannot be saved (`save_generator`) as the spatial HMM is not stored in the file.
@@ -565,12 +567,12 @@ past = obs[obs.DATE.==Date(1955, 12, 31), :] # the observations of the day befor
 
 zs = sims_spa[:regime] # N × Nb
 
-ys = sims_spa[:RO] .> 0 # D × N × Nb
+ys = sims_spa[:RO] .> 0; # D × N × Nb
 
 md"""
-## The WGEN model
+## The Wilks (1998) model
 
-We will compare to the WGEN model that propose Markov chain of order 4 for rain occurrences (fitted monthly) and laten gaussian model for multisite occurrences (fitted monthly).
+We will compare to the Wilks (1998) model (WGEN) that propose Markov chain of order 4 for rain occurrences (fitted monthly) and laten gaussian model for multisite occurrences (fitted monthly).
 - Wilks, D. S. "Multisite generalization of a daily stochastic precipitation generation model". Journal of Hydrology, (1998). https://doi.org/10.1016/S0022-1694(98)00186-3.
 - Srikanthan, Ratnasingham, et Geoffrey G. S. Pegram. "A nested multisite daily rainfall stochastic generation model". Journal of Hydrology 2009. https://doi.org/10.1016/j.jhydrol.2009.03.025.
 
@@ -579,9 +581,9 @@ It starts from the same `past`. Its memory is 4 days, longer than the one observ
 
 wgen_order = 4
 
-@time "Fit WGEN 4" wgen4 = fit(obs, WGEN(order=wgen_order); window=window, seed=1)
+@time "Fit Wilks1998 4" wgen4 = fit(Wilks1998(order=wgen_order), obs; window=window, seed=1)
 
-@time "Simulation Y wgen 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=123, past=past, eltype=Float32)[:RO] .> 0
+@time "Simulation Y Wilks1998 4" ys_wgen = simulate(wgen4, 1956:2019; nsim=Nb, seed=123, past=past, eltype=Float32)[:RO] .> 0;
 
 md"""
 ### Non-spatial HMM simulations
@@ -590,15 +592,15 @@ Generate from the independent (non-spatial) HMM of Step 1, for comparison. It is
 `Regimes(pretrained(...))` freezes the HMM `hmm_ind` and its path, the same as `Regimes(hmm_ind, (DATE = ..., z = ...); stations = ...)`.
 """
 
-model_ind = RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1)), RR=Rain(occurrence=Occurrence(from=:regimes), amount=nothing))
+model_ind = RegimeHMM(regimes=Regimes(pretrained(:france10_K4_d1_m1)), RR=Rain(occurrence=Occurrence(), amount=nothing))
 
-swg_ind = fit(obs, model_ind; window=window, seed=1)
+swg_ind = fit(model_ind, obs, alg_reuse; window=window, seed=1)
 
 @time "Simulations Z, Y (HMM_ind)" sims_ind = simulate(swg_ind, 1956:2019; nsim=Nb, seed=123, past=past, eltype=Float32)
 
 zs_ind = sims_ind[:regime]
 
-ys_ind = sims_ind[:RO] .> 0
+ys_ind = sims_ind[:RO] .> 0;
 
 md"""
 ## Results
@@ -733,7 +735,7 @@ pall_ROR = let
         len_ror_simuwgen = [pmf_spell(RORswgen[i][idx_seasons[m]] .≤ perc, 1) for i in 1:Nb]
 
         errorlinehist!(ax, len_ror_simuwgen, bins=make_range(reduce(vcat, len_ror_simuwgen)), normalization=:probability, errortype=:percentile, percentiles=QQ,
-            centertype=:median, color=:green, secondaryalpha=0.25, linewidth=2, label="WGEN 4")
+            centertype=:median, color=:green, secondaryalpha=0.25, linewidth=2, label="Wilks1998 4")
 
         errorlinehist!(ax, len_ror_simu_ind, bins=make_range(reduce(vcat, len_ror_simu_ind)), normalization=:probability, errortype=:percentile, percentiles=QQ,
             centertype=:median, color=:grey, secondaryalpha=0.25, linewidth=2, label="HMM_ind")
@@ -774,7 +776,7 @@ plot_cor_bin = let
     ablines!(ax, 0, 1, color=:black)
     scatter!(ax, vec_triu(cor_bin_hist), vec_triu(cor_bin_mean_simu), color=:orange, label="Correlations vs SHHMM-Spa")
     ## scatter!(ax, vec_triu(cor_bin_hist), vec_triu(cor_bin_mean_simu_ind), color=:gray, label="Correlations vs HMM")
-    ## scatter!(ax, vec_triu(cor_bin_hist), vec_triu(cor_bin_mean_simu_wgen), color=:green, label="Correlations vs WGEN")
+    ## scatter!(ax, vec_triu(cor_bin_hist), vec_triu(cor_bin_mean_simu_wgen), color=:green, label="Correlations vs Wilks1998")
     text!(ax, 0.2, 0.7, text=L"\mathrm{MSE} \simeq %$(round(mean(abs2, vec_triu(cor_bin_hist) - vec_triu(cor_bin_mean_simu)), digits = 4))")
     axislegend(ax, position=:rb)
     resize_to_layout!(fig)
@@ -788,4 +790,4 @@ md"""
 The mean squared error of the correlations of the three models:
 """
 
-[round(mean(abs2, vec_triu(cor_bin_hist) - vec_triu(c)), digits=4) for c in (cor_bin_mean_simu, cor_bin_mean_simu_ind, cor_bin_mean_simu_wgen)] # spatial HMM, independent HMM, WGEN
+[round(mean(abs2, vec_triu(cor_bin_hist) - vec_triu(c)), digits=4) for c in (cor_bin_mean_simu, cor_bin_mean_simu_ind, cor_bin_mean_simu_wgen)] # spatial HMM, independent HMM, Wilks1998

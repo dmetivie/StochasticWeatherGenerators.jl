@@ -2,6 +2,31 @@
 
 ## [1.1.0] - Unreleased
 
+### Changed before the first release
+These changes supersede the names below.
+- The estimators left the models for the algorithm `TwoStage(; regimes, decode = Viterbi(), blocks...)`, whose block
+  entries mirror the slots of the block, as `RR = (occurrence = OccurrenceFit(…), amount = (tail = MaximumLikelihood(…),),
+  dependence = …)`. `default_estimator`, `accepts_estimator` and `check_estimator` check the tree when the fit
+  starts. The estimators are `BaumWelch`, `SpatialEM`, `OccurrenceFit`, `MixtureEM`, `MaximumLikelihood`, `AR1Fit`,
+  `LogitLeastSquares`, `PairwiseRank`, `PearsonResiduals` and `MomentMatching`.
+- `Regimes(; K::Int, season, order_by, ref_station, emission = Independent())`: no range of `K`, `criterion`, `init`,
+  `em` or `additional_loss`. `Spatial(; range0, season, distances)`: the settings of the EM are those of `SpatialEM`, and
+  `finish` is `Chain(SpatialEM(…), DirectLoglikelihood(…))`. `ProductGenerator` and `RegimeHMM` have no `estimation`.
+- `copula` is `dependence` everywhere. `marginal(g, var; station, regime = 1, t)`; `curve(g, :TX, :mean)`.
+- `inputs` take `v => q` for any quantity that the producer derives (`derived_quantities`, `fitted_quantity`).
+- `Shrink(λ; extra)` replaces `shrinkage` and `harmonic_shrinkage`. `TailGuard(; ξmax = 0.5, p = 1e-4, qmax = 1000.0)`,
+  given as `MaximumLikelihood(guard = TailGuard())`, lists the tail cells beyond it in `fitinfo(g).flags` with a
+  warning; there is no guard by default.
+- The fitted occurrence is a `PeriodicOccurrenceParams`, a `DelegatedOccurrenceParams` or a `MonthlyOccurrenceParams`.
+- `draw!(rng, x, θ; regime = 1, t = 1, past = nothing, lower = nothing, upper = nothing)` is the one signature of the
+  latent draws.
+- `scope`, `logdensities!`, `latent_past`, `LatentAR1`, `Posterior`, `StateScope` and `EdgeScope` are internal.
+- The months and seasons are read on the period index `period(Leap366())`, and a saved block records its period.
+- `TwoStage(decode = Posterior())` (`Posterior` is not exported) fits a `Rain` block with the posterior probabilities of
+  the regimes as weights: the occurrence of the regimes, a `Spliced` amount without a pool, no dependence. Its
+  block log-likelihood is the expected complete one (`objective = :complete`). Experimental: on 37 stations of
+  France it did not improve the held-out log-likelihood of the amounts over Viterbi with `Shrink(10)`.
+
 ### Added
 - `Seasons(DJF = (12, 1, 2), MAM = 3:5, JJA = 6:8, SON = 9:11)`, groups of calendar months that may wrap the year, with
   validation (each month in exactly one group), `season_of_index(s, t)`, the group of a period index of the 366-day
@@ -14,9 +39,12 @@
   likelihood, `SeasonalProbability` with the estimators `LogitLeastSquares` and `MaximumLikelihood` is the probability of
   the body, and `CurveTarget(name; target, scale, weights)` is an `additional_loss` that pulls a seasonal parameter
   towards a target. `EGPD` and `SplicedDistribution` are the laws.
-- `Spatial(; R0, QMC_m, tdist, maxiter, maxiters_R, tol, QMC_E, robust, season, distances, solver)`, the emission of
-  `Regimes(emission = Spatial())` that ties the stations by a latent Gaussian field; `Regimes` takes a
-  `SmoothARPeriodicHMMSpatial` as `init` with it.
+- `Spatial(; R0, QMC_m, tdist, maxiter, maxiters_R, tol, QMC_E, robust, season, distances, solver, finish)`, the
+  emission of `Regimes(emission = Spatial())` that ties the stations by a latent Gaussian field; `Regimes` takes a
+  `SmoothARPeriodicHMMSpatial` as `init` with it. `finish = DirectLoglikelihood(; maxiters, rounds)` (SPSM after
+  4.2.0) maximizes the loglikelihood of the HMM in all its coefficients after the EM, or in its place with
+  `maxiter = 0`; the loglikelihood of the regimes, and so their BIC and ICL, is then its fixed quasi-Monte-Carlo
+  estimate. A `Spatial` saved without `finish` loads with none.
 - The amount-dependence protocol, so that a package can supply the dependence between the amounts of the stations of a
   `Rain` block: `amount_dependence`, `needs_pdry`, `check_amount_dependence`, `fit_amount_dependence`,
   `simulate_amount_levels!`, `dependence_likelihood_kind`, `dependence_capabilities`, `dependence_correlation`,

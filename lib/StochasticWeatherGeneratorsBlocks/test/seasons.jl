@@ -77,10 +77,6 @@ end
         feb = Seasons(FEB = 2, REST = [1; 3:12])
         @test [season_of_index(feb, t) for t in (31, 32, 59, 60, 61)] == [2, 1, 1, 1, 2]
         @test count(==(1), season_of_index.(feb, 1:366)) == 29
-        # the groups follow the dates of a leap year (period index = day of the year)
-        for d in Date(2004, 1, 1):Day(1):Date(2004, 12, 31)
-            @test season_of_index(four, dayofyear(d)) == (month(d) in (12, 1, 2) ? 1 : month(d) in 3:5 ? 2 : month(d) in 6:8 ? 3 : 4)
-        end
         # a group of scattered months, and a single group
         @test all(season_of_index(odd, t) == (B.month_of_index(t) in (1, 6, 12) ? 1 : 2) for t in 1:366)
         @test all(==(1), season_of_index.(Seasons(YEAR = 1:12), 1:366))

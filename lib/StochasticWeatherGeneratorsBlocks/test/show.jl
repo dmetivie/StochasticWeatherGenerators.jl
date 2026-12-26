@@ -1,12 +1,10 @@
 # module in which printed specs are evaluated: umbrella-like names only, plus SPSM helpers
 @eval module ShowEval
 using StochasticWeatherGeneratorsBlocks, Distributions
-using StochasticWeatherGeneratorsBlocks: Unstructured, Viterbi, BIC, BaumWelch
+using StochasticWeatherGeneratorsBlocks: Unstructured
 import SmoothPeriodicStatsModels
 const SliceEM = SmoothPeriodicStatsModels.SliceEM
-@static if isdefined(SmoothPeriodicStatsModels, :RidgePenalty)
-    using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
-end
+using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
 end
 
 roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
@@ -20,7 +18,7 @@ roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
 
     @testset "printed forms" begin
         @test repr(Rain()) == "Rain()"
-        @test repr(Rain(amount = nothing, copula = nothing)) == "Rain(amount = nothing, copula = nothing)"
+        @test repr(Rain(amount = nothing, dependence = nothing)) == "Rain(amount = nothing, dependence = nothing)"
         @test repr(Occurrence(memory = 2, season = Monthly())) == "Occurrence(memory = 2, season = Monthly())"
         @test repr(Temperature()) == "Temperature()"
         @test repr(Temperature(season = 2)) == "Temperature(season = 2)"
@@ -32,14 +30,19 @@ roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
         @test repr(MultisiteGaussian(by = :month, independent = (4,))) == "MultisiteGaussian(by = :month, independent = (4,))"
         @test repr(MomentMatching(nsim = 100)) == "MomentMatching(nsim = 100)"
         @test repr(Regimes()) == "Regimes()"
-        @test repr(Regimes(K = 2:6)) == "Regimes(K = 2:6)"
+        @test repr(Regimes(K = 2, emission = Spatial(range0 = 300.0))) == "Regimes(K = 2, emission = Spatial(range0 = 300.0))"
         @test repr(NoRegimes()) == "NoRegimes()" && repr(Monthly()) == "Monthly()" && repr(AR1()) == "AR1()"
         @test repr(ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())) ==
               "ProductGenerator(NoRegimes(); RR = Rain(), TX = Temperature())"
-        @test repr(Regimes(init = SPSM.SliceEM([0], 2, 0.5))) == "Regimes(init = SliceEM([0], 2, 0.5))"
+        @test repr(BaumWelch(starts = 2)) == "BaumWelch(starts = 2)"
+        @test repr(MaximumLikelihood(shrinkage = Shrink(0.5))) == "MaximumLikelihood(shrinkage = Shrink(0.5))"
+        @test repr(TwoStage()) == "TwoStage()"
+        @test repr(TwoStage(regimes = BaumWelch(), RR = (amount = MixtureEM(maxiter = 10),))) ==
+              "TwoStage(regimes = BaumWelch(), RR = (amount = MixtureEM(maxiter = 10),))"
+        @test repr(BaumWelch(init = SPSM.SliceEM([0], 2, 0.5))) == "BaumWelch(init = SliceEM([0], 2, 0.5))"
         hmm = SPSM.SmoothARPeriodicHMM(2, 3, 366; memory = 1, season = (A = 1, B = 1))
-        @test occursin("SmoothARPeriodicHMM(K = 2)", repr(Regimes(K = 2, init = hmm)))
-        @test roundtrip(Regimes(K = 2, init = hmm)) == Regimes(K = 2)
+        @test occursin("SmoothARPeriodicHMM(K = 2)", repr(BaumWelch(init = hmm)))
+        @test roundtrip(BaumWelch(init = hmm)) == BaumWelch()
     end
 
     @testset "== and hash" begin
@@ -48,8 +51,10 @@ roundtrip(x) = Core.eval(ShowEval, Meta.parse(repr(x)))
         @test Rain() != Temperature()
         @test Regimes() == Regimes() && hash(Regimes()) == hash(Regimes())
         @test Regimes() != Regimes(K = 3)
-        @test Regimes(init = SPSM.SliceEM([0], 2, 0.5)) == Regimes(init = SPSM.SliceEM([0], 2, 0.5))
-        @test Regimes(init = SPSM.SliceEM([0], 2, 0.5)) != Regimes()
+        @test BaumWelch(init = SPSM.SliceEM([0], 2, 0.5)) == BaumWelch(init = SPSM.SliceEM([0], 2, 0.5))
+        @test hash(BaumWelch(init = SPSM.SliceEM([0], 2, 0.5))) == hash(BaumWelch(init = SPSM.SliceEM([0], 2, 0.5)))
+        @test BaumWelch(init = SPSM.SliceEM([0], 2, 0.5)) != BaumWelch()
+        @test TwoStage(RR = MixtureEM()) != TwoStage() && MaximumLikelihood(shrinkage = Shrink(0.5)) != MaximumLikelihood()
         @test Mixture(Exponential, 2) == Mixture(Exponential, Exponential) && Mixture(Exponential, 2) != Mixture(Gamma, 2)
         @test Temperature() == Variable(Normal) && Temperature() != Variable(Normal; clip = 0.0)
         @test ProductGenerator(NoRegimes(); RR = Rain()) == ProductGenerator(; RR = Rain())

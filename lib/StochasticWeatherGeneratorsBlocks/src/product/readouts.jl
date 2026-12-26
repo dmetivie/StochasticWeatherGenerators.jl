@@ -60,8 +60,8 @@ function SWGC.correlation(g::_ProductFit, v; regime = nothing, month = nothing, 
 end
 
 # the dependence model of a fitted block: the amounts of a Rain, else its occurrence copula
-_dependence_of(θ::RainParams) = θ.amounts === nothing ? θ.occurrence.copula : θ.copula
-_dependence_of(θ::AR1Params) = θ.copula
+_dependence_of(θ::RainParams) = θ.amounts === nothing ? _occ_dependence(θ.occurrence) : θ.dependence
+_dependence_of(θ::AR1Params) = θ.dependence
 _dependence_of(θ) = nothing
 
 """
@@ -86,18 +86,18 @@ function _decode_data(g, data; rng = nothing)
     info = SWGC.fitinfo(g)
     wd = _noise_past(g, data)
     wd isa WeatherData || throw(ArgumentError("decode needs data: a WeatherData or a table, got a $(typeof(data))"))
-    rains = [(n, fb) for (n, fb) in pairs(prm.blocks) if fb.spec isa Rain]
-    isempty(rains) && throw(ArgumentError("decoding needs a Rain block: the regimes follow its occurrence"))
-    name, fb = first(rains)
+    emitters = [(n, fb) for (n, fb) in pairs(prm.blocks) if :occurrence in derived_quantities(fb.spec)]
+    isempty(emitters) && throw(ArgumentError("decoding needs a Rain block: the regimes follow its occurrence"))
+    name, fb = first(emitters)
     gids = String[string(s) for s in SWGC.stations(g)]
     occ = fb.θ.occurrence
-    if _is_trig_hmm(R.hmm) && occ.model !== nothing && _is_trig_hmm(occ.model)
+    if _is_trig_hmm(R.hmm) && occ isa PeriodicOccurrenceParams && occ.model !== nothing && _is_trig_hmm(occ.model)
         Hc, Oc = _hmm_coefs(R.hmm), _hmm_coefs(occ.model)
         B = Oc.B
         if occ.reused && src isa FrozenRegimes && src.stations !== nothing && src.stations != gids
             B = B[:, Int[findfirst(==(s), src.stations) for s in gids], :, :]
         end
-        model = _hmm_build(_hmm_a(R.hmm), Hc.A, B, 366; basis_A = R.hmm.basis_A, basis_B = occ.model.basis_B)
+        model = _hmm_build(_hmm_a(R.hmm), Hc.A, B, size(R.A, 3); basis_A = R.hmm.basis_A, basis_B = occ.model.basis_B)
         ids = gids
     elseif src isa Regimes
         model, ids = R.hmm, gids      # learned spatial regimes: their HMM on the stations of the generator
@@ -127,7 +127,7 @@ Return the seasonal curve of parameter `par` of the block of `var` at `station`:
 else a K×T matrix.
 
 Rain has `:p` (keyword `h`), `:α` and `:θ` (keyword `component`) of a mixture or `:splice` and the parameters of the tail
-of a spliced amount; a Variable has `:μ`, `:ρ`, `:σ`; a Difference has `:α`,
+of a spliced amount; a Variable has `:μ`, `:ρ`, `:σ` and `:mean`, the stationary mean `μ / (1 - ρ)`; a Difference has `:α`,
 `:θ` and `:ρ`.
 """
 function curve(g::_ProductFit, var::Symbol, par::Symbol; station, regime = :, history::Bool = false, h::Integer = 1,
@@ -148,7 +148,8 @@ _bad_parameter(b, par, valid) = throw(ArgumentError(
     "no parameter $(repr(par)) in a $(nameof(typeof(b))) block; the parameters are $(join(repr.(valid), ", "))"))
 
 function _curve_of(b::Variable, θ::AR1Params, par::Symbol, s, h, component)
-    par in (:μ, :ρ, :σ) || _bad_parameter(b, par, (:μ, :ρ, :σ))
+    par in (:μ, :ρ, :σ, :mean) || _bad_parameter(b, par, (:μ, :ρ, :σ, :mean))
+    par === :mean && return Matrix{Float64}(θ.μ[:, :, s] ./ (1 .- θ.ρ[:, :, s]))
     return Matrix{Float64}(getproperty(θ, par)[:, :, s])
 end
 
@@ -186,81 +187,47 @@ function _curve_of(b::Rain, θ::RainParams, par::Symbol, s, h, component)
 end
 
 """
-    marginal(fb::FittedBlock, s, k, t)
+    marginal(g, var; station, regime = 1, t)
 
-Return the univariate law of the block at station index `s`, regime `k` and period index `t`: the amount mixture of a
-Rain block or the Gamma of a Difference block.
+Return the univariate law of variable `var` of `g` at `station` (its id), `regime` and `t`, a period index or a date:
+the law of the wet-day amounts of a Rain block or the Gamma of a Difference block.
 """
-marginal(fb::FittedBlock{<:Difference}, s::Int, k::Int, t::Int) = Gamma(fb.θ.shape[k, t, s], fb.θ.scale[k, t, s])
-marginal(fb::FittedBlock{<:Variable}, s::Int, k::Int, t::Int) =
+function marginal(g::_ProductFit, var::Symbol; station, regime::Integer = 1, t)
+    fb = g[var]
+    ids = String[string(s) for s in SWGC.stations(g)]
+    s = findfirst(==(string(station)), ids)
+    s === nothing && throw(ArgumentError("no station $(repr(station)); the stations are $(join(ids, ", "))"))
+    K = something(SWGC.nregimes(g), 1)
+    1 <= regime <= K || throw(ArgumentError("regime must be in 1:$K, got $regime"))
+    cal = SWGC.fitinfo(g).calendar
+    ti = t isa Dates.TimeType ? SWGC.period_index(cal, t) : t
+    (ti isa Integer && 1 <= ti <= SWGC.period(cal)) ||
+        throw(ArgumentError("t must be a date or a period index in 1:$(SWGC.period(cal)), got $(repr(t))"))
+    return _marginal(fb, s, Int(regime), Int(ti))
+end
+
+# the law of a fitted block at station index `s`, regime `k` and period index `t`
+_marginal(fb::FittedBlock{<:Difference}, s::Int, k::Int, t::Int) = Gamma(fb.θ.shape[k, t, s], fb.θ.scale[k, t, s])
+_marginal(fb::FittedBlock{<:Variable}, s::Int, k::Int, t::Int) =
     not_available("the marginal of a Variable (its law is conditional on the previous day)")
 
 # ---------------------------------------------------------------- information criteria
 
-# names of the blocks, and of the regimes, that were fitted with an `additional_loss`
-function _loss_blocks(g)
-    p = product(SWGC.spec(g))
-    names = String[string(name) for (name, b) in pairs(p.blocks) if has_additional_loss(b)]
-    p.regimes isa Regimes && p.regimes.additional_loss !== nothing && pushfirst!(names, "regimes")
-    return names
+"""
+    icl(g)
+
+Return the integrated completed likelihood of the regimes of `g`, log p(Y, ẑ) − dof·log(n)/2 along the decoded path ẑ
+of its `n` days; larger is better.
+"""
+function SWGC.icl(g::_ProductFit)
+    R = SWGC.params(g).regimes
+    h = R.history
+    (h isa NamedTuple && haskey(h, :complete_loglikelihood)) ||
+        throw(ArgumentError("icl needs regimes learned by this fit (Regimes(K = …)), got $(nameof(typeof(R.source)))"))
+    return h.complete_loglikelihood - R.dof * log(length(R.path)) / 2
 end
 
-# names of the blocks whose likelihood is composite
-_composite_blocks(g) = String[string(name) for (name, fb) in pairs(SWGC.params(g).blocks) if SWGC.likelihood_kind(fb.spec) === :composite]
-
-function _check_composite(g)
-    names = _composite_blocks(g)
-    isempty(names) || throw(ArgumentError("aic/bic are not valid for the composite likelihood of block $(first(names)) " *
-                                          "(CLIC is reserved)"))
-    return nothing
-end
-
-function _check_additional_loss(g)
-    _check_composite(g)
-    h = SWGC.fitinfo(g).history
-    (h isa NamedTuple && get(h, :additional_loss, false) === true) || return nothing
-    throw(ArgumentError("aic/bic are not available when a block or the regimes use additional_loss " *
-                        "(effective degrees of freedom are not computed in this version); blocks: " *
-                        join(_loss_blocks(g), ", ")))
-end
-
-function StatsAPI.bic(g::_ProductFit; by::Symbol = :total)
-    _check_additional_loss(g)
-    return invoke(StatsAPI.bic, Tuple{SWGC.FittedGenerator}, g; by)
-end
-
-function StatsAPI.aic(g::_ProductFit; by::Symbol = :total)
-    _check_additional_loss(g)
-    return invoke(StatsAPI.aic, Tuple{SWGC.FittedGenerator}, g; by)
-end
-
-function StatsAPI.aicc(g::_ProductFit; by::Symbol = :total)
-    _check_additional_loss(g)
-    return invoke(StatsAPI.aicc, Tuple{SWGC.FittedGenerator}, g; by)
-end
-
-function SWGC.bic_by(g::_ProductFit, by::Symbol; criterion::Symbol = :bic)
-    _check_additional_loss(g)
-    by === :block || throw(ArgumentError("`$criterion(g; by = :$by)` is not available; use `by = :total` or `by = :block`"))
-    criterion in (:bic, :aic, :aicc) || throw(ArgumentError("criterion must be :bic, :aic or :aicc, got $(repr(criterion))"))
-    function crit(ll, k, n)
-        criterion === :bic && return -2ll + k * log(n)
-        criterion === :aic && return -2ll + 2k
-        n - k - 1 > 0 || throw(ArgumentError("AICc needs nobs > dof + 1 (nobs = $n, dof = $k)"))
-        return -2ll + 2k + 2k * (k + 1) / (n - k - 1)
-    end
-    prm = SWGC.params(g)
-    names, vals = Symbol[], Float64[]
-    prm.regimes.loglikelihood === nothing ||
-        (push!(names, :regimes); push!(vals, crit(prm.regimes.loglikelihood, prm.regimes.dof, length(prm.regimes.path))))
-    for (name, fb) in pairs(prm.blocks)
-        fb.loglik === nothing && continue
-        push!(names, name)
-        push!(vals, crit(fb.loglik, fb.dof, fb.nobs))
-    end
-    return NamedTuple{Tuple(names)}(Tuple(vals))
-end
-function marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
+function _marginal(fb::FittedBlock{<:Rain}, s::Int, k::Int, t::Int)
     θ = fb.θ
     θ.amounts isa SplicedParams && return θ.amounts.laws[k, t, s]
     if θ.expmix !== nothing

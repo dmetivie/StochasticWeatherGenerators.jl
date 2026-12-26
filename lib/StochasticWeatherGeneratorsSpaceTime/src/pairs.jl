@@ -37,8 +37,8 @@ struct SampledPairs
     nstart::Int
     SampledPairs(ncenters::Int, npartners::Int, scale::Float64, nstart::Int) = new(ncenters, npartners, scale, nstart)
 end
-SampledPairs(; ncenters=15, npartners=15, scale=100.0, nstart=10) = SampledPairs(_check_count("ncenters", ncenters, 1),
-    _check_count("npartners", npartners, 1), _check_positive("scale", scale), _check_count("nstart", nstart, 1))
+SampledPairs(; ncenters=15, npartners=15, scale=100.0, nstart=10) = SampledPairs(SWGC.check_count(ncenters, "ncenters", 1),
+    SWGC.check_count(npartners, "npartners", 1), SWGC.check_positive(scale, "scale"), SWGC.check_count(nstart, "nstart", 1))
 
 const _PairDesign = Union{AllPairs,SampledPairs}
 

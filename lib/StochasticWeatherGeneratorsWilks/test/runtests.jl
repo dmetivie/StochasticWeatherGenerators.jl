@@ -1,4 +1,4 @@
-using StochasticWeatherGeneratorsWGEN
+using StochasticWeatherGeneratorsWilks
 using StochasticWeatherGeneratorsBlocks
 using StochasticWeatherGeneratorsCore
 using Test, Dates, Random, Statistics, LinearAlgebra
@@ -11,7 +11,7 @@ import StochasticWeatherGeneratorsCore as SWGC
 
 include("helpers.jl")
 
-@testset "StochasticWeatherGeneratorsWGEN" begin
+@testset "StochasticWeatherGeneratorsWilks" begin
     include("construction.jl")
     include("omega.jl")
     include("simulate.jl")

@@ -1,4 +1,4 @@
-# Fitting the regime source: none, frozen, or learned by Baum-Welch with K selection and relabelling.
+# Fitting the regime source: none, frozen, or learned by Baum-Welch or spatial EM, then relabelled.
 
 _datevec(dts::Vector{Date}) = dts
 _datevec(dts) = Date[]
@@ -20,22 +20,25 @@ function _climatology(path::Vector{Int}, pdates::Vector{Date}, K::Integer, T::In
 end
 
 """
-    fit_regimes(source, data, past, rain; seed, solver, verbose) -> (R::FittedRegimes, idx::UnitRange)
+    fit_regimes(source, estimator, data, past, rain; seed, solver, verbose, occurrence_fit) -> (R::FittedRegimes, idx)
 
-Return the fitted regimes of `source` and the indices `idx` of the effective window within `dates(data)`.
+Return the regimes of `source` fitted by `estimator` and the indices `idx` of the effective window within `dates(data)`.
 
-`rain` is the `name => Rain` pair of the single rain block, or `nothing`.
+`rain` is the `name => Rain` pair of the single rain block, or `nothing`, and `occurrence_fit` the
+[`OccurrenceFit`](@ref) of its occurrence.
 """
-function fit_regimes(src::NoRegimes, data, past, rain; seed = 0, solver = nothing, verbose::Bool = false)
+function fit_regimes(src::NoRegimes, est, data, past, rain; seed = 0, solver = nothing, verbose::Bool = false,
+        occurrence_fit = nothing)
     dts = SWGC.dates(data)
     N, T = length(dts), SWGC.period(SWGC.calendar(data))
     pd = _datevec(dts)
     R = FittedRegimes(src, nothing, 1, ones(1, 1, T), ones(Int, N), pd, ones(Int, N), pd, ones(1, T), [1.0], nothing,
-        0, nothing, false)
+        0, false)
     return R, 1:N
 end
 
-function fit_regimes(src::FrozenRegimes, data, past, rain; seed = 0, solver = nothing, verbose::Bool = false)
+function fit_regimes(src::FrozenRegimes, est, data, past, rain; seed = 0, solver = nothing, verbose::Bool = false,
+        occurrence_fit = nothing)
     cal = SWGC.calendar(data)
     cal isa SWGC.Leap366 || throw(ArgumentError(
         "frozen regimes are defined on the Leap366() calendar, but the data uses $(cal)"))
@@ -55,18 +58,18 @@ function fit_regimes(src::FrozenRegimes, data, past, rain; seed = 0, solver = no
     path = Int[src.path[Dates.value(d) - off + 1] for d in pdates]
     clim, freq = _climatology(src.path, src.dates, _hmm_K(src.hmm), T)
     R = FittedRegimes(src, src.hmm, _hmm_K(src.hmm), Array{Float64}(_hmm_A(src.hmm)), path, pdates, src.path, src.dates,
-        clim, freq, nothing, 0, nothing, false)
+        clim, freq, nothing, 0, false)
     return R, idx
 end
 
 # the start of a Baum-Welch fit: a SliceEM initialization, or the given HMM after a size and season check
-function _regimes_start(rng, src::Regimes, K, D, T, m, occ, Y, n2t, Ypast)
+function _regimes_start(rng, src::Regimes, bw::BaumWelch, K, D, T, m, occ, Y, n2t, Ypast)
     m0 = _new_hmm(K, D, T; memory = m, season = (A = src.season, B = occ.season))
-    if _is_sliceem(src.init)
-        return _initialize(rng, m0, Y; n2t, past = (; Y = Ypast), method = src.init, robust = src.em.robust,
+    if _is_sliceem(bw.init)
+        return _initialize(rng, m0, Y; n2t, past = (; Y = Ypast), method = bw.init, robust = bw.robust,
             ref_station = src.ref_station)
     end
-    h = src.init
+    h = bw.init
     size(h)[1:3] == (K, D, T) && _hmm_memory(h) == m || throw(ArgumentError(
         "init has $(size(h)[1]) regimes, $(size(h)[2]) stations and memory $(_hmm_memory(h)); " *
         "Regimes(K = $K) on this data needs $K, $D and $m"))
@@ -85,14 +88,14 @@ function _check_init_seasons(h, want::NamedTuple, T)
         "): give these seasons the init's degrees, or fit the init with them"))
 end
 
-# the HMM with independent stations fitted from `src.starts` starts drawn in turn from `rng`, the one of largest
+# the HMM with independent stations fitted from `bw.starts` starts drawn in turn from `rng`, the one of largest
 # loglikelihood (the first of ties)
-function _fit_independent(rng, src::Regimes, K, D, T, m, occ, Y, n2t, Ypast; solver)
+function _fit_independent(rng, src::Regimes, bw::BaumWelch, K, D, T, m, occ, Y, n2t, Ypast; solver)
     best, ℓbest = nothing, NaN
-    for _ in 1:src.starts
-        start = _regimes_start(rng, src, K, D, T, m, occ, Y, n2t, Ypast)
-        sf = _fit_hmm(start, Y; n2t, past = (; Y = Ypast), solver, maxiter = src.em.maxiter, tol = src.em.tol,
-            robust = src.em.robust, additional_loss = src.additional_loss)
+    for _ in 1:bw.starts
+        start = _regimes_start(rng, src, bw, K, D, T, m, occ, Y, n2t, Ypast)
+        sf = _fit_hmm(start, Y; n2t, past = (; Y = Ypast), solver, maxiter = bw.maxiter, tol = bw.tol,
+            robust = bw.robust, additional_loss = bw.additional_loss)
         ℓ = SWGC.loglikelihood(sf)
         if best === nothing || isnan(ℓbest) || ℓ > ℓbest
             best, ℓbest = sf, ℓ
@@ -101,11 +104,13 @@ function _fit_independent(rng, src::Regimes, K, D, T, m, occ, Y, n2t, Ypast; sol
     return best
 end
 
-function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, verbose::Bool = false)
+function fit_regimes(src::Regimes, est, data, past, rain; seed, solver = nothing, verbose::Bool = false,
+        occurrence_fit = OccurrenceFit())
     rain === nothing && throw(ArgumentError(
         "Regimes(K = …) learns the regimes from rain occurrence: add an RR column, or use NoRegimes() or " *
         "Regimes(pretrained(...))"))
     name, r = rain
+    r isa Rain || not_available("Regimes learned from a $(nameof(typeof(r))) block (a Rain block only)")
     occ = r.occurrence
     occ.season isa Integer || not_available("learned Regimes with Occurrence(season = Monthly())")
     solver = solver === nothing ? SWGC.default_solver() : solver
@@ -125,33 +130,19 @@ function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, ver
     Yfit = Y[:, idx]
     cal = SWGC.calendar(data)
     n2t = Int[SWGC.period_index(cal, d) for d in dts[idx]]
-    Ks = src.K isa Integer ? (src.K:src.K) : src.K
+    K = src.K
     sp = src.emission
-    h = sp isa Spatial ? _spatial_distances(sp, data) : nothing
-    fits = Any[]
     independent = nothing
-    for K in Ks
-        rng = SWGC.stream(seed, :fit, "regimes/K=$K")
-        if sp isa Spatial
-            out = fit_occurrences(rng, src, sp, occ, Yfit, Ypast, n2t, h, T; solver)
-            sf, independent = out.spatial, out.independent
-        else
-            sf = _fit_independent(rng, src, K, D, T, m, occ, Yfit, n2t, Ypast; solver)
-        end
-        push!(fits, (K = K, sf = sf))
+    rng = SWGC.stream(seed, :fit, "regimes/K=$K")
+    if sp isa Spatial
+        h = _spatial_distances(sp, data)
+        stages = SWGC.stages(est)
+        finish = length(stages) == 2 ? stages[2] : nothing
+        out = fit_occurrences(rng, src, first(stages), occ, Yfit, Ypast, n2t, h, T; solver, finish)
+        sf, independent = out.spatial, out.independent
+    else
+        sf = _fit_independent(rng, src, est, K, D, T, m, occ, Yfit, n2t, Ypast; solver)
     end
-    nfit = size(Yfit, 2)
-    bics = [-2 * SWGC.loglikelihood(f.sf) + SWGC.dof(f.sf) * log(nfit) for f in fits]
-    selection = nothing
-    best = 1
-    if !(src.K isa Integer)
-        selection = [(K = f.K, loglikelihood = SWGC.loglikelihood(f.sf), dof = SWGC.dof(f.sf), bic = bics[i])
-                     for (i, f) in enumerate(fits)]
-        best = argmin(bics)
-        verbose && @info "Regimes: K = $(fits[best].K) selected by BIC among $(first(Ks)):$(last(Ks)) " *
-                         "(BIC $(join(round.(bics; digits = 1), ", ")))"
-    end
-    sf, K = fits[best].sf, fits[best].K
     model = sf.model
     if src.order_by === :wetness
         w = [mean(view(_hmm_p(model), k, :, 1, :)) for k in 1:K]
@@ -162,8 +153,11 @@ function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, ver
         _viterbi(model, Yfit, Ypast; n2t)
     pdates = Date.(dts[idx])
     clim, freq = _climatology(ẑ, pdates, K, T)
+    ccl = sp isa Spatial ?
+        _complete_loglikelihood(model, Yfit, Ypast, ẑ; n2t, rng = SWGC.stream(seed, :fit, "regimes/complete")) :
+        _complete_loglikelihood(model, Yfit, Ypast, ẑ; n2t)
     hist = (converged = _converged(sf.history), iterations = _iterations(sf.history),
-        loglikelihood = SWGC.loglikelihood(sf))
+        loglikelihood = SWGC.loglikelihood(sf), complete_loglikelihood = ccl)
     if sp isa Spatial
         ih = independent === nothing ? nothing : (converged = _converged(independent.history),
             iterations = _iterations(independent.history), loglikelihood = SWGC.loglikelihood(independent))
@@ -171,7 +165,7 @@ function fit_regimes(src::Regimes, data, past, rain; seed, solver = nothing, ver
             independent = ih))
     end
     R = FittedRegimes(src, model, K, Array{Float64}(_hmm_A(model)), ẑ, pdates, ẑ, pdates, clim, freq,
-        SWGC.loglikelihood(sf), SWGC.dof(sf), selection, occ.from === :regimes, hist)
+        SWGC.loglikelihood(sf), SWGC.dof(sf), occurrence_fit.from === :regimes, hist)
     return R, idx
 end
 

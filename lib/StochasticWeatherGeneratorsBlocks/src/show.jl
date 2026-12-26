@@ -2,10 +2,11 @@
 
 # the spec types, compared and printed field by field
 const _SPECS = Union{Occurrence,Mixture,Rain,Variable,Difference,MultisiteGaussian,MomentMatching,Regimes,
-    FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial,Seasons,NearestSites}
+    FrozenRegimes,TwoStage,ProductGenerator,Spliced,Seasonal,SeasonalProbability,CurveTarget,Spatial,Seasons,NearestSites,
+    BaumWelch,SpatialEM,OccurrenceFit,MixtureEM,MaximumLikelihood,AR1Fit,Shrink,TailGuard}
 
-const _SINGLETONS = Union{Monthly,AR1,Unstructured,PairwiseRank,PearsonResiduals,NoRegimes,BIC,ICL,BaumWelch,Viterbi,
-    Posterior,LogitLeastSquares,MaximumLikelihood}
+const _SINGLETONS = Union{Monthly,AR1,Unstructured,PairwiseRank,PearsonResiduals,NoRegimes,Independent,Viterbi,Posterior,
+    LogitLeastSquares}
 
 # equality and hashing of field values (SPSM's `SliceEM` holds a vector, so `===` would not do)
 _eq(a, b) = a == b
@@ -61,6 +62,13 @@ _show_value(io::IO, d::Uniform) = print(io, "Uniform(", d.a, ", ", d.b, ")")
 _show_value(io::IO, d::Truncated) =
     print(io, "truncated(", sprint(_show_value, d.untruncated), ", ", d.lower, ", ", d.upper, ")")
 _show_value(io::IO, d::UnivariateDistribution) = print(io, nameof(typeof(d)), "(", join(params(d), ", "), ")")
+# the direct fit of the regimes, as the keyword call that builds it
+_show_value(io::IO, f::SPSM.DirectLoglikelihood) = _show_call(io, "DirectLoglikelihood", (),
+    _changed(f, SPSM.DirectLoglikelihood(), (:maxiters, :rounds, :emission)))
+# a Chain whose stages print as the keyword calls that build them
+_show_value(io::IO, c::SWGC.Chain) = _show_call(io, "Chain", SWGC.stages(c), ())
+_show_value(io::IO, e::SPSM.FixedQMC) = _show_call(io, "FixedQMC", (),
+    [k => (k === :seed ? Int(v) : v) for (k, v) in _changed(e, SPSM.FixedQMC(), (:points, :seed))])
 
 function _show_loss(io::IO, f)
     f isa CurveTarget && return show(io, f)
@@ -110,12 +118,11 @@ Base.show(io::IO, x::_SINGLETONS) = print(io, nameof(typeof(x)), "()")
 
 # ---------------------------------------------------------------- spec types
 
-Base.show(io::IO, x::Occurrence) = _show_call(io, "Occurrence", (),
-    _changed(x, Occurrence(), (:memory, :season, :from, :copula, :counting, :additional_loss)))
+Base.show(io::IO, x::Occurrence) = _show_call(io, "Occurrence", (), _changed(x, Occurrence(), (:memory, :season, :dependence)))
 
 function Base.show(io::IO, x::Mixture)
     d = Mixture(Exponential, 2)
-    kws = _changed(x, d, (:season, :em, :additional_loss, :pool))
+    kws = _changed(x, d, (:season, :pool))
     fam = x.families
     if all(==(first(fam)), fam)
         _show_call(io, "Mixture", (first(fam), length(fam)), kws)
@@ -124,34 +131,69 @@ function Base.show(io::IO, x::Mixture)
     end
 end
 
-Base.show(io::IO, x::Rain) = _show_call(io, "Rain", (), _changed(x, Rain(), (:occurrence, :amount, :copula)))
+Base.show(io::IO, x::Rain) = _show_call(io, "Rain", (), _changed(x, Rain(), (:occurrence, :amount, :dependence)))
 
 function Base.show(io::IO, x::Variable)
     d = Variable(Normal)
-    kws = _changed(x, d, (:dynamics, :season, :copula, :clip, :additional_loss))
+    kws = _changed(x, d, (:dynamics, :season, :dependence, :clip))
     x.clip === nothing ? _show_call(io, "Temperature", (), kws) : _show_call(io, "Variable", (x.marginal,), kws)
 end
 
 function Base.show(io::IO, x::Difference)
     d = Difference(x.parent)
     args = x.marginal === Gamma ? (x.parent,) : (x.parent, x.marginal)
-    _show_call(io, "Difference", args, _changed(x, d, (:season, :coupling, :coupling_season, :copula, :additional_loss)))
+    _show_call(io, "Difference", args, _changed(x, d, (:season, :coupling, :coupling_season, :dependence)))
 end
 
 Base.show(io::IO, x::MultisiteGaussian) = _show_call(io, "MultisiteGaussian", (),
-    _changed(x, MultisiteGaussian(), (:by, :structure, :estimator, :independent)))
+    _changed(x, MultisiteGaussian(), (:by, :structure, :independent)))
 
 Base.show(io::IO, x::MomentMatching) = _show_call(io, "MomentMatching", (),
     _changed(x, MomentMatching(), (:nsim, :bracket, :maxiter, :tol)))
 
-Base.show(io::IO, x::TwoStage) = _show_call(io, "TwoStage", (), _changed(x, TwoStage(), (:decode,)))
+function Base.show(io::IO, x::TwoStage)
+    kws = _changed(x, TwoStage(), (:regimes, :decode))
+    append!(kws, pairs(x.blocks))
+    _show_call(io, "TwoStage", (), kws)
+end
 
-Base.show(io::IO, x::Seasonal) = _show_call(io, "Seasonal", (x.family,), _changed(x, Seasonal(x.family),
-    (:season, :init, :solver, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :harmonic_shrinkage, :tolerance_scale,
-     :solve_kwargs, :additional_loss)))
+Base.show(io::IO, x::Seasonal) = _show_call(io, "Seasonal", (x.family,), _changed(x, Seasonal(x.family), (:season,)))
 
 Base.show(io::IO, x::SeasonalProbability) = _show_call(io, "SeasonalProbability", (),
-    _changed(x, SeasonalProbability(), (:season, :estimator, :shrinkage)))
+    _changed(x, SeasonalProbability(), (:season,)))
+
+# ---------------------------------------------------------------- estimators
+
+function Base.show(io::IO, x::BaumWelch)
+    kws = _changed(x, BaumWelch(), (:init, :starts, :maxiter, :tol, :robust, :additional_loss))
+    kws = [kw.first === :init && !_is_sliceem(kw.second) ?
+           (:init => _Comment(", init = $(nameof(typeof(kw.second)))(K = $(_hmm_K(kw.second)))")) : kw for kw in kws]
+    _show_call(io, "BaumWelch", (), kws)
+end
+
+function Base.show(io::IO, x::SpatialEM)
+    kws = _changed(x, SpatialEM(), (:init, :QMC_m, :QMC_E, :pair_fraction, :maxiter, :maxiters_R, :tol, :robust,
+        :solver, :additional_loss))
+    kws = [kw.first === :init && !(kw.second isa BaumWelch) ?
+           (:init => _Comment(", init = $(nameof(typeof(kw.second)))(K = $(_hmm_K(kw.second)))")) : kw for kw in kws]
+    _show_call(io, "SpatialEM", (), kws)
+end
+
+Base.show(io::IO, x::OccurrenceFit) = _show_call(io, "OccurrenceFit", (),
+    _changed(x, OccurrenceFit(), (:from, :counting, :additional_loss, :dependence)))
+
+Base.show(io::IO, x::MixtureEM) = _show_call(io, "MixtureEM", (),
+    _changed(x, MixtureEM(), (:maxiter, :tol, :robust, :additional_loss)))
+
+Base.show(io::IO, x::MaximumLikelihood) = _show_call(io, "MaximumLikelihood", (), _changed(x, MaximumLikelihood(),
+    (:init, :solver, :adtype, :maxiters, :pooled_maxiters, :shrinkage, :tolerance_scale,
+     :solve_kwargs, :additional_loss, :guard)))
+
+Base.show(io::IO, x::Shrink) = _show_call(io, "Shrink", (x.λ,), isempty(x.extra) ? Pair{Symbol,Any}[] : [:extra => x.extra])
+
+Base.show(io::IO, x::TailGuard) = _show_call(io, "TailGuard", (), _changed(x, TailGuard(), (:ξmax, :p, :qmax)))
+
+Base.show(io::IO, x::AR1Fit) = _show_call(io, "AR1Fit", (), _changed(x, AR1Fit(), (:additional_loss,)))
 
 function Base.show(io::IO, x::Spliced)
     kws = Pair{Symbol,Any}[:at => x.at]
@@ -187,15 +229,10 @@ function Base.show(io::IO, x::Seasons)
 end
 
 Base.show(io::IO, x::Spatial) = _show_call(io, "Spatial", (),
-    _changed(x, Spatial(), (:R0, :QMC_m, :tdist, :maxiter, :maxiters_R, :tol, :QMC_E, :robust, :season, :distances, :solver)))
+    _changed(x, Spatial(), (:range0, :season, :distances)))
 
-function Base.show(io::IO, x::Regimes)
-    kws = _changed(x, Regimes(), (:K, :season, :init, :em, :order_by, :criterion, :estimator, :ref_station,
-        :additional_loss, :emission, :starts))
-    kws = [kw.first === :init && !_is_sliceem(kw.second) ?
-           (:init => _Comment(", init = $(nameof(typeof(kw.second)))(K = $(_hmm_K(kw.second)))")) : kw for kw in kws]
-    _show_call(io, "Regimes", (), kws)
-end
+Base.show(io::IO, x::Regimes) =
+    _show_call(io, "Regimes", (), _changed(x, Regimes(), (:K, :season, :order_by, :ref_station, :emission)))
 
 function Base.show(io::IO, x::FrozenRegimes)
     if x.name !== nothing
@@ -208,7 +245,6 @@ end
 
 function Base.show(io::IO, x::ProductGenerator)
     kws = Pair{Symbol,Any}[]
-    x.estimation == TwoStage() || push!(kws, :estimation => x.estimation)
     for (name, b) in pairs(x.blocks)
         push!(kws, name => b)
     end

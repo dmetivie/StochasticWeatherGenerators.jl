@@ -27,7 +27,15 @@
 
     @testset "Day360" begin
         idx = [SWGC.period_index(Day360(), d) for d in d360_dates(2000, 2000)]
-        @test issorted(idx) && allunique(idx) && extrema(idx) == (1, 366)
+        @test issorted(idx) && length(unique(idx)) == 359 && extrema(idx) == (1, 366)
+        # each month keeps the indices of its month, first and last days included
+        leap = [SWGC.period_index(Leap366(), d) for d in Date(2000, 1, 1):Day(1):Date(2000, 12, 31)]
+        for m in 1:12
+            im = idx[30(m-1)+1:30m]
+            own = leap[Dates.month.(Date(2000, 1, 1):Day(1):Date(2000, 12, 31)) .== m]
+            @test all(in(own), im) && first(im) == first(own) && last(im) == last(own)
+        end
+        @test SWGC.period_index(Day360(), D360(2000, 2, 15)) == SWGC.period_index(Day360(), D360(2000, 2, 16))
         @test_throws "30 days" SWGC.period_index(Day360(), D360(2000, 1, 31))
         @test_throws "30 days" SWGC.period_index(Day360(), Date(2000, 1, 31))
         @test SWGC.check_consecutive(Day360(), d360_dates(1999, 2001)) === nothing

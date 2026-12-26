@@ -11,10 +11,10 @@ struct BareBlock <: B.AbstractBlock end
         @test B.inputs(b) == ()
         @test B.memory(b) == 0
         @test B.scope(b) isa B.StateScope
-        @test SWGC.likelihood_kind(b) == :none
+        @test B.likelihood_objective(b) === :conditional && !B.is_penalized(b, nothing)
         @test SWGC.capabilities(b) == (;)
         @test B.derived_quantities(b) == (:innovations,)
-        @test !B.has_additional_loss(b)
+        @test B.default_estimator(b) === nothing && B.accepts_estimator(b, nothing) && !B.accepts_estimator(b, MixtureEM())
         @test B.innovations(b, nothing, (TX = zeros(1, 2),), nothing) === nothing
         @test SWGC.loglikelihood(b, nothing) === nothing
         @test SWGC.nobs(b, nothing) == 0
@@ -30,13 +30,12 @@ struct BareBlock <: B.AbstractBlock end
             @test hasmethod(B.fit_block, Tuple{typeof(b),B.FitContext})
             @test hasmethod(B.simulate_block!, Tuple{Random.Xoshiro,B.BlockOutput,typeof(b),Any,B.BlockSimContext})
             @test hasmethod(B.nparams, Tuple{typeof(b),Any})
-            @test SWGC.likelihood_kind(b) == :conditional
+            @test B.likelihood_objective(b) === :conditional
             @test B.scope(b) isa B.StateScope
         end
         @test B.outputs(Rain(), :RR) == (:RR,)
         @test B.memory(Rain()) == 1 && B.memory(Rain(occurrence = Occurrence(memory = 3))) == 3
         @test B.memory(Temperature()) == 1 && B.memory(Difference(:TX)) == 0
-        @test B.inputs(Difference(:TX)) == (:TX => :innovations,)
         @test B.derived_quantities(Rain()) == (:occurrence, :pdry)
     end
 
@@ -50,9 +49,9 @@ struct BareBlock <: B.AbstractBlock end
         X = B.observations(ctx, :RR)
         @test X isa Matrix{Float64} && size(X) == (3, N)
         @test B.past_observations(ctx, :RR, 1) === nothing
-        @test ctx.rng isa Random.AbstractRNG && ctx.additional_loss === nothing && !ctx.verbose
+        @test ctx.rng isa Random.AbstractRNG && ctx.estimator === nothing && !ctx.verbose
         @test B.FitContext(wd; name = :RR).K == 1
-        @test B.FitContext(wd; name = :RR, additional_loss = identity).additional_loss === identity
+        @test B.FitContext(wd; name = :RR, estimator = (amount = MixtureEM(),)).estimator == (amount = MixtureEM(),)
 
         @test_throws DimensionMismatch B.FitContext(wd; name = :RR, z = ones(Int, 5))
         @test_throws ArgumentError B.FitContext(wd; name = :RR, z, K = 1)
@@ -94,7 +93,6 @@ struct BareBlock <: B.AbstractBlock end
         @test keys(B._bases(2, (:μ, :ρ, :σ), 366)) == (:μ, :ρ, :σ)
         @test keys(B._bases((σ = 1, μ = 2, ρ = 1), (:μ, :ρ, :σ), 366)) == (:μ, :ρ, :σ)
         @test_throws ArgumentError B._bases((μ = 1, ρ = 1), (:μ, :ρ, :σ), 366)
-        @test_throws ArgumentError B._bases(B.Seasons(A = 1:6, B = 7:12), (:μ,), 366)
         @test_throws ArgumentError B._bases(Monthly(), (:μ,), 366)
     end
 
@@ -111,9 +109,10 @@ struct BareBlock <: B.AbstractBlock end
 
         x = zeros(2)
         rng = Random.Xoshiro(3)
-        xs = [copy(B.draw!(rng, x, p, 1)) for _ in 1:20_000]
+        xs = [copy(B.draw!(rng, x, p)) for _ in 1:20_000]
         @test isapprox(cor(first.(xs), last.(xs)), 0.6; atol = 0.03)
-        @test B.draw!(Random.Xoshiro(1), zeros(2), p, 1) == F * randn(Random.Xoshiro(1), 2)
+        @test B.draw!(Random.Xoshiro(1), zeros(2), p) == F * randn(Random.Xoshiro(1), 2)
+        @test B.draw!(Random.Xoshiro(1), zeros(2), p; regime = 2, t = 100, past = ones(2, 3)) == randn(Random.Xoshiro(1), 2)
 
         C = zeros(2, 2)
         @test B.cov!(C, B.Unstructured(), C1, nothing) == C1

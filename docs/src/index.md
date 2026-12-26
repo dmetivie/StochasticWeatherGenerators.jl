@@ -29,10 +29,11 @@ In contrast, **Stochastic Weather Generators** provide a **fast** and **flexible
 
 ## Version 2: fit a class of models, simulate an ensemble
 
-The models are classes, swapped like solvers: `fit(data, RegimeHMM())` and `fit(data, WGEN())` both return a [`FittedGenerator`](@ref), and `simulate(generator, dates; nsim, seed)` returns a [`WeatherSimulation`](@ref), a Tables.jl table.
+The models are classes: `fit(RegimeHMM(), data)` and `fit(Wilks1998(), data)` both return a [`FittedGenerator`](@ref), and `simulate(generator, dates; nsim, seed)` returns a [`WeatherSimulation`](@ref), a Tables.jl table.
+The model says what the generator is, and an optional third argument of `fit`, the algorithm, says how each part is estimated: see [Fitting: models and algorithms](fitting.md).
 
 - [`RegimeHMM`](@ref): the multisite, multivariable model of the paper tutorial. A hidden Markov model of rain occurrence gives the weather regimes, and each variable is modelled given them: rain (occurrence, amounts, Gaussian copula between stations), temperature (a seasonal AR(1)), a lower temperature (a seasonal Gamma difference to the maximum) and positive variables.
-- [`WGEN`](@ref): the daily multisite rain-occurrence model of [1998_wilks_MultisiteGeneralizationDaily](@cite) and [2009_srisrikanthan_NestedMultisiteDaily](@cite), a Markov chain of order `p` per station and month with a Gaussian copula between stations.
+- [`Wilks1998`](@ref): the daily multisite rain-occurrence model of [1998_wilks_MultisiteGeneralizationDaily](@cite) and [2009_srisrikanthan_NestedMultisiteDaily](@cite), a Markov chain of order `p` per station and month with a Gaussian copula between stations.
 
 Both are assembled from blocks, so a model can be read, changed and extended: see [Rainfall and regimes](models/rain.md) and [Temperature and other variables](models/others.md).
 The models are those of version 1 (code defects aside, see the [migration guide](migration.md)); the package is built so that new models are added without breaking these ones, see the [deferred models](models/rain.md#Deferred-models).
@@ -58,7 +59,7 @@ obs = example_data(:france10_rr)
 three = parse.(Int, pretrained(:france10_K4_d1_m1).stations[1:3])
 obs = obs[obs.STAID .∈ Ref(three) .&& Date(1980) .<= obs.DATE .<= Date(2009, 12, 31), :]
 
-swg = fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))); seed = 1, verbose = false)
+swg = fit(RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))), obs; seed = 1, verbose = false)
 sims = simulate(swg, 2010:2012; nsim = 3, seed = 2)
 first(DataFrame(sims), 5)
 ```
@@ -67,7 +68,7 @@ With your own stations, `read_stations` reads station files into the table `fit`
 
 ```julia
 obs  = read_stations(INRAE(), station_files; impute = [:RR, :TX])   # DATE, STAID, RR, TN, TX, QQ, ETPP
-swg  = fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))))
+swg  = fit(RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))), obs)
 sims = simulate(swg, 1986:2035; nsim = 300, seed = 50000)
 df   = DataFrame(sims)
 ```
@@ -78,14 +79,15 @@ Printing the fitted generator shows the model that was resolved from the data, a
 swg
 ```
 
-Customise it with the [blocks](models/rain.md): the occurrence memory, the amount distribution, the copula between stations, the seasonal degree of each parameter, or another class. [Penalized fits](additional_loss.md) smooth the seasonal curves.
+Customise it with the [blocks](models/rain.md): the occurrence memory, the amount distribution, the dependence between stations, the seasonal degree of each parameter, or another class. The algorithm of the fit sets the estimator of each part ([Fitting: models and algorithms](fitting.md)), [penalized fits](additional_loss.md) smooth the seasonal curves, and [Comparing models](comparing.md) reads the criteria of several fits.
 
 ### Where to go next
 
-- [Get started](getstarted.md): what to load, the conventions and a first WGEN and `RegimeHMM` fit.
+- [Get started](getstarted.md): what to load, the conventions and a first `Wilks1998` and `RegimeHMM` fit.
+- [Fitting: models and algorithms](fitting.md) and [Comparing models](comparing.md): the estimators of each part, and the likelihood terms and criteria of a fit.
 - [Tutorials](examples/tuto_paper.md): the paper on multisite rainfall, its spatial variant and the multivariable model with a crop model.
 - [Migration from version 1](migration.md): every function exported by versions 1.3.1 and 1.4.0 and what replaces it.
-- [API](api/umbrella.md): the five packages, and [Design](design.md) for contributors.
+- [API](api/umbrella.md): the packages, and [Design](design.md) for contributors.
 
 !!! note "More models ? => Contribute"
     The objective of this package is not only to show *one* model, but also to propose several classic (and newer) SWG models.

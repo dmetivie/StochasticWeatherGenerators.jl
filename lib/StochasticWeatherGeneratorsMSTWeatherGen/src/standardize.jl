@@ -25,7 +25,7 @@ function fit_standardization(Y::AbstractMatrix, n2t::AbstractVector{<:Integer}, 
     z = ones(Int, size(Y, 2))
     models = map(axes(Y, 1)) do s
         y = Vector{Float64}(Y[s, :])
-        m0 = _with_starts(SPSM.SmoothDistribution(Normal, 366; season = b), Normal, y, z, 1)
+        m0 = _with_starts(SPSM.SmoothDistribution(Normal, _PERIOD; season = b), Normal, y, z, 1)
         _model(SPSM.fit_mle(m0, y; n2t, solver))
     end
     μ = reduce(hcat, [_curve(m, :μ, 1) for m in models])
@@ -80,7 +80,7 @@ end
 # constant), 0 for a value outside the link's domain
 function _constant_coefs(spec, θ)
     return reduce(vcat, map(1:length(θ)) do j
-        B = SPSM.design_matrix(spec.bases[j], 1:366)
+        B = SPSM.design_matrix(spec.bases[j], 1:_PERIOD)
         η = SPSM.TimeVaryingParameters.invert_link(spec.links[j], float(θ[j]))
         B \ fill(isfinite(η) ? η : 0.0, size(B, 1))
     end)

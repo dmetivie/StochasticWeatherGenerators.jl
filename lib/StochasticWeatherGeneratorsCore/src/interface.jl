@@ -5,10 +5,10 @@
 
 Supertype of generator classes, the unfitted model specifications passed to [`fit`](@ref).
 
-A class implements [`fit_generator`](@ref) and [`simulate_member!`](@ref), and optionally [`resolve`](@ref),
-[`requested_variables`](@ref), [`declared_kinds`](@ref), [`capabilities`](@ref), [`likelihood_kind`](@ref),
-[`timestep`](@ref), [`regime_source`](@ref), [`nregimes`](@ref), [`component`](@ref),
-[`simulated_variables`](@ref) and [`bic_by`](@ref).
+A class implements [`default_algorithm`](@ref), [`fit_generator`](@ref) and [`simulate_member!`](@ref), and
+optionally [`resolve`](@ref), [`resolve_algorithm`](@ref), [`requested_variables`](@ref), [`declared_kinds`](@ref),
+[`capabilities`](@ref), [`timestep`](@ref), [`regime_source`](@ref), [`nregimes`](@ref), [`component`](@ref)
+and [`simulated_variables`](@ref).
 
 Experimental: may change in minor releases.
 """
@@ -23,8 +23,6 @@ Experimental: may change in minor releases.
 """
 abstract type AbstractRegimeSource end
 
-const LIKELIHOOD_KINDS = (:exact, :conditional, :plugin, :composite, :mc_noisy, :none)
-
 _classname(alg) = nameof(typeof(alg))
 
 """
@@ -32,25 +30,19 @@ _classname(alg) = nameof(typeof(alg))
 
 Return the capabilities of class `alg` as a NamedTuple of `Bool`; an absent key means `false`.
 
-Known keys: `regimes`, `handles_missing`, `sequential_only`, `approximate_conditional`, and `given_without_past`
-(`simulate` accepts `given` without `past`).
-Define it on the class instance or type.
+The known keys, of classes and of blocks, are those of `CAPABILITY_KEYS`: `regimes`, `handles_missing`,
+`sequential_only`, `approximate_conditional`, `given_without_past` (`simulate` accepts `given` without `past`) and
+`logdensities`. Define it on the class instance or type.
 
 Experimental: may change in minor releases.
 """
 capabilities(alg::AbstractGenerator) = capabilities(typeof(alg))
+
+const CAPABILITY_KEYS = (:regimes, :handles_missing, :sequential_only, :approximate_conditional, :given_without_past,
+    :logdensities)
 capabilities(::Type{<:AbstractGenerator}) = (;)
 
 _hascap(alg, key::Symbol) = get(capabilities(alg), key, false) === true
-
-"""
-    likelihood_kind(alg)
-
-Return the kind of likelihood that class `alg` reports: `:exact`, `:conditional`, `:plugin`, `:composite`,
-`:mc_noisy` or `:none` (the default).
-"""
-likelihood_kind(alg::AbstractGenerator) = likelihood_kind(typeof(alg))
-likelihood_kind(::Type{<:AbstractGenerator}) = :none
 
 """
     timestep(alg)
@@ -104,18 +96,19 @@ Experimental: may change in minor releases.
 resolve(alg::AbstractGenerator, data) = alg
 
 """
-    fit_generator(data::WeatherData, alg; past, seed, rng, solver, verbose, kw...)
+    fit_generator(gen, data::WeatherData, alg; past, seed, rng, solver, verbose, kw...)
 
-Fit class `alg` to the complete window `data` and return a [`FittedGenerator`](@ref).
+Fit class `gen` to the complete window `data` with the algorithm `alg` and return a [`FittedGenerator`](@ref).
 
-`fit` calls it with `past` (the data before the window, or `nothing`), `seed::UInt64`,
-`rng = stream(seed, :fit, 0)`, `solver` (or `nothing`) and `verbose`. Methods must accept `kw...`.
+`fit` calls it with the resolved class and algorithm, `past` (the data before the window, or `nothing`),
+`seed::UInt64`, `rng = stream(seed, :fit, 0)`, `solver` (or `nothing`) and `verbose`. Methods must accept `kw...`.
 
 Experimental: may change in minor releases.
 """
-function fit_generator(data, alg; kw...)
-    throw(ArgumentError("$(_classname(alg)) does not implement `fit_generator(data, alg::$(_classname(alg)); kw...)`; " *
-                        "class authors must define it (see `?StochasticWeatherGeneratorsCore.fit_generator`)"))
+function fit_generator(gen, data, alg; kw...)
+    throw(ArgumentError("$(_classname(gen)) does not implement `fit_generator(gen::$(_classname(gen)), data, alg; kw...)`" *
+                        " with a $(_classname(alg)); class authors must define it " *
+                        "(see `?StochasticWeatherGeneratorsCore.fit_generator`)"))
 end
 
 """

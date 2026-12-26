@@ -47,11 +47,10 @@ SWGC.to_plain(x::Empirical) = SWGC.to_plain(x, (standardize = _encode_season(x.s
 SWGC.from_plain(::Type{Empirical}, f::NamedTuple, v::VersionNumber) =
     Empirical(; standardize = _decode_season(f.standardize))
 
-SWGC.to_plain(x::Parametric) = SWGC.to_plain(x,
-    (family = Blocks.encode_field(x.family), season = _encode_season(x.season), shrinkage = x.shrinkage))
-# a file written before `shrinkage` fits without it
-SWGC.from_plain(::Type{Parametric}, f::NamedTuple, v::VersionNumber) = Parametric(Blocks.decode_field(f.family);
-    season = _decode_season(f.season), shrinkage = haskey(f, :shrinkage) ? f.shrinkage : 0.0)
+SWGC.to_plain(x::Parametric) =
+    SWGC.to_plain(x, (family = Blocks.encode_field(x.family), season = _encode_season(x.season)))
+SWGC.from_plain(::Type{Parametric}, f::NamedTuple, v::VersionNumber) =
+    Parametric(Blocks.decode_field(f.family); season = _decode_season(f.season))
 
 SWGC.to_plain(x::ZeroInflated) =
     SWGC.to_plain(x, (margin = x.margin, lower = x.lower, season = _encode_season(x.season), pool = x.pool))
@@ -68,11 +67,11 @@ SWGC.from_plain(::Type{WeatherTypes}, f::NamedTuple, v::VersionNumber) =
 
 function SWGC.to_plain(x::MSTWeatherGen)
     return SWGC.to_plain(x, (regimes = x.regimes, season = _encode_season(x.season), variables = x.variables,
-        transitions = _encode_transitions(x.transitions), estimator = x.estimator, order = x.order, nodes = x.nodes,
+        transitions = _encode_transitions(x.transitions), order = x.order, nodes = x.nodes,
         switch = x.switch))
 end
 SWGC.from_plain(::Type{MSTWeatherGen}, f::NamedTuple, v::VersionNumber) = MSTWeatherGen(f.regimes,
-    _decode_season(f.season), f.variables, _decode_season(f.transitions), f.estimator, f.order, f.nodes,
+    _decode_season(f.season), f.variables, _decode_season(f.transitions), f.order, f.nodes,
     _saved_switch(f))
 
 # a generator saved before `switch` transports the state
@@ -90,7 +89,7 @@ function _encode_smooth(m)
 end
 
 function _decode_smooth(x)
-    m = SPSM.SmoothDistribution(Blocks.decode_field(x.family), 366; K = Int(x.K),
+    m = SPSM.SmoothDistribution(Blocks.decode_field(x.family), _PERIOD; K = Int(x.K),
         season = map(season_basis, _decode_season(x.season)))
     m.ps .= x.coefs
     return m
@@ -101,9 +100,9 @@ SWGC.to_plain(x::ParametricCurves) = SWGC.to_plain(x, (shift = x.shift, models =
 function SWGC.from_plain(::Type{ParametricCurves}, f::NamedTuple, v::VersionNumber)
     models = [_decode_smooth(m) for m in f.models]
     K = Int(first(f.models).K)
-    dists = [models[s](t; state = k) for k in 1:K, t in 1:366, s in eachindex(models)]
+    dists = [models[s](t; state = k) for k in 1:K, t in 1:_PERIOD, s in eachindex(models)]
     # a file written before the pooling of Parametric margins: one level, no site pooled
-    level = haskey(f, :level) ? Vector{Int}(f.level) : ones(Int, 366)
+    level = haskey(f, :level) ? Vector{Int}(f.level) : ones(Int, _PERIOD)
     npooled = haskey(f, :npooled) ? Array{Int,3}(f.npooled) : ones(Int, 1, K, length(models))
     return ParametricCurves(dists, Float64(f.shift), models, level, npooled)
 end
@@ -133,9 +132,9 @@ _encode_regimes(R) = (source = R.source, A = R.A, path = R.path, dates = R.pathd
 function _decode_regimes(f)
     K = Int(f.source.K)
     path, dts = Vector{Int}(f.path), Vector{Date}(f.dates)
-    clim, freq = Blocks._climatology(path, dts, K, 366)
+    clim, freq = Blocks._climatology(path, dts, K, _PERIOD)
     return Blocks.FittedRegimes(f.source, nothing, K, Array{Float64,3}(f.A), path, dts, copy(path), copy(dts), clim,
-        freq, f.loglikelihood, Int(f.dof), nothing, false)
+        freq, f.loglikelihood, Int(f.dof), false)
 end
 
 SWGC.to_plain(x::MSTParams) = SWGC.to_plain(x, (regimes = _encode_regimes(x.regimes), margins = x.margins,
@@ -144,7 +143,7 @@ SWGC.from_plain(::Type{MSTParams}, f::NamedTuple, v::VersionNumber) = MSTParams(
     f.covariance, Matrix{Float64}(f.distances), Int(f.order), Int(f.nodes), _saved_switch(f))
 
 function _register_types()
-    for T in (MSTWeatherGen, Empirical, Parametric, ZeroInflated, Window, LabelPath, WeatherTypes, MSTParams,
+    for T in (MSTWeatherGen, MSTFit, Empirical, Parametric, ZeroInflated, Window, LabelPath, WeatherTypes, MSTParams,
             FittedMargin, EmpiricalTables, ParametricCurves, Standardization, CovarianceFit)
         SWGC.register_type(T)
     end

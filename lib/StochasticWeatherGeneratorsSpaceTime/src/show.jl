@@ -86,8 +86,7 @@ function Base.show(io::IO, c::ConditionalField)
     print(io, "ConditionalField(")
     c.structure isa Type ? print(io, nameof(c.structure)) : show(io, c.structure)
     d = ConditionalField(c.structure)
-    fields = [f for f in _FIELD_FIELDS if f ∉ (:structure, :estimator)]
-    push!(fields, :estimator)   # the longest keyword last
+    fields = [f for f in _FIELD_FIELDS if f !== :structure]
     changed = [f for f in fields if !_same_fields_one(getfield(c, f), getfield(d, f), f)]
     isempty(changed) || print(io, "; ")
     for (i, f) in enumerate(changed)

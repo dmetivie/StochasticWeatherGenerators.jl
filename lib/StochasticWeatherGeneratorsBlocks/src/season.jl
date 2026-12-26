@@ -30,6 +30,8 @@ struct Seasons
 end
 
 const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335]
+# the number of period indices, on which the months above are laid
+const _PERIOD = SWGC.period(SWGC.Leap366())
 
 """
     month_of_index(t)
@@ -89,7 +91,7 @@ Base.broadcastable(s::Seasons) = Ref(s)
 Return the group number (1 to `length(s)`, in the order given) of the period index `t` of the 366-day index.
 """
 function season_of_index(s::Seasons, t::Integer)
-    1 <= t <= 366 || throw(ArgumentError("the period index must be in 1:366, got $t"))
+    1 <= t <= _PERIOD || throw(ArgumentError("the period index must be in 1:$_PERIOD, got $t"))
     return s.level[month_of_index(t)]
 end
 
@@ -103,8 +105,8 @@ Base.show(io::IO, f::SeasonIndex) = print(io, "SeasonIndex(", f.seasons, ")")
 # ---------------------------------------------------------------- season_basis
 
 function _check_366(season, T::Integer)
-    T == 366 || throw(ArgumentError(
-        "$(nameof(typeof(season))) is defined on the 366-day period index, so T must be 366, got $T"))
+    T == _PERIOD || throw(ArgumentError(
+        "$(nameof(typeof(season))) is defined on the $_PERIOD-day period index, so T must be $_PERIOD, got $T"))
     return nothing
 end
 
@@ -116,18 +118,18 @@ Return the time-varying-parameters basis of a `season` value over the period ind
 `season` is an integer degree (the trigonometric basis, `0` the constant), a [`Seasons`](@ref) or `Monthly()` (one
 indicator per group or month, `T = 366` only), a basis (returned as is) or a `NamedTuple` of these.
 """
-season_basis(season::Integer, T::Integer = 366) = _trig(T, _check_degree(season, "season"))
-function season_basis(season::Seasons, T::Integer = 366)
+season_basis(season::Integer, T::Integer = _PERIOD) = _trig(T, _check_degree(season, "season"))
+function season_basis(season::Seasons, T::Integer = _PERIOD)
     _check_366(season, T)
     return _indicator(SeasonIndex(season), 1:length(season))
 end
-function season_basis(season::Monthly, T::Integer = 366)
+function season_basis(season::Monthly, T::Integer = _PERIOD)
     _check_366(season, T)
     return _indicator(month_of_index, 1:12)
 end
-season_basis(season::_Basis, T::Integer = 366) = season
-season_basis(season::NamedTuple, T::Integer = 366) = map(s -> season_basis(s, T), season)
-season_basis(season, T::Integer = 366) = throw(ArgumentError(
+season_basis(season::_Basis, T::Integer = _PERIOD) = season
+season_basis(season::NamedTuple, T::Integer = _PERIOD) = map(s -> season_basis(s, T), season)
+season_basis(season, T::Integer = _PERIOD) = throw(ArgumentError(
     "season must be an integer degree, Seasons(...), Monthly(), a time-varying-parameters basis or a NamedTuple of " *
     "these, got $(repr(season))"))
 

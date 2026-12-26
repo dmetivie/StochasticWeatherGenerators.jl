@@ -68,7 +68,9 @@ The files of `assets/mstweathergen` are the data of the R package, converted onc
 
 data_dir = pkgdir(StochasticWeatherGenerators, "assets", "mstweathergen")
 
-safran = CSV.read(joinpath(data_dir, "safran.csv"), DataFrame)
+safran = CSV.read(joinpath(data_dir, "safran.csv"), DataFrame);
+
+first(safran, 5)
 
 md"""
 The rain at or below 0.1 mm is set to 0: 0.1 mm is a common wet-day threshold, and the resolution of the data.
@@ -78,7 +80,7 @@ safran.RR[safran.RR.<=0.1] .= 0.0
 
 cells = CSV.read(joinpath(data_dir, "stations.csv"), DataFrame)
 
-weather_types = CSV.read(joinpath(data_dir, "weather_types.csv"), DataFrame)
+weather_types = CSV.read(joinpath(data_dir, "weather_types.csv"), DataFrame);
 
 md"""
 The vignette validates the simulations at the cell nearest to Marseille.
@@ -111,7 +113,7 @@ display(combine(groupby(weather_types[first_day .<= weather_types.DATE .<= last_
 md"""
 ## The model
 
-`MSTWeatherGen` takes the label path (`regimes`), the season of the model, a margin per variable, the estimator of the transitions and of the covariance, and the order of the vector autoregression of the simulation. The vignette's call maps to it as follows:
+`MSTWeatherGen` takes the label path (`regimes`), the season of the model, a margin per variable, the estimator of the transitions, and the order of the vector autoregression of the simulation. The estimator of the covariance goes in the algorithm, `MSTFit(covariance = …)`, the third argument of `fit`. The vignette's call maps to it as follows:
 
 | R (`MSTWeatherGen_Estim`, `calculate_AR_coefficients_matrices`) | here |
 |:---|:---|
@@ -121,7 +123,7 @@ md"""
 | `names_weather_types = names` (clustering in the fit) | `regimes = weather_types` (given) |
 | the window counts of the transitions | `transitions = Window(30)` |
 | `n1 = 3`, `n2 = 3` | `SampledPairs(ncenters = 3, npartners = 3)` |
-| `tmax = 1`, `max_it = 100` | `PairwiseCensored(...; maxlag = 1, maxiters = 100)` |
+| `tmax = 1`, `max_it = 100` | `MSTFit(covariance = PairwiseCensored(...; maxlag = 1, maxiters = 100))` |
 | `AR_lag = 1` | `order = 1` |
 
 Each margin has one table per season, weather type and cell:
@@ -137,17 +139,19 @@ estimator = PairwiseCensored(pairs = SampledPairs(ncenters = 3, npartners = 3), 
 ## To fix a covariance parameter, give it the same lower and upper bound; e.g. without the regional term of the rain:
 ## PairwiseCensored(pairs = ..., lower = (w_1 = 0.0,), upper = (w_1 = 0.0,))
 
+alg = MSTFit(covariance = estimator)
+
 model = MSTWeatherGen(regimes = weather_types, season = season,
     variables = (RR = ZeroInflated(Empirical()), FF = Empirical(standardize = 2), TX = Empirical(standardize = 2)),
-    transitions = Window(30), estimator = estimator, order = 1)
+    transitions = Window(30), order = 1)
 
 md"""
 ## Fit
 
-`fit` takes the data first. `seed` fixes the draw of the pairs of cells, the only random part of the fit. The covariance is fitted for each (weather type, season) cell by the stepwise schedule of the R package: a Matérn start per variable, then spatial and temporal steps. `verbose = true` prints each cell. Each step runs at most `maxiters` iterations; the fit warns when some steps stop before converging.
+`fit` takes the model, the data and the algorithm. `seed` fixes the draw of the pairs of cells, the only random part of the fit. The covariance is fitted for each (weather type, season) cell by the stepwise schedule of the R package: a Matérn start per variable, then spatial and temporal steps. `verbose = true` prints each cell. Each step runs at most `maxiters` iterations; the fit warns when some steps stop before converging.
 """
 
-@time "Fit" swg = fit(obs, model; seed = 0, verbose = true)
+@time "Fit" swg = fit(model, obs, alg; seed = 0, verbose = true)
 
 md"""
 Printing the fitted generator shows the model as code, and the memory of the factors of the vector autoregression of the simulation (one set per weather type and season):
@@ -156,10 +160,10 @@ Printing the fitted generator shows the model as code, and the memory of the fac
 display(swg)
 
 md"""
-`loglikelihood(swg)` is the composite log-likelihood of the pairs, summed over the (weather type, season) cells; `likelihood_kind(swg)` is `:composite`, so `aic` and `bic` are not defined.
+`loglikelihood(swg)` is the composite log-likelihood of the pairs, summed over the (weather type, season) cells. Its term in `fitinfo(swg).likelihood` has the objective `:composite`, so `aic` and `bic` are not defined.
 """
 
-display((loglikelihood = loglikelihood(swg), likelihood_kind = likelihood_kind(swg)))
+display(fitinfo(swg).likelihood.covariance)
 
 md"""
 `params(swg).covariance` is the fitted covariance, a `CovarianceFit`; printing it gives the number of steps that stopped before converging.
@@ -188,10 +192,10 @@ display(DataFrame(weather_type = 1:4, January = [round(Q[k, k, mid_season["DJF"]
 md"""
 ### Margins
 
-`MST.marginal(swg, v; label, station, t)` is the law of the variable `v` at a cell, for a weather type and a period index: it has `cdf` and `quantile`. For the rain at Marseille, the dry probability $p_0$ and the 99 % quantile in mid-season, per weather type:
+`MST.marginal(swg, v; station, regime, t)` is the law of the variable `v` at a cell, for a weather type and a period index: it has `cdf` and `quantile`. For the rain at Marseille, the dry probability $p_0$ and the 99 % quantile in mid-season, per weather type:
 """
 
-rain_law(k, s) = MST.marginal(swg, :RR; label = k, station = marseille, t = mid_season[s])
+rain_law(k, s) = MST.marginal(swg, :RR; station = marseille, regime = k, t = mid_season[s])
 
 display(DataFrame(:season => seasons,
     (Symbol("p0_type$k") => [round(cdf(rain_law(k, s), 0.0), digits = 2) for s in seasons] for k in 1:4)...,
@@ -253,7 +257,7 @@ obs_data = WeatherData(obs; variables = [:RR, :FF, :TX], verbose = false)
 Y_obs = (RR = reshape(Matrix{Float64}(obs_data[:RR]), D, :, 1), FF = reshape(Matrix{Float64}(obs_data[:FF]), D, :, 1),
     TX = reshape(Matrix{Float64}(obs_data[:TX]), D, :, 1))
 
-Y_sim = (RR = sims[:RR], FF = sims[:FF], TX = sims[:TX])
+Y_sim = (RR = sims[:RR], FF = sims[:FF], TX = sims[:TX]);
 
 md"""
 ## Results
@@ -379,7 +383,7 @@ A Gamma law for the rain still fails at 6 of the 108 cells, five of the driest w
 
 smooth_model = MSTWeatherGen(regimes = weather_types, season = 1,
     variables = (RR = ZeroInflated(Parametric(LogNormal)), FF = Parametric(Weibull), TX = Parametric(Normal)),
-    estimator = estimator, order = 1, nodes = 12)
+    order = 1, nodes = 12)
 
 md"""
 This fit is much slower: the likelihood of each weather type evaluates one covariance structure per period index of its days, up to 366, against one per season. For the simulation, the factors of the vector autoregression are built at `nodes = 12` period indices spread over the year, and each day takes the nearest one.
@@ -389,7 +393,7 @@ The script fits it in the small run only; `SWG_TUTO_SMOOTH=true` fits it in the 
 const RUN_SMOOTH = get(ENV, "SWG_TUTO_SMOOTH", string(SMALL)) == "true"
 
 if RUN_SMOOTH
-    @time "Fit, smooth seasons" swg_smooth = fit(obs, smooth_model; seed = 0, verbose = false)
+    @time "Fit, smooth seasons" swg_smooth = fit(smooth_model, obs, alg; seed = 0, verbose = false)
     sims_smooth = simulate(swg_smooth, sim_dates; nsim = nsim, seed = 1)
     display(DataFrame(season = seasons,
         obs = [mean_wet_frequency(Y_obs.RR, s) for s in seasons],

@@ -97,8 +97,9 @@ per coefficient.
 function fit_egpd(y, t, θ0, T; maxiters, solver, penalty = 0.1, reference = θ0, shrinkage = 0.0)
     w = shrinkage isa Number ? fill(Float64(shrinkage), length(θ0)) : collect(Float64, shrinkage)
     shrink = all(iszero, w) ? nothing : _Shrinkage(w, collect(Float64, reference))   # zero weights add no term
-    return first(_fit_tail(Seasonal(EGPD; season = (length(θ0) ÷ 3 - 1) ÷ 2, solver, maxiters,
-        additional_loss = CurveTarget(:κ; target = 1.0, scale = penalty)), y, t, θ0, T; maxiters, solver, shrink))
+    m = Seasonal(EGPD; season = (length(θ0) ÷ 3 - 1) ÷ 2)
+    est = MaximumLikelihood(; solver, maxiters, additional_loss = CurveTarget(:κ; target = 1.0, scale = penalty))
+    return first(_fit_tail(m, est, y, t, θ0, T; maxiters, solver, shrink))
 end
 
 """

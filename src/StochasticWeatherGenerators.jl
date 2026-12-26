@@ -4,7 +4,7 @@
 Stochastic weather generators: weather data, regime models, rain and temperature blocks, simulation and read-outs.
 
 This package re-exports the interface of `StochasticWeatherGeneratorsCore`, the blocks of
-`StochasticWeatherGeneratorsBlocks`, the `RegimeHMM` and `WGEN` classes, readers of station data and pretrained regime models.
+`StochasticWeatherGeneratorsBlocks`, the `RegimeHMM` and `Wilks1998` classes, readers of station data and pretrained regime models.
 """
 module StochasticWeatherGenerators
 
@@ -22,24 +22,21 @@ import ForwardDiff, Optimization, OptimizationOptimJL, SimpleNonlinearSolve
 import StochasticWeatherGeneratorsBlocks as Blocks
 
 using StochasticWeatherGeneratorsCore: WeatherData, WeatherSimulation, FittedGenerator, Leap366, NoLeap365, Day360,
-    fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, likelihood_kind,
+    fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, icl, fitalgorithm, Chain,
     members, dates, stations, variables, coords, distances, check_complete,
     transitions, correlation, regime_model, save_generator, load_generator,
     longest_spell, pmf_spell, monthly_agg, VCX3
 using StochasticWeatherGeneratorsBlocks: Regimes, NoRegimes, Rain, Occurrence, Mixture, Variable, Temperature, AR1,
     Difference, MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthly, TwoStage,
     ProductGenerator, expand, curve, Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood,
-    CurveTarget, EGPD, Spatial, NearestSites
+    CurveTarget, EGPD, Spatial, NearestSites, BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit, Independent, Shrink, TailGuard
 using StochasticWeatherGeneratorsRegimeHMM: RegimeHMM
-using StochasticWeatherGeneratorsWGEN: WGEN
+using StochasticWeatherGeneratorsWilks: Wilks1998
 using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
-# the `additional_loss` helpers of SmoothPeriodicStatsModels
+# the `additional_loss` helpers of SmoothPeriodicStatsModels, and the direct fit of the loglikelihood
 import SmoothPeriodicStatsModels as SPSM
-const HAS_PENALTIES = all(n -> isdefined(SPSM, n), (:RidgePenalty, :DifferencePenalty, :CurvePenalty))
-@static if HAS_PENALTIES
-    using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty
-end
+using SmoothPeriodicStatsModels: RidgePenalty, DifferencePenalty, CurvePenalty, DirectLoglikelihood
 
 # Plot functions, defined by the Makie and GeoMakie extensions
 include("plot_recipes.jl")
@@ -54,7 +51,7 @@ include("example_data.jl")
 
 # ## Core
 export WeatherData, WeatherSimulation, FittedGenerator, Leap366, NoLeap365, Day360
-export fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, likelihood_kind
+export fit, simulate, decode, spec, fitinfo, params, loglikelihood, aic, aicc, bic, dof, nobs, icl, fitalgorithm, Chain
 export members, dates, stations, variables, coords, distances, check_complete
 export transitions, correlation, regime_model, save_generator, load_generator
 export longest_spell, pmf_spell, monthly_agg, VCX3
@@ -65,9 +62,10 @@ export MultisiteGaussian, PairwiseRank, PearsonResiduals, MomentMatching, Monthl
 export ProductGenerator, expand, curve
 export Spliced, Seasonal, SeasonalProbability, LogitLeastSquares, MaximumLikelihood, CurveTarget, EGPD, Spatial
 export NearestSites
+export BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit, Independent, Shrink, TailGuard
 
 # ## Classes
-export RegimeHMM, WGEN
+export RegimeHMM, Wilks1998
 
 # ## Data
 export read_stations, INRAE, ECA, MeteoFrance, pretrained, example_data
@@ -76,9 +74,7 @@ export read_stations, INRAE, ECA, MeteoFrance, pretrained, example_data
 export Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
 # ## Penalties
-@static if HAS_PENALTIES
-    export RidgePenalty, DifferencePenalty, CurvePenalty
-end
+export RidgePenalty, DifferencePenalty, CurvePenalty, DirectLoglikelihood
 
 # ## Plot
 export errorline, errorline!, errorscatter, errorscatter!

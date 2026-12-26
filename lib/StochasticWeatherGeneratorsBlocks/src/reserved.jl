@@ -9,9 +9,6 @@ not_available(what) = throw(ArgumentError("$what is not available in this versio
 
 _not_implemented(what, step) = error("$what is not implemented yet (Blocks $step)")
 
-# keys a block may declare in `capabilities`
-const CAPABILITY_KEYS = (:logdensities, :sequential_only, :approximate_conditional, :handles_missing)
-
 """
     LatentAR1()
 
@@ -46,9 +43,9 @@ Reserved: the latent state a block derives from the observed `past`; the default
 function latent_past end
 
 """
-    marginal(fb::FittedBlock, s, k, t)
+    marginal(g, var; station, regime = 1, t)
 
-Return the univariate marginal law of block `fb` at station index `s`, regime `k` and period index `t`.
+Return the univariate law of variable `var` of the fitted generator `g` at `station`, `regime` and period index or date `t`.
 """
 function marginal end
 
@@ -134,6 +131,6 @@ _same_solver(a, b) = a === b || (a !== nothing && b !== nothing && typeof(a) ===
 # the solver `s` of a part, or the error of a solver that was not saved
 function _check_saved_solver(s, what)
     s isa Unsaved && throw(ArgumentError(
-        "the solver of $what was not saved with the generator ($(s.code)); pass it again, e.g. `Seasonal(…; solver = $(s.code))`"))
+        "the solver of $what was not saved with the generator ($(s.code)); pass it again, e.g. `$what(solver = $(s.code))`"))
     return s
 end

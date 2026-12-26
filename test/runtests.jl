@@ -40,7 +40,7 @@ end
 const EXPECTED_EXPORTS = Set([
     # Core
     :WeatherData, :WeatherSimulation, :FittedGenerator, :Leap366, :NoLeap365, :Day360,
-    :fit, :simulate, :decode, :spec, :fitinfo, :params, :loglikelihood, :aic, :aicc, :bic, :dof, :nobs, :likelihood_kind,
+    :fit, :simulate, :decode, :spec, :fitinfo, :params, :loglikelihood, :aic, :aicc, :bic, :dof, :nobs, :icl, :fitalgorithm, :Chain,
     :members, :dates, :stations, :variables, :coords, :distances, :check_complete,
     :transitions, :correlation, :regime_model, :save_generator, :load_generator,
     :longest_spell, :pmf_spell, :monthly_agg, :VCX3,
@@ -50,14 +50,18 @@ const EXPECTED_EXPORTS = Set([
     :ProductGenerator, :expand, :curve,
     :Spliced, :Seasonal, :SeasonalProbability, :LogitLeastSquares, :MaximumLikelihood, :CurveTarget, :EGPD, :Spatial,
     :NearestSites,
+    # estimators
+    :BaumWelch, :SpatialEM, :Viterbi, :OccurrenceFit, :MixtureEM, :AR1Fit, :Independent, :Shrink, :TailGuard,
     # classes
-    :RegimeHMM, :WGEN,
+    :RegimeHMM, :Wilks1998,
     # data
     :read_stations, :INRAE, :ECA, :MeteoFrance, :pretrained, :example_data,
     # Distributions
     :Normal, :Gamma, :Exponential, :Weibull, :LogNormal, :Uniform,
     # penalties
     :RidgePenalty, :DifferencePenalty, :CurvePenalty,
+    # the direct fit that ends a Chain of the regimes
+    :DirectLoglikelihood,
     # plots
     :errorline, :errorline!, :errorscatter, :errorscatter!, :errorlinehist, :errorlinehist!,
     :errorscatterhist, :errorscatterhist!, :map_with_stations,
@@ -81,16 +85,12 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test_broken isdefined(M, :AR1) # SPSM 4.2 exports AR1 as well, public only from SPSM 5.0
 
         # the same bindings as in SmoothPeriodicStatsModels and Distributions
-        @test M.curve === SPSM.curve
-        @test M.fit === SPSM.fit
-        @test M.params === SPSM.params
-        @test M.loglikelihood === SPSM.loglikelihood
-        @test M.RidgePenalty === SPSM.RidgePenalty
-        @test M.DifferencePenalty === SPSM.DifferencePenalty
-        @test M.CurvePenalty === SPSM.CurvePenalty
-        @test M.Normal === Distributions.Normal
-        @test M.Gamma === Distributions.Gamma
-        @test M.LogNormal === Distributions.LogNormal
+        for (src, ns) in ((SPSM, (:curve, :fit, :params, :loglikelihood, :RidgePenalty, :DifferencePenalty, :CurvePenalty,
+                                  :DirectLoglikelihood)), (Distributions, (:Normal, :Gamma, :LogNormal)))
+            for n in ns
+                @test getfield(M, n) === getfield(src, n)
+            end
+        end
 
         # without SmoothPeriodicStatsModels, AR1 is the block of the package
         M2 = @eval module NameCheck2
@@ -98,7 +98,6 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         end
         @test all(n -> isdefined(M2, n), EXPECTED_EXPORTS)
         @test M2.AR1 === Blocks.AR1
-        @test SWG.curve === SPSM.curve
 
         # the data utilities of version 1 are public and not exported; the fitting code of version 1 is gone
         for n in PUBLIC_UTILITIES
@@ -210,14 +209,14 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         end
 
         # edges
-        @test occursin("not found", message(() -> read_stations(ECA(), [99999, 32], WEATHER)))
-        @test occursin("not found", message(() -> read_stations(ECA(), [32], WEATHER; var = "TX")))
-        @test occursin("not found", message(() -> read_stations(ECA(), [32], joinpath(WEATHER, "nowhere"))))
-        @test occursin("not found", message(() -> read_stations(ECA(), [32], WEATHER; stations_file = joinpath(WEATHER, "nowhere.txt"))))
-        @test_throws ArgumentError read_stations(ECA(), Int[], WEATHER)
-        @test_throws ArgumentError read_stations(ECA(), [32, 32], WEATHER)
-        @test_throws ArgumentError read_stations(ECA(), [32], WEATHER; dates = (Date(2000), Date(1999)))
-        @test_throws ArgumentError read_stations(ECA(), [32], WEATHER; dates = [Date(1999), Date(2000)])
+        for (ids, dir, kw) in (([99999, 32], WEATHER, (;)), ([32], WEATHER, (var = "TX",)), ([32], joinpath(WEATHER, "nowhere"), (;)),
+                               ([32], WEATHER, (stations_file = joinpath(WEATHER, "nowhere.txt"),)))
+            @test occursin("not found", message(() -> read_stations(ECA(), ids, dir; kw...)))
+        end
+        for (ids, kw) in ((Int[], (;)), ([32, 32], (;)), ([32], (dates = (Date(2000), Date(1999)),)),
+                          ([32], (dates = [Date(1999), Date(2000)],)))
+            @test_throws ArgumentError read_stations(ECA(), ids, WEATHER; kw...)
+        end
         @test occursin("header", message(() -> quietly(() -> read_stations(ECA(), [32], WEATHER; header = 18, skipto = 19))))
     end
 
@@ -284,36 +283,24 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         @test load(raw).path == pretrained(:france10_K4_d1_m1).path
         @test load(raw).name === :france10_K4_d1_m1 # the name stored in the file
 
-        @test_throws ArgumentError load(bad(r -> r["format"] = "other"))
-        @test_throws ArgumentError load(bad(r -> r["format_version"] = 2))
-        @test_throws ArgumentError load(bad(r -> delete!(r, "stations")))
-        @test_throws ArgumentError load(bad(r -> delete!(r, "check")))
-        @test_throws ArgumentError load(bad(r -> delete!(r["model"], "theta_A")))
-        @test_throws ArgumentError load(bad(r -> pop!(r["model"]["a"])))
-        @test_throws ArgumentError load(bad(r -> pop!(r["model"]["theta_B"][2][3][1])))
-        @test_throws ArgumentError load(bad(r -> r["model"]["theta_B"][1][1][1][1] = "x"))
-        @test_throws ArgumentError load(bad(r -> r["model"]["theta_B"][1][1][1][1] = Inf))
-        @test_throws ArgumentError load(bad(r -> r["model"]["theta_B"][1][1][1][1] = true))
-        @test_throws ArgumentError load(bad(r -> r["model"]["T"] = 365))
-        @test_throws ArgumentError load(bad(r -> r["model"]["K"] = 3))
-        @test_throws ArgumentError load(bad(r -> r["model"]["K"] = "4"))
-        @test_throws ArgumentError load(bad(r -> r["model"]["calendar"] = "noleap"))
-        @test_throws ArgumentError load(bad(r -> pop!(r["regime_path"]["z"])))
-        @test_throws ArgumentError load(bad(r -> r["regime_path"]["z"][1] = 5))
-        @test_throws ArgumentError load(bad(r -> r["regime_path"]["first_date"] = 1956))
-        @test_throws ArgumentError load(bad(r -> r["regime_path"]["last_date"] = "2019-13-45"))
-        @test_throws ArgumentError load(bad(r -> pop!(r["stations"]["LAT"])))
-        @test_throws ArgumentError load(bad(r -> r["stations"]["STAID"][1] = "32"))
-        @test_throws ArgumentError load(bad(r -> r["stations"]["LON"][2] = nothing))
-        @test_throws ArgumentError load(bad(r -> r["model"] = [1, 2]))
+        θᴮ₁(r) = r["model"]["theta_B"][1][1][1]
+        for f! in (r -> r["format"] = "other", r -> r["format_version"] = 2, r -> delete!(r, "stations"),
+                   r -> delete!(r, "check"), r -> delete!(r["model"], "theta_A"), r -> pop!(r["model"]["a"]),
+                   r -> pop!(r["model"]["theta_B"][2][3][1]), r -> θᴮ₁(r)[1] = "x", r -> θᴮ₁(r)[1] = Inf, r -> θᴮ₁(r)[1] = true,
+                   r -> r["model"]["T"] = 365, r -> r["model"]["K"] = 3, r -> r["model"]["K"] = "4",
+                   r -> r["model"]["calendar"] = "noleap", r -> pop!(r["regime_path"]["z"]), r -> r["regime_path"]["z"][1] = 5,
+                   r -> r["regime_path"]["first_date"] = 1956, r -> r["regime_path"]["last_date"] = "2019-13-45",
+                   r -> pop!(r["stations"]["LAT"]), r -> r["stations"]["STAID"][1] = "32", r -> r["stations"]["LON"][2] = nothing,
+                   r -> r["model"] = [1, 2],
+                   # a malformed check block
+                   r -> r["check"]["t"][1] = 400, r -> pop!(r["check"]["t"]), r -> delete!(r["check"], "p_wet"))
+            @test_throws ArgumentError load(bad(f!))
+        end
 
-        # the check block catches a changed coefficient, and a malformed block
-        @test occursin("check failed", message(() -> load(bad(r -> r["model"]["theta_B"][1][1][1][1] += 1e-6))))
-        @test occursin("check failed", message(() -> load(bad(r -> r["check"]["A"][2][1][1] += 1e-6))))
-        @test occursin("check failed", message(() -> load(bad(r -> r["check"]["p_wet"][4][4][10][2] += 1e-6))))
-        @test_throws ArgumentError load(bad(r -> r["check"]["t"][1] = 400))
-        @test_throws ArgumentError load(bad(r -> pop!(r["check"]["t"])))
-        @test_throws ArgumentError load(bad(r -> delete!(r["check"], "p_wet")))
+        # the check block catches a changed coefficient
+        for f! in (r -> θᴮ₁(r)[1] += 1e-6, r -> r["check"]["A"][2][1][1] += 1e-6, r -> r["check"]["p_wet"][4][4][10][2] += 1e-6)
+            @test occursin("check failed", message(() -> load(bad(f!))))
+        end
         @test load(bad(r -> r["check"]["A"][1][1][1] += 1e-14)) isa Blocks.FrozenRegimes # within 1e-12
 
         # files
@@ -363,7 +350,7 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
     @testset "T0: the pretrained regimes on three stations" begin
         obs = example_data(:france10_rr)
         obs = obs[obs.STAID.∈Ref(PRETRAINED_IDS[1:3]).&&Date(1980).<=obs.DATE.<=Date(2009, 12, 31), :]
-        g = fit(obs, RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))); seed = 1, verbose = false)
+        g = fit(RegimeHMM(regimes = Regimes(pretrained(:france10_K4_d1_m1))), obs; seed = 1, verbose = false)
         sims = simulate(g, Date(2000):Day(1):Date(2000, 12, 31); nsim = 3, seed = 2)
         out = DataFrame(sims)
 
@@ -386,11 +373,11 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         fr = pretrained(:france10_K4_d1_m1)
         data = example_data(:france10_rr)
         window = Date(1956):Date(2019, 12, 31)
-        g = fit(data, RegimeHMM(regimes = Regimes(fr), RR = Rain()); window, seed = 1, verbose = false)
+        g = fit(RegimeHMM(regimes = Regimes(fr), RR = Rain()), data; window, seed = 1, verbose = false)
 
         # the emission of the regimes is the occurrence model of the rain block
         occ = g[:RR].occurrence
-        @test occ.reused && !occ.delegate && occ.dof == 0
+        @test occ isa Blocks.PeriodicOccurrenceParams && occ.reused && occ.dof == 0
         @test SWGC.stations(g) == PRETRAINED_IDS
         @test SWGC.nregimes(g) == 4 && SWGC.nobs(g) == length(window)
         @test Regimes(g) == fr
@@ -405,7 +392,6 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         z = CSV.read(joinpath(pkgdir(SWG), "assets", "tuto_1", "z_hat_K_4_d_1_m_1.csv"), DataFrame)
         @test SWGC.decode(g).regime == z.z && SWGC.decode(g).DATE == z.DATE
         decoded = SWGC.decode(g, data)
-        @test length(decoded.regime) == 23376
         @test decoded.regime == z.z && decoded.DATE == z.DATE
 
         # a simulation from the last observed week reproduces the wet frequency and the wet-day amounts
@@ -520,18 +506,13 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
         blocks_names = (:Spliced, :Seasonal, :SeasonalProbability, :LogitLeastSquares, :MaximumLikelihood, :CurveTarget, :EGPD, :Spatial)
         spacetime_names = (:ConditionalField, :PairwiseCensored, :GneitingMatern)
 
-        for n in blocks_names
-            @test Base.isexported(SWG, n)
-            @test isdefined(M, n)
+        for n in blocks_names    # exported: see EXPECTED_EXPORTS
             @test getfield(M, n) === getfield(Blocks, n)
         end
-        @test Base.isexported(SWG, :Uniform)
-        @test isdefined(M, :Uniform)
         @test M.Uniform === Distributions.Uniform
 
         # SpaceTime is not a dependency of the umbrella: its names are not re-exported
         for n in spacetime_names
-            @test isdefined(M, n)
             @test getfield(M, n) === getfield(ST, n)
             @test !isdefined(SWG, n)
         end

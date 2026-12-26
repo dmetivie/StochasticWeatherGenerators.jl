@@ -14,7 +14,7 @@ Julia ≥ 1.12. CI (`.github/workflows/CI.yml`) runs the umbrella and each libra
 
 - Umbrella tests: `julia --project=. -e "using Pkg; Pkg.test()"`
 - One library: `julia --project=lib/StochasticWeatherGeneratorsBlocks -e "using Pkg; Pkg.test()"` (same for `Core`,
-  `RegimeHMM`, `SpaceTime`, `MSTWeatherGen`, `WGEN`).
+  `RegimeHMM`, `SpaceTime`, `MSTWeatherGen`, `Wilks`).
 - One test file: there is no filter. A library's `test/runtests.jl` includes its files inside one `@testset`, after
   `test/helpers.jl`. To run one file, run the project's `test/` environment (`--project=<lib>/test`), evaluate the
   `using`/`include("helpers.jl")` lines of its `runtests.jl`, then `include` the file.
@@ -29,22 +29,25 @@ at once):
 
 ```
 SmoothPeriodicStatsModels (../SmoothPeriodicStatsModels, path outside the repo)
-Core  ←  Blocks  ←  RegimeHMM, WGEN, SpaceTime  ←  MSTWeatherGen (also uses SpaceTime)
+Core  ←  Blocks  ←  RegimeHMM, Wilks, SpaceTime  ←  MSTWeatherGen (also uses SpaceTime)
 ```
 
 - **Core**: the interface. `WeatherData`, calendars (`Leap366`, `NoLeap365`, `Day360`), the generator protocol
-  (`AbstractGenerator`, `fit_generator`, `simulate_member!`), `fit`/`simulate`, ensemble `WeatherSimulation`,
+  (`AbstractGenerator`, `fit_generator`, `simulate_member!`), `fit(gen, data, alg)`/`simulate`, the algorithm types
+  (`AbstractFitAlgorithm`, `default_algorithm`, `Chain`), likelihood terms, ensemble `WeatherSimulation`,
   Tables.jl output, persistence (`save_generator`/`load_generator`), read-outs, climate indices. It re-exports
   StatsAPI's `fit`, `params`, `loglikelihood`, …
 - **Blocks**: the product engine. A `ProductGenerator` is a set of blocks (`AbstractBlock`: `Rain` with its
   `Occurrence` and `Mixture` parts, `Temperature`, `AR1`, `Difference`, …) given regimes (`Regimes`/`NoRegimes`) and
-  a dependence (`MultisiteGaussian`, `PairwiseRank`, …). `protocol.jl` defines what a block implements;
+  a dependence (`MultisiteGaussian`, …). The models hold the law only; the estimators (`BaumWelch`, `SpatialEM`,
+  `MaximumLikelihood`, `PairwiseRank`, …) go in the algorithm `TwoStage(; regimes, decode, blocks...)`, whose tree
+  mirrors the slots of the blocks (`product/algorithm.jl`). `protocol.jl` defines what a block implements;
   `src/spsm.jl` is the only place that wraps SPSM calls (this is the file to touch when an SPSM call changes).
-- **RegimeHMM**, **WGEN**: the two classes of `fit(data, RegimeHMM(...))` and `fit(data, WGEN(...))`, each returning a
-  `FittedGenerator`.
+- **RegimeHMM**, **Wilks**: the classes `RegimeHMM` and `Wilks1998`, fitted by `fit(model, data[, alg])`, each returning
+  a `FittedGenerator`.
 - **SpaceTime**, **MSTWeatherGen**: the spatial rain field and MSTWeatherGen. They are **not** dependencies of the
   umbrella (absent from the root `[deps]`), but docs and tests load them.
-- **Umbrella** (`src/`): re-exports Core, Blocks, `RegimeHMM` and `WGEN`; adds the data readers (`read_stations` for
+- **Umbrella** (`src/`): re-exports Core, Blocks, `RegimeHMM` and `Wilks1998`; adds the data readers (`read_stations` for
   `INRAE`/`ECA`/`MeteoFrance`), pretrained regimes, `example_data`, and plot functions whose methods live in the
   package extensions `ext/MakieExt` and `ext/GeoMakieExt`.
 
@@ -57,7 +60,7 @@ without a clash (`AR1` is a known `@test_broken`). Adding or renaming an export 
 them itself.
 
 **Seasonal and period conventions** come from SPSM (period index `t ∈ 1:T`, `n2t`, `additional_loss` penalties such as
-`RidgePenalty`, `DifferencePenalty`, `CurvePenalty`; the umbrella guards on `HAS_PENALTIES`). `Day360` is only
+`RidgePenalty`, `DifferencePenalty`, `CurvePenalty`). `Day360` is only
 partly supported; known gaps are listed in `todo.md`.
 
 ## Versions and downstream use

@@ -58,50 +58,55 @@ end
 # ---------------------------------------------------------------- fit
 
 """
-    fit_margins(model::MSTWeatherGen, data::WeatherData, lab::Labels; solver = nothing) -> NamedTuple
-    fit_margins(model::MSTWeatherGen, Y::NamedTuple, lab::Labels; distances = nothing, solver = nothing)
+    fit_margins(model::MSTWeatherGen, data::WeatherData, lab::Labels; solver = nothing, shrinkage = (;)) -> NamedTuple
+    fit_margins(model::MSTWeatherGen, Y::NamedTuple, lab::Labels; distances = nothing, solver = nothing, shrinkage = (;))
 
 Return the [`FittedMargin`](@ref) of each variable of `model`, fitted to its D×N values given the labels `lab`.
 
 `distances` (D×D, in km; from the coordinates of `data`) orders the sites that a censored cell with few values pools,
-and `solver` fits the seasonal curves (`nothing` is `default_solver()`).
+and `solver` fits the seasonal curves (`nothing` is `default_solver()`); `shrinkage` is that of [`MSTFit`](@ref).
 """
-function fit_margins(model::MSTWeatherGen, data::SWGC.WeatherData, lab::Labels; solver = nothing)
+function fit_margins(model::MSTWeatherGen, data::SWGC.WeatherData, lab::Labels; solver = nothing, shrinkage = (;))
     distances = SWGC.coords(data) === nothing ? nothing : SWGC.distances(data)
-    return fit_margins(model, _value_matrices(data, keys(model.variables)), lab; distances, solver)
+    return fit_margins(model, _value_matrices(data, keys(model.variables)), lab; distances, solver, shrinkage)
 end
 
-function fit_margins(model::MSTWeatherGen, Y::NamedTuple, lab::Labels; distances = nothing, solver = nothing)
+function fit_margins(model::MSTWeatherGen, Y::NamedTuple, lab::Labels; distances = nothing, solver = nothing,
+        shrinkage = (;))
     names = keys(model.variables)
     _ordered(Y, model.variables)
     return NamedTuple{names}(map(v -> fit_margin(model.variables[v], Y[v], lab; season = model.season, distances,
-        solver), names))
+        solver, shrinkage = Blocks._λ(get(shrinkage, v, nothing))), names))
 end
 
 """
-    fit_margin(spec::AbstractMargin, Y, lab::Labels; season, distances = nothing, solver = nothing) -> FittedMargin
+    fit_margin(spec::AbstractMargin, Y, lab::Labels; season, distances = nothing, solver = nothing, shrinkage = 0.0)
+        -> FittedMargin
 
 Fit the margin `spec` to the D×N values `Y` of one variable given the labels `lab`; `season` is the model's season,
-which the parts of `spec` without their own take.
+which the parts of `spec` without their own take, and `shrinkage` the λ of a `Parametric` margin.
 """
-function fit_margin(e::Empirical, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
+function fit_margin(e::Empirical, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing,
+        shrinkage = 0.0)
     _check_size(Y, lab)
     scale = e.standardize === nothing ? nothing : fit_standardization(Y, lab.n2t, e.standardize; solver)
     X = scale === nothing ? Matrix{Float64}(Y) : _standardized(scale, Y, lab.n2t)
     D = size(Y, 1)
-    return FittedMargin(e, -Inf, zeros(lab.K, 366, D), fill(-Inf, lab.K, 366, D),
+    return FittedMargin(e, -Inf, zeros(lab.K, _PERIOD, D), fill(-Inf, lab.K, _PERIOD, D),
         empirical_tables(X, lab, _table_levels(season)...), scale)
 end
 
-function fit_margin(p::Parametric, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
+function fit_margin(p::Parametric, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing,
+        shrinkage = 0.0)
     _check_size(Y, lab)
     D = size(Y, 1)
     body = _parametric_curves(p.family, Matrix{Float64}(Y), lab, something(p.season, season), -Inf, 0.0; solver,
-        shrinkage = p.shrinkage)
-    return FittedMargin(p, -Inf, zeros(lab.K, 366, D), fill(-Inf, lab.K, 366, D), body, nothing)
+        shrinkage = Float64(shrinkage))
+    return FittedMargin(p, -Inf, zeros(lab.K, _PERIOD, D), fill(-Inf, lab.K, _PERIOD, D), body, nothing)
 end
 
-function fit_margin(c::ZeroInflated, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing)
+function fit_margin(c::ZeroInflated, Y::AbstractMatrix, lab::Labels; season, distances = nothing, solver = nothing,
+        shrinkage = 0.0)
     _check_size(Y, lab)
     X = Matrix{Float64}(Y)
     p0 = _atom(X, lab, c.lower, something(c.season, season); solver)
@@ -109,7 +114,7 @@ function fit_margin(c::ZeroInflated, Y::AbstractMatrix, lab::Labels; season, dis
         empirical_tables(X, lab, _table_levels(season)...; lower = c.lower, distances, pool = c.pool)
     else
         _parametric_curves(c.margin.family, X, lab, something(c.margin.season, season), c.lower, c.lower; solver,
-            distances, pool = c.pool, shrinkage = c.margin.shrinkage)
+            distances, pool = c.pool, shrinkage = Float64(shrinkage))
     end
     return FittedMargin(c, c.lower, p0, quantile.(Normal(), p0), body, nothing)
 end
@@ -136,7 +141,7 @@ end
 function _atom(X::Matrix{Float64}, lab::Labels, lower::Float64, season; solver)
     D, N = size(X)
     K = lab.K
-    p0 = zeros(K, 366, D)
+    p0 = zeros(K, _PERIOD, D)
     b = season_basis(season)
     lv = _levels(b)
     if lv !== nothing
@@ -148,7 +153,7 @@ function _atom(X::Matrix{Float64}, lab::Labels, lower::Float64, season; solver)
                 n[k, l] += 1
                 n0[k, l] += X[s, j] <= lower
             end
-            for k in 1:K, t in 1:366
+            for k in 1:K, t in 1:_PERIOD
                 l = lev[t]
                 p0[k, t, s] = n[k, l] > 0 ? n0[k, l] / n[k, l] : sum(view(n0, k, :)) / sum(view(n, k, :))
             end
@@ -158,7 +163,7 @@ function _atom(X::Matrix{Float64}, lab::Labels, lower::Float64, season; solver)
     solver = _solver(solver)
     for s in 1:D
         y = Bool[X[s, j] <= lower for j in 1:N]
-        m0 = _with_starts(SPSM.SmoothDistribution(Bernoulli, 366; K, season = b), Bernoulli, y, lab.z, K)
+        m0 = _with_starts(SPSM.SmoothDistribution(Bernoulli, _PERIOD; K, season = b), Bernoulli, y, lab.z, K)
         m = _model(SPSM.fit_mle(m0, y, SPSM.OneHot(lab.z, K); n2t = lab.n2t, solver))
         for k in 1:K
             p0[k, :, s] = _curve(m, :p, k)
@@ -198,7 +203,7 @@ function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::F
                 push!(n2t, lab.n2t[from[i]])
             end
         end
-        m0 = _with_starts(SPSM.SmoothDistribution(F, 366; K, season = b), F, y, z, K; all = y[1:own])
+        m0 = _with_starts(SPSM.SmoothDistribution(F, _PERIOD; K, season = b), F, y, z, K; all = y[1:own])
         isempty(y) && return m0
         loss = nothing
         if shrinkage > 0 && length(y) >= 2
@@ -213,7 +218,7 @@ function _parametric_curves(F, X::Matrix{Float64}, lab::Labels, season, lower::F
         _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y[1:own], loss)
     end
     first_law = models[1](1; state = 1)
-    dists = Array{typeof(first_law),3}(undef, K, 366, D)
+    dists = Array{typeof(first_law),3}(undef, K, _PERIOD, D)
     for s in 1:D
         _site_laws!(dists, models[s], F, s, K)
     end
@@ -223,17 +228,17 @@ end
 # the levels of the pooling cells of a margin's season: those of an indicator or constant basis, the common refinement
 # of a NamedTuple of them, and one level when a basis is smooth
 function _pool_levels(b)
-    b isa NamedTuple || return something(_levels(b), (ones(Int, 366), 1))
+    b isa NamedTuple || return something(_levels(b), (ones(Int, _PERIOD), 1))
     lvs = map(_levels, values(b))
-    any(isnothing, lvs) && return ones(Int, 366), 1
-    key = [map(lv -> lv[1][t], lvs) for t in 1:366]
+    any(isnothing, lvs) && return ones(Int, _PERIOD), 1
+    key = [map(lv -> lv[1][t], lvs) for t in 1:_PERIOD]
     groups = unique(key)
     return [findfirst(==(g), groups) for g in key], length(groups)
 end
 
 # the coefficients of the fit of site s over all its labels, on its values `y` at the period indices `n2t`
 function _site_coefficients(F, b, y, n2t, s, solver)
-    m1 = _with_starts(SPSM.SmoothDistribution(F, 366; K = 1, season = b), F, y, ones(Int, length(y)), 1)
+    m1 = _with_starts(SPSM.SmoothDistribution(F, _PERIOD; K = 1, season = b), F, y, ones(Int, length(y)), 1)
     m = try
         _model(SPSM.fit_mle(m1, y; n2t, solver))
     catch e
@@ -254,7 +259,7 @@ function _fit_site(m0, F, b, y, z, n2t, K, s, solver; all = y, loss = nothing)
         k = findfirst(1:K) do k
             sel = z .== k
             any(sel) || return false
-            m1 = SPSM.SmoothDistribution(F, 366; K = 1, season = b)
+            m1 = SPSM.SmoothDistribution(F, _PERIOD; K = 1, season = b)
             m1 = loss === nothing ? _with_starts(m1, F, y[sel], ones(Int, count(sel)), 1; all) :
                  SPSM.SmoothDistribution(m1.family, m1.nT; K = 1, init = [copy(loss.ref)])
             try
@@ -271,7 +276,7 @@ end
 
 # the laws of site s at each label and period index, or the error of a fit whose parameters leave the family's domain
 function _site_laws!(dists, m, F, s, K)
-    for t in 1:366, k in 1:K
+    for t in 1:_PERIOD, k in 1:K
         dists[k, t, s] = try
             m(t; state = k)
         catch e

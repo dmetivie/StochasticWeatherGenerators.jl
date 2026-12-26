@@ -30,7 +30,7 @@ jobs:
           - lib/StochasticWeatherGeneratorsRegimeHMM
           - lib/StochasticWeatherGeneratorsSpaceTime
           - lib/StochasticWeatherGeneratorsMSTWeatherGen
-          - lib/StochasticWeatherGeneratorsWGEN
+          - lib/StochasticWeatherGeneratorsWilks
     steps:
       - uses: actions/checkout@v7
       - id: present
