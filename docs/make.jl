@@ -70,6 +70,7 @@ pages = [
     "Fitting: models and algorithms" => "fitting.md",
     "Comparing models" => "comparing.md",
     "Validating a generator" => "validation.md",
+    "Benchmarks" => "benchmarks.md",
     "Models" => [
         "Rainfall and regimes" => joinpath("models", "rain.md"),
         "Temperature and other variables" => joinpath("models", "others.md"),
