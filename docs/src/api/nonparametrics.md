@@ -4,7 +4,7 @@ CurrentModule = StochasticWeatherGeneratorsNonParametrics
 
 # NonParametrics
 
-The class `KNNResampler`, which resamples observed days: the lag-1 k-nearest-neighbour bootstrap of Rajagopalan and Lall (1999), multisite as in Buishand and Brandsma (2001). Everything on this page is re-exported by `StochasticWeatherGenerators`.
+The class `KNNResampler`, which resamples observed days: the unconditional multisite nearest-neighbour resampling of Buishand and Brandsma (2001). Everything on this page is re-exported by `StochasticWeatherGenerators`.
 
 ```@docs
 StochasticWeatherGeneratorsNonParametrics
