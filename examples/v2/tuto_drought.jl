@@ -164,7 +164,7 @@ levels(10)
 levels(50)
 
 md"""
-The longest spells are at the two Mediterranean stations, Marignane and Bastia: more than 40 days once in ten years. At ten years no generator gives more than the observed level at any station, and the gap is largest at Lille, La Hague, Luxembourg and Embrun.
+The longest spells are at the two Mediterranean stations, Marignane and Bastia: more than 40 days once in ten years. At ten years only `KNNResampler` at Bourges gives more than the observed level (23 against 22 days), and the gap is largest at Lille, La Hague, Luxembourg and Embrun.
 
 The return level plot below shows the pooled 2000 years as a line. The band is the 90% range over the 100 members of their sorted twenty annual values: it is what a record of twenty years can look like according to the generator. The points are the observed years.
 """
@@ -269,14 +269,14 @@ DataFrame([(impact = name, between_generators = round(maximum(median.(x)) - mini
     between_members = round(mean(quantile(v, 0.95) - quantile(v, 0.05) for v in x); digits = 3)) for (name, (_, x)) in impacts])
 
 md"""
-- **Longest dry spells**: chance (the members) weighs more than the choice of the generator, about 4 days against 1 day on the 10-year level.
-- **Widespread deficits**: the choice of the generator weighs as much as chance, because of `Wilks1998`.
-- **Months of deficit**: the observed number is above the 90% range of each generator. Agreement between generators is therefore no proof that they are right.
+- **Longest dry spells**: chance (the members) weighs more than the choice of the generator, about 4 days against less than 1 day on the 10-year level.
+- **Widespread deficits**: the choice of the generator weighs more than chance, because of `Wilks1998`.
+- **Months of deficit**: the observed number is above the 90% range of `RegimeHMM` and `Wilks1998`, and inside that of `KNNResampler`.
 
 ## Limits
 
 - `KNNResampler` only copies observed days: it gives no daily amount beyond those of the training years. Its long spells are new combinations of observed days.
-- The state of `KNNResampler` is regional (mean and fraction of wet stations): the dry and wet spells of each station come out 5-15 % shorter than observed, even on the training years.
+- The feature vector of `KNNResampler` is regional (mean standardized rain and fraction of wet stations): the dry and wet spells of each station come out 1-15 % shorter than observed (9 % on average), even on the training years.
 - All three generators are stationary: fitted on 1956–1999, they simulate 2000–2019 with the climate of the training years.
 - The series are not homogenized: a change of instrument or of site is seen as a change of climate.
 - The spread of the members does not include the uncertainty of the estimated parameters.
