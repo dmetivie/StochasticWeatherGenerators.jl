@@ -60,6 +60,8 @@ changelogs of the libraries.
 
 ### Added
 
+- `read_stations(ECA(), ...)` also reads files lying directly in `path`, with or without a `STAID` column, and finds
+  the line of the column names when `header` is not given.
 - `read_stations(INRAE() | ECA(), ...)`, `pretrained(:france10_K4_d1_m1)` and `example_data(:france10_rr)`.
   `read_stations(MeteoFrance(), ...)` raises an error: that reader is not available.
 - Tutorials on the 2.0 API in `examples/v2/`.
