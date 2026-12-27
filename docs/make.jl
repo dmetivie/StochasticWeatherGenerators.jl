@@ -61,6 +61,7 @@ tutorials = [
     "Multisite rainfall (HMM + gaussian)" => joinpath("examples", "tuto_paper_HMMspatial.md"),
     "Multisite rainfall (spatial HMM + rain field)" => joinpath("examples", "tuto_paper_rain_field.md"),
     "Multivariate SWG: application to a crop model" => joinpath("examples", "tuto_add_station_variable.md"),
+    "Dry spells and rainfall deficits" => joinpath("examples", "tuto_drought.md"),
     "Several variables in space and time (MSTWeatherGen)" => joinpath("examples", "tuto_mstweathergen.md"),
 ]
 pages = [
