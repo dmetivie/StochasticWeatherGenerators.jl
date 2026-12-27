@@ -85,6 +85,7 @@ Customise it with the [blocks](models/rain.md): the occurrence memory, the amoun
 
 - [Get started](getstarted.md): what to load, the conventions and a first `Wilks1998` and `RegimeHMM` fit.
 - [Fitting: models and algorithms](fitting.md) and [Comparing models](comparing.md): the estimators of each part, and the likelihood terms and criteria of a fit.
+- [Validating a generator](validation.md): the statistics of simulations against those of held-out years.
 - [Tutorials](examples/tuto_paper.md): the paper on multisite rainfall, its spatial variant and the multivariable model with a crop model.
 - [Migration from version 1](migration.md): every function exported by versions 1.3.1 and 1.4.0 and what replaces it.
 - [API](api/umbrella.md): the packages, and [Design](design.md) for contributors.

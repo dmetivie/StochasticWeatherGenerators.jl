@@ -9,6 +9,8 @@ import StochasticWeatherGeneratorsRegimeHMM
 import StochasticWeatherGeneratorsSpaceTime
 import StochasticWeatherGeneratorsWilks
 import StochasticWeatherGeneratorsMSTWeatherGen
+import StochasticWeatherGeneratorsValidation
+import StochasticWeatherGeneratorsNonParametrics
 
 using Pkg
 import Downloads
@@ -66,6 +68,7 @@ pages = [
     "Get started" => "getstarted.md",
     "Fitting: models and algorithms" => "fitting.md",
     "Comparing models" => "comparing.md",
+    "Validating a generator" => "validation.md",
     "Models" => [
         "Rainfall and regimes" => joinpath("models", "rain.md"),
         "Temperature and other variables" => joinpath("models", "others.md"),
@@ -83,6 +86,8 @@ pages = [
         "Wilks" => joinpath("api", "wilks.md"),
         "SpaceTime" => joinpath("api", "spacetime.md"),
         "MSTWeatherGen" => joinpath("api", "mstweathergen.md"),
+        "Validation" => joinpath("api", "validation.md"),
+        "NonParametrics" => joinpath("api", "nonparametrics.md"),
     ],
     "Other SWG packages" => "other_pkg.md",
     "Design" => "design.md",
@@ -109,6 +114,8 @@ fmt = Documenter.HTML(
         StochasticWeatherGeneratorsSpaceTime,
         StochasticWeatherGeneratorsWilks,
         StochasticWeatherGeneratorsMSTWeatherGen,
+        StochasticWeatherGeneratorsValidation,
+        StochasticWeatherGeneratorsNonParametrics,
     ],
     checkdocs=:public,
     warnonly=false,

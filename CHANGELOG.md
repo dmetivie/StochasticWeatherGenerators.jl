@@ -65,6 +65,11 @@ changelogs of the libraries.
 - `read_stations(INRAE() | ECA(), ...)`, `pretrained(:france10_K4_d1_m1)` and `example_data(:france10_rr)`.
   `read_stations(MeteoFrance(), ...)` raises an error: that reader is not available.
 - Tutorials on the 2.0 API in `examples/v2/`.
+- [`StochasticWeatherGeneratorsValidation`](lib/StochasticWeatherGeneratorsValidation) 0.1, re-exported: statistics of
+  observed and simulated data (`wet_probability`, `mean_spell`, `region_share_pmf`, ...), `compare`, the scores `crps`,
+  `energy_score` and `variogram_score`, and `split_years`.
+- [`StochasticWeatherGeneratorsNonParametrics`](lib/StochasticWeatherGeneratorsNonParametrics) 0.1, re-exported:
+  `KNNResampler` and `KNNFit`, the multisite k-nearest-neighbour bootstrap.
 - The names of the spliced rain amounts and of the spatial emission of
   [`StochasticWeatherGeneratorsBlocks`](lib/StochasticWeatherGeneratorsBlocks) 1.1 are exported: `Spliced`, `Seasonal`,
   `SeasonalProbability`, `LogitLeastSquares`, `MaximumLikelihood`, `CurveTarget`, `EGPD` and `Spatial`, with `Uniform`

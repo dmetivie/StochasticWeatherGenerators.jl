@@ -54,6 +54,13 @@ const EXPECTED_EXPORTS = Set([
     :BaumWelch, :SpatialEM, :Viterbi, :OccurrenceFit, :MixtureEM, :AR1Fit, :Independent, :Shrink, :TailGuard,
     # classes
     :RegimeHMM, :Wilks1998,
+    # nonparametric classes
+    :KNNResampler, :KNNFit,
+    # validation
+    :wet_probability, :mean_wet_amount, :monthly_total_quantile, :monthly_total_std, :monthly_mean, :monthly_std,
+    :mean_spell, :spell_distribution, :station_quantile, :pair_probability, :amount_correlation,
+    :correlation_by_distance, :region_share_pmf, :region_share_autocor, :compare, :crps, :energy_score,
+    :variogram_score, :split_years,
     # data
     :read_stations, :INRAE, :ECA, :MeteoFrance, :pretrained, :example_data,
     # Distributions

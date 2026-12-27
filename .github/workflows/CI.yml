@@ -31,6 +31,8 @@ jobs:
           - lib/StochasticWeatherGeneratorsSpaceTime
           - lib/StochasticWeatherGeneratorsMSTWeatherGen
           - lib/StochasticWeatherGeneratorsWilks
+          - lib/StochasticWeatherGeneratorsValidation
+          - lib/StochasticWeatherGeneratorsNonParametrics
     steps:
       - uses: actions/checkout@v7
       - id: present

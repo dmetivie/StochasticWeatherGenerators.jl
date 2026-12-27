@@ -30,7 +30,10 @@ The numerics are `:exact`, `:mc` (the quasi-Monte Carlo estimate of a spatial HM
 
 `loglikelihood(g; by)`, `dof(g; by)`, `bic(g; by)`, `aic(g; by)` and `aicc(g; by)` take `by = :total`, `by =
 :components` (a NamedTuple by term) or the name of a term. A total adds terms of one objective only, so a fit with
-learned regimes asks for `by = :components` or a name. A criterion is refused for a composite term and for a
+learned regimes asks for `by = :components` or a name. These likelihoods are not comparable across classes of models, and some classes have none. To compare them,
+[compare statistics of their simulations](validation.md) with those of the data.
+
+A criterion is refused for a composite term and for a
 penalized fit (an `additional_loss`, a `Shrink` or a pooling).
 
 `icl(g) = log p(Y, ẑ) - k log(n) / 2` is the integrated completed likelihood of the regimes, with `ẑ` the decoded
