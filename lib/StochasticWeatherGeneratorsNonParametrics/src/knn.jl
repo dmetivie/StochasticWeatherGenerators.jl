@@ -8,8 +8,8 @@ Generator that resamples observed days, each one the successor of a nearest neig
 The method is the lag-1 k-nearest-neighbour bootstrap of Rajagopalan and Lall (1999), multisite as in Buishand and
 Brandsma (2001): all stations and variables of a day are copied together.
 
-- The state of a day is, for each variable, the mean over stations, standardized by its calendar-day mean and standard
-  deviation, both pooled over ±`window` days.
+- The state of a day is, for each variable, the mean over stations and, for rain (`RR`, `PRCP`, `RO`), the fraction
+  of wet stations, each standardized by its calendar-day mean and standard deviation, pooled over ±`window` days.
 - The candidates of a calendar day are the training days within ±`window` days of it, cyclically over the year, whose
   day and next day are complete.
 - Neighbour `j` of `k` is drawn with probability proportional to `1/j`, ties in distance being broken at random.
@@ -47,15 +47,16 @@ SWGC.capabilities(::Type{KNNResampler}) = (handles_missing = true,)
 SWGC.requested_variables(gen::KNNResampler) = gen.variables
 
 """
-    KNNModel(values, days, window, k)
+    KNNModel(values, days, window, k, wet)
 
 Fitted parameters of a [`KNNResampler`](@ref).
 
 - `values`: D×N×V training values, `NaN` where missing.
 - `days`: the calendar day of each training day.
-- `means`: V×N means over stations.
-- `μ`, `σ`: V×366 mean and standard deviation of `means` by calendar day.
-- `states`: V×N standardized `means`.
+- `wet`: the variables whose fraction of wet stations is a feature.
+- `features`: F×N means over stations, followed for each variable of `wet` by its fraction of wet stations.
+- `μ`, `σ`: F×366 mean and standard deviation of `features` by calendar day.
+- `states`: F×N standardized `features`.
 - `candidates`: the training days that can be drawn from each calendar day.
 - `ks`: the number of neighbours of each calendar day.
 """
@@ -64,7 +65,8 @@ struct KNNModel{T<:KDTree}
     days::Vector{Int}
     window::Int
     k::Union{Int,Nothing}
-    means::Matrix{Float64}
+    wet::Vector{Bool}
+    features::Matrix{Float64}
     μ::Matrix{Float64}
     σ::Matrix{Float64}
     states::Matrix{Float64}
@@ -74,6 +76,8 @@ struct KNNModel{T<:KDTree}
 end
 
 _circdist(a, b, T) = (d = abs(a - b); min(d, T - d))
+
+const _RAIN = (:RR, :PRCP, :RO)
 
 # mean over the non-missing (non-NaN) values, NaN without any
 function _nanmean(x)
@@ -86,10 +90,28 @@ function _nanmean(x)
     return n == 0 ? NaN : s / n
 end
 
-function KNNModel(values::Array{Float64,3}, days::Vector{Int}, window::Int, k::Union{Int,Nothing})
+# fraction of positive values among the non-missing (non-NaN) ones, NaN without any
+function _wetfraction(x)
+    w, n = 0, 0
+    for v in x
+        isnan(v) && continue
+        w += v > 0
+        n += 1
+    end
+    return n == 0 ? NaN : w / n
+end
+
+# features of the day values `x` (D×V): the means over stations, then the fractions of wet stations of `wet`
+_features(x, wet) = vcat([_nanmean(view(x, :, v)) for v in axes(x, 2)],
+                         [_wetfraction(view(x, :, v)) for v in axes(x, 2) if wet[v]])
+
+function KNNModel(values::Array{Float64,3}, days::Vector{Int}, window::Int, k::Union{Int,Nothing},
+                  wet::AbstractVector{Bool})
     _, N, V = size(values)
+    length(wet) == V || throw(DimensionMismatch("`wet` has $(length(wet)) entries for $V variables"))
     T = 366
-    means = Float64[_nanmean(view(values, :, n, v)) for v in 1:V, n in 1:N]
+    means = reduce(hcat, [_features(view(values, :, n, :), wet) for n in 1:N])
+    V = size(means, 1)
     pools = [findall(d -> _circdist(d, t, T) <= window, days) for t in 1:T]
     μ, σ = zeros(V, T), ones(V, T)
     for v in 1:V
@@ -113,13 +135,15 @@ function KNNModel(values::Array{Float64,3}, days::Vector{Int}, window::Int, k::U
              for c in candidates]
     built = [isempty(c) ? nothing : KDTree(states[:, c]) for c in candidates]
     Tree = typeof(something(built...))
-    return KNNModel{Tree}(values, days, window, k, means, μ, σ, states, candidates, ks,
+    return KNNModel{Tree}(values, days, window, k, collect(Bool, wet), means, μ, σ, states, candidates, ks,
         convert(Vector{Union{Nothing,Tree}}, built))
 end
 
 # everything else is derived again on loading
-SWGC.to_plain(m::KNNModel) = SWGC.to_plain(m, (values = m.values, days = m.days, window = m.window, k = m.k))
-SWGC.from_plain(::Type{KNNModel}, f::NamedTuple, ::VersionNumber) = KNNModel(f.values, f.days, f.window, f.k)
+SWGC.to_plain(m::KNNModel) = SWGC.to_plain(m, (values = m.values, days = m.days, window = m.window, k = m.k,
+                                                wet = m.wet))
+SWGC.from_plain(::Type{KNNModel}, f::NamedTuple, ::VersionNumber) =
+    KNNModel(f.values, f.days, f.window, f.k, Bool.(f.wet))
 
 function SWGC.fit_generator(gen::KNNResampler, data, ::KNNFit; kw...)
     vars = variables(data)
@@ -129,20 +153,20 @@ function SWGC.fit_generator(gen::KNNResampler, data, ::KNNFit; kw...)
         values[:, :, v] .= coalesce.(data[var], NaN)
     end
     days = Int[SWGC.period_index(cal, d) for d in dates(data)]
-    return FittedGenerator(gen, KNNModel(values, days, gen.window, gen.k), SWGC.FitInfo(data))
+    wet = Bool[var in _RAIN for var in vars]
+    return FittedGenerator(gen, KNNModel(values, days, gen.window, gen.k, wet), SWGC.FitInfo(data))
 end
 
-# the means over stations of the last day of `past`
-function _past_means(past, vars)
-    x = Vector{Float64}(undef, length(vars))
+# the features of the last day of `past`
+function _past_features(past, vars, wet)
+    x = Matrix{Float64}(undef, length(stations(past)), length(vars))
     for (v, var) in enumerate(vars)
         var in variables(past) || throw(ArgumentError("`past` has no variable $var"))
-        obs = collect(skipmissing(view(past[var], :, size(past[var], 2))))
-        isempty(obs) && throw(ArgumentError(
+        x[:, v] .= coalesce.(view(past[var], :, size(past[var], 2)), NaN)
+        all(isnan, view(x, :, v)) && throw(ArgumentError(
             "$var is missing at every station on the last day of `past` ($(last(dates(past))))"))
-        x[v] = mean(obs)
     end
-    return x
+    return _features(x, wet)
 end
 
 function _candidates(m::KNNModel, t)
@@ -184,10 +208,10 @@ function SWGC.simulate_member!(rng, buf, g::FittedGenerator{KNNResampler}, ctx)
     outs = [buf[v] for v in vars]
     days = SWGC.period_indices(ctx)
     past = SWGC.past(ctx)
-    x = zeros(length(vars))    # means over stations of the current day
-    t = 0                      # its calendar day
+    x = zeros(size(m.features, 1))    # features of the current day
+    t = 0                             # its calendar day
     if past !== nothing
-        x .= _past_means(past, vars)
+        x .= _past_features(past, vars, m.wet)
         t = SWGC.period_index(SWGC.calendar(ctx), last(dates(past)))
     end
     z = similar(x)
@@ -201,7 +225,7 @@ function SWGC.simulate_member!(rng, buf, g::FittedGenerator{KNNResampler}, ctx)
         for (v, out) in enumerate(outs)
             out[:, l] .= view(m.values, :, n, v)
         end
-        x .= view(m.means, :, n)
+        x .= view(m.features, :, n)
         t = days[l]
     end
     return nothing

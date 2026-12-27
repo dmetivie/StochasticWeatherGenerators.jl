@@ -111,7 +111,8 @@ end
     n = check_successors(sims, data, 7)
     for l in 2:length(n)
         t = pidx(dates(sims)[l-1])
-        x = vec(mean(hcat(sims[:RR][:, l-1, 1], sims[:TX][:, l-1, 1]); dims = 1))
+        rr, tx = sims[:RR][:, l-1, 1], sims[:TX][:, l-1, 1]
+        x = [mean(rr), mean(tx), mean(rr .> 0)]    # the means, then the fraction of wet stations of RR
         z = (x .- m.μ[:, t]) ./ m.σ[:, t]
         dist(c) = sum(abs2, z .- m.states[:, c])
         @test dist(n[l] - 1) <= minimum(dist, m.candidates[t]) + 1e-8

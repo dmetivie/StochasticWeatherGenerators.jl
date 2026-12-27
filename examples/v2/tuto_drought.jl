@@ -276,6 +276,7 @@ md"""
 ## Limits
 
 - `KNNResampler` only copies observed days: it gives no daily amount beyond those of the training years. Its long spells are new combinations of observed days.
+- The state of `KNNResampler` is regional (mean and fraction of wet stations): the dry and wet spells of each station come out 5-15 % shorter than observed, even on the training years.
 - All three generators are stationary: fitted on 1956–1999, they simulate 2000–2019 with the climate of the training years.
 - The series are not homogenized: a change of instrument or of site is seen as a change of climate.
 - The spread of the members does not include the uncertainty of the estimated parameters.
