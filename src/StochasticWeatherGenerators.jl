@@ -4,7 +4,8 @@
 Stochastic weather generators: weather data, regime models, rain and temperature blocks, simulation and read-outs.
 
 This package re-exports the interface of `StochasticWeatherGeneratorsCore`, the blocks of
-`StochasticWeatherGeneratorsBlocks`, the `RegimeHMM` and `Wilks1998` classes, readers of station data and pretrained regime models.
+`StochasticWeatherGeneratorsBlocks`, the `RegimeHMM`, `Wilks1998` and `KNNResampler` classes, the statistics and scores of
+`StochasticWeatherGeneratorsValidation`, readers of station data and pretrained regime models.
 """
 module StochasticWeatherGenerators
 
@@ -32,6 +33,11 @@ using StochasticWeatherGeneratorsBlocks: Regimes, NoRegimes, Rain, Occurrence, M
     CurveTarget, EGPD, Spatial, NearestSites, BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit, Independent, Shrink, TailGuard
 using StochasticWeatherGeneratorsRegimeHMM: RegimeHMM
 using StochasticWeatherGeneratorsWilks: Wilks1998
+using StochasticWeatherGeneratorsValidation: wet_probability, mean_wet_amount, monthly_total_quantile,
+    monthly_total_std, monthly_mean, monthly_std, mean_spell, spell_distribution, station_quantile, pair_probability,
+    amount_correlation, correlation_by_distance, region_share_pmf, region_share_autocor, compare, crps, energy_score,
+    variogram_score, split_years
+using StochasticWeatherGeneratorsNonParametrics: KNNResampler, KNNFit
 using Distributions: Normal, Gamma, Exponential, Weibull, LogNormal, Uniform
 
 # the `additional_loss` helpers of SmoothPeriodicStatsModels, and the direct fit of the loglikelihood
@@ -66,6 +72,13 @@ export BaumWelch, SpatialEM, Viterbi, OccurrenceFit, MixtureEM, AR1Fit, Independ
 
 # ## Classes
 export RegimeHMM, Wilks1998
+export KNNResampler, KNNFit
+
+# ## Validation
+export wet_probability, mean_wet_amount, monthly_total_quantile, monthly_total_std, monthly_mean, monthly_std
+export mean_spell, spell_distribution, station_quantile
+export pair_probability, amount_correlation, correlation_by_distance, region_share_pmf, region_share_autocor
+export compare, crps, energy_score, variogram_score, split_years
 
 # ## Data
 export read_stations, INRAE, ECA, MeteoFrance, pretrained, example_data

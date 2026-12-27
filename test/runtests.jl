@@ -54,6 +54,13 @@ const EXPECTED_EXPORTS = Set([
     :BaumWelch, :SpatialEM, :Viterbi, :OccurrenceFit, :MixtureEM, :AR1Fit, :Independent, :Shrink, :TailGuard,
     # classes
     :RegimeHMM, :Wilks1998,
+    # nonparametric classes
+    :KNNResampler, :KNNFit,
+    # validation
+    :wet_probability, :mean_wet_amount, :monthly_total_quantile, :monthly_total_std, :monthly_mean, :monthly_std,
+    :mean_spell, :spell_distribution, :station_quantile, :pair_probability, :amount_correlation,
+    :correlation_by_distance, :region_share_pmf, :region_share_autocor, :compare, :crps, :energy_score,
+    :variogram_score, :split_years,
     # data
     :read_stations, :INRAE, :ECA, :MeteoFrance, :pretrained, :example_data,
     # Distributions
@@ -218,6 +225,65 @@ const PUBLIC_UTILITIES = [:StationSource, :collect_data_ECA, :collect_data_ECA!,
             @test_throws ArgumentError read_stations(ECA(), ids, WEATHER; kw...)
         end
         @test occursin("header", message(() -> quietly(() -> read_stations(ECA(), [32], WEATHER; header = 18, skipto = 19))))
+    end
+
+    @testset "read_stations(ECA()): flat folder and detected header" begin
+        mktempdir() do dir
+            days = Date(2000, 1, 1):Day(1):Date(2000, 1, 5)
+            # no STAID column, the column names after a preamble of any length
+            function write_flat(id, npreamble; columns = " SOUID,    DATE,   RR, Q_RR")
+                open(joinpath(dir, "RR_STAID$(lpad(id, 6, '0')).txt"), "w") do io
+                    println(io, "01-06 SOUID: Source identifier")
+                    foreach(i -> println(io, isodd(i) ? "" : "free text, with commas (STAID: $id)"), 1:npreamble)
+                    println(io, columns)
+                    for (i, d) in enumerate(days)
+                        println(io, "104894,$(Dates.format(d, "yyyymmdd")),$(lpad(i == 2 ? -9999 : 10i, 5)),$(lpad(i == 2 ? 9 : i == 3 ? 1 : 0, 5))")
+                    end
+                end
+            end
+            write_flat(31, 3)
+            write_flat(32, 40)
+            stations = joinpath(dir, "stations.txt")
+            write(stations, """
+                Station list
+
+                01-05 STAID  : Station identifier
+
+                STAID,STANAME                                 ,CN,      LAT,       LON,HGHT
+
+                   31,MARSEILLE                               ,FR,+43:18:18,+005:23:48,  75
+                   32,BORDEAUX                                ,FR,+44:49:50,-000:41:29,  47
+                """)
+
+            df = quietly(() -> read_stations(ECA(), [31, 32], dir; stations_file = stations))
+            @test names(df) == ["DATE", "STAID", "RR", "LAT", "LON"]
+            @test df.STAID == repeat([31, 32]; inner = 5)
+            @test df.DATE == repeat(days; outer = 2)
+            @test isequal(df.RR[1:5], [1.0, missing, 3.0, 4.0, 5.0]) # only Q = 9 is missing
+            @test df.LON[end] ≈ -(41 / 60 + 29 / 3600)
+            @test df.LAT[1] ≈ 43 + 18 / 60 + 18 / 3600
+
+            # the lines given by hand: 1 + 3 lines of preamble, the column names on line 5
+            @test isequal(quietly(() -> read_stations(ECA(), [31], dir; header = 5, skipto = 6)), df[1:5, 1:3])
+            @test nrow(quietly(() -> read_stations(ECA(), [31], dir; skipto = 7))) == 4
+            @test isequal(quietly(() -> read_stations(ECA(), [31], dir; header = 5)), df[1:5, 1:3])
+
+            msg = message(() -> read_stations(ECA(), [33], dir))
+            @test occursin("not found", msg) && occursin(joinpath(dir, "ECA_blend_rr", "RR_STAID000033.txt"), msg) &&
+                  occursin(joinpath(dir, "RR_STAID000033.txt"), msg)
+            write_flat(34, 2; columns = "no column names")
+            @test occursin("no line of column names", message(() -> read_stations(ECA(), [34], dir)))
+            write(stations, "nothing here\n")
+            @test occursin("no line of column names", message(() -> read_stations(ECA(), [31], dir; stations_file = stations)))
+
+            # the subfolder of the variable comes first
+            mkdir(joinpath(dir, "ECA_blend_rr"))
+            @test occursin("not found", message(() -> read_stations(ECA(), [31], dir)))
+        end
+
+        # the maximum temperatures shipped flat in `weather_files`
+        tx = quietly(() -> read_stations(ECA(), [31], WEATHER; var = "TX", dates = (Date(1897), Date(1897, 1, 3))))
+        @test tx.STAID == [31, 31, 31] && tx.TX ≈ [11.6, 12.3, 13.0]
     end
 
     @testset "read_stations(MeteoFrance())" begin

@@ -9,6 +9,8 @@ import StochasticWeatherGeneratorsRegimeHMM
 import StochasticWeatherGeneratorsSpaceTime
 import StochasticWeatherGeneratorsWilks
 import StochasticWeatherGeneratorsMSTWeatherGen
+import StochasticWeatherGeneratorsValidation
+import StochasticWeatherGeneratorsNonParametrics
 
 using Pkg
 import Downloads
@@ -59,6 +61,7 @@ tutorials = [
     "Multisite rainfall (HMM + gaussian)" => joinpath("examples", "tuto_paper_HMMspatial.md"),
     "Multisite rainfall (spatial HMM + rain field)" => joinpath("examples", "tuto_paper_rain_field.md"),
     "Multivariate SWG: application to a crop model" => joinpath("examples", "tuto_add_station_variable.md"),
+    "Dry spells and rainfall deficits" => joinpath("examples", "tuto_drought.md"),
     "Several variables in space and time (MSTWeatherGen)" => joinpath("examples", "tuto_mstweathergen.md"),
 ]
 pages = [
@@ -66,6 +69,8 @@ pages = [
     "Get started" => "getstarted.md",
     "Fitting: models and algorithms" => "fitting.md",
     "Comparing models" => "comparing.md",
+    "Validating a generator" => "validation.md",
+    "Benchmarks" => "benchmarks.md",
     "Models" => [
         "Rainfall and regimes" => joinpath("models", "rain.md"),
         "Temperature and other variables" => joinpath("models", "others.md"),
@@ -83,6 +88,8 @@ pages = [
         "Wilks" => joinpath("api", "wilks.md"),
         "SpaceTime" => joinpath("api", "spacetime.md"),
         "MSTWeatherGen" => joinpath("api", "mstweathergen.md"),
+        "Validation" => joinpath("api", "validation.md"),
+        "NonParametrics" => joinpath("api", "nonparametrics.md"),
     ],
     "Other SWG packages" => "other_pkg.md",
     "Design" => "design.md",
@@ -109,6 +116,8 @@ fmt = Documenter.HTML(
         StochasticWeatherGeneratorsSpaceTime,
         StochasticWeatherGeneratorsWilks,
         StochasticWeatherGeneratorsMSTWeatherGen,
+        StochasticWeatherGeneratorsValidation,
+        StochasticWeatherGeneratorsNonParametrics,
     ],
     checkdocs=:public,
     warnonly=false,

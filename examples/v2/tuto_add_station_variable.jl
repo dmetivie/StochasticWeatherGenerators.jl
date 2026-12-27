@@ -39,10 +39,15 @@ md"""
 """
 
 md"""
-## Set up
+## Question
+
+How does the annual maize yield at four French stations vary with the weather, and how sure are we about its distribution?
+The chain is a weather generator, checked against the observations, followed by a crop model.
 """
 
 md"""
+## Data
+
 ### Package and functions
 """
 
@@ -63,7 +68,7 @@ The fits need an optimization solver. The package loads and configures the defau
 using StochasticWeatherGenerators
 
 md"""
-## Data extraction and settings
+### Data extraction and settings
 
 To get the interesting weather variables, we use weather station provided by a the French research institute for agronomy and environment (INRAE).
 This data is available through the INRAE CLIMATIK platform[^climatik] ([https://agroclim.inrae.fr/climatik/](https://agroclim.inrae.fr/climatik/), in French) managed by the AgroClim laboratory of Avignon, France.
@@ -142,13 +147,15 @@ set_theme!(theme_latexfonts(); fontsize=16, palette=(color=plots_colors,))
 FR_map = map_with_stations(last.(station_gps), first.(station_gps), mean_summer_TX; station_name=station_ndep, show_value=true, colorbar_show=true, precision_scale=50, colorbar_label="°C")
 
 md"""
-## Fitting the multivariate multisite model
+## Generators
+
+### Fitting the multivariate multisite model
 
 We now fit the observed weather variables to seasonal models with respect to the hidden variables i.e. the models we fit depend continuously on the day of the year $t\in [1,366]$ and on the provided hidden state $Z \in [1,K]$.
 """
 
 md"""
-### One line to fit everything
+#### One line to fit everything
 
 The pretrained regimes cover 1956 to 2019, the stations stop in 2022, and Saint-Martin-de-Hinx only starts on 1993-01-17.
 The generator is fitted on the days common to all stations and to the regimes, 1993-01-17 to 2019-12-31 (the info line of the fit and the printout below give the window), so the data need no trimming by hand: the days outside the window are not used.
@@ -170,7 +177,7 @@ Printing the fitted generator shows the model that was resolved from the data, a
 swg
 
 md"""
-### Customise the model
+#### Customise the model
 
 The printout above is the entry point to customise the model.
 Each variable has a block: `Rain` (occurrence, amounts and the dependence between stations, a Gaussian copula), `Temperature` (a seasonal AR(1)), `Difference` (a variable defined as a parent minus a positive Gamma difference) and `Variable(Normal; clip = 0.0)` for positive variables such as `QQ` and `ETPP`.
@@ -209,9 +216,9 @@ The degree 1 model is kept (the other blocks do not depend on this choice, as th
 """
 
 md"""
-### Read the fitted parameters
+#### Read the fitted parameters
 
-#### Rain occurrences
+##### Rain occurrences
 The hidden states form a Markov chain with transition matrices `Qₜ` that depend smoothly on the day of the year (`transitions` returns an array `K × K × T`, kept from the pretrained regimes).
 The rain occurrences of the INRAE stations are fitted with respect to the given hidden states sequence: `curve(swg, :RR, :p; station, regime)` is the probability of rain given the regime (here the previous day was dry, `h = 1`).
 """
@@ -221,7 +228,7 @@ transitions(swg)[:, :, 1]
 curve(swg, :RR, :p; station=49215002, regime=1)[[1, 183]]
 
 md"""
-#### Rainfall amounts
+##### Rainfall amounts
 
 Here for simplicity we select the double exponential model for the Rainfall amount.
 The weights `:α` and the scales `:θ` of the two components are seasonal functions as well (`curve(swg, :RR, :α; component = 1, ...)`).
@@ -231,7 +238,7 @@ The Gaussian copula correlation matrices between stations are estimated for each
 correlation(swg, :RR; regime=1)
 
 md"""
-#### Temperature
+##### Temperature
 
 We first fit the daily maximal temperature (we could have started with minimal temperatures).
 We use the same principle as for `RR` i.e. first fit each univariate distribution and then the copula.
@@ -243,7 +250,7 @@ We use the same principle as for `RR` i.e. first fit each univariate distributio
 #!nb #     However this produces `TN` independently of `TX` (and we can have `TN>TX`).
 
 md"""
-#### Minimal Temperature
+##### Minimal Temperature
 To prevent `TN > TX` we fit the positive difference `ΔT = TX-TN` with a Gamma distribution, whose shape `:α` and scale `:θ` are seasonal.
 We then simulate the `TN` conditionally to the `TX`: the Gamma variable is coupled to the noise of the `TX` by a seasonal correlation `:ρ`.
 This is the `Difference` block that the default model gives to `TN`.
@@ -261,24 +268,22 @@ plt_TX_mean = let
 end
 
 md"""
-### Solar Irradiance (QQ) and Evapotranspiration Penman (ETPP)
+##### Solar Irradiance (QQ) and Evapotranspiration Penman (ETPP)
 
 `QQ` and `ETPP` must be positive: the model is a seasonal AR(1) with `clip = 0.0`, which truncates at simulation time the negative instances (the autoregression itself is not truncated).
 """
 
 md"""
-## Simulation
-"""
+### Simulation
 
-md"""
-### Initial conditions
+#### Initial conditions
 
 `past` holds the observations of the days before the first simulated day: they set the start (the rain and the temperatures of the previous day), and the hidden state of the first day is drawn from its law on that day.
 The simulation starts in 1986, before Saint-Martin-de-Hinx has data. It starts instead from an observed 31 December of the four stations, that of 1999, dated the day before the first simulated day.
 """
 
 md"""
-### Generation
+#### Generation
 
 `simulate(swg, 1986:2035; nsim, seed, past)` simulates the years 1986 to 2035.
 The result is one member after the other independent of the number of members and of the number of threads (`julia -t 4`), thanks to the `seed`.
@@ -295,7 +300,7 @@ past.DATE .= Date(year_start - 1, 12, 31)    # dated the day before the first si
 @time "Total simulation $NSIMU of $NYEAR years" sims = simulate(swg, year_start:(year_start+NYEAR-1); nsim=NSIMU, seed=50000, past=past)
 
 md"""
-### Results
+#### Results
 
 `sims[:RR]` is the array of the simulated rainfall, of size `D × N × NSIMU` (stations, days, members). `sims[:regime]` are the hidden states, and `DataFrame(sims)` or `Tables.partitions(sims)` give the tables with the columns `[:member, :DATE, :STAID, :RR, :TN, :TX, :QQ, :ETPP, :regime]`.
 We also cast everything into a `Dict` for convenience, and the observations into one `DataFrame` per station.
@@ -310,10 +315,37 @@ N = length(date_range)
 data_stations = [DataFrame(df) for df in groupby(obs, :STAID)]; # all the observed days, also those outside the window of the fit
 
 md"""
-## Plots
+## Validation
+
+### Scores
+
+The observations of the years 1994 to 2019, all inside the window of the fit, are compared with 100 members of the same years: this is an in-sample check.
+`compare` computes a statistic on the observations and on each member. Its `coverage` is the share of components (stations and months, or pairs of stations) whose observed value lies inside the 95% envelope of the members. The `reference` columns are the scores obtained when a member replaces the observation, that is, what a perfect generator would reach.
 """
 
+valid = WeatherData(obs[Date(1994).<=obs.DATE.<=Date(2019, 12, 31), :])
+sims_valid = simulate(swg, 1994:2019; nsim=100, seed=1);
+
+statistics = [
+    "wet day probability" => wet_probability,
+    "monthly mean of TX" => d -> monthly_mean(d; var=:TX),
+    "monthly mean of TN" => d -> monthly_mean(d; var=:TN),
+    "monthly standard deviation of TX" => d -> monthly_std(d; var=:TX),
+    "monthly standard deviation of TN" => d -> monthly_std(d; var=:TN),
+    "RR correlation between stations" => amount_correlation,
+]
+
+interval(x) = string(round(x.median; sigdigits=2), " [", round(x.lower; sigdigits=2), ", ", round(x.upper; sigdigits=2), "]")
+
+scores = DataFrame(map(statistics) do (name, f)
+    r = compare(f, valid, sims_valid)
+    (statistic=name, n=r.score.n, coverage=round(r.score.coverage; digits=2), reference_coverage=interval(r.reference.coverage),
+        rmse=round(r.score.rmse; sigdigits=2), reference_rmse=interval(r.reference.rmse))
+end)
+
 md"""
+No statistic reaches the reference. Wet days and `TX` are the closest. The minimal temperature `TN` is poorly reproduced: its standard deviation is covered in no station and month, its simulated distribution is too wide, with cold days never observed, and it is too weakly correlated between stations (figures below). Keep this in mind for any use that depends on cold nights.
+
 ### Settings for plotting
 
 The plot theme was set with the map of stations above. Below are the legends shared by several figures.
@@ -336,22 +368,22 @@ In this section, we show different correlations between variables and stations.
 
 md"""
 #### Multisite Correlation for each variables
+
+The correlation of each pair of stations over 1994–2019: the point is the median of the members, the bar their 95% envelope.
 """
 
-@time begin
-    station_pairs = [(station_1, station_2) for station_1 in 1:(D-1) for station_2 in (station_1+1):D]
+begin
     plt_cor_multisites = Figure()
     for (i, vari) in enumerate(vars)
         row, col = fldmod1(i, 3)
         ax = Axis(plt_cor_multisites[row, col], title=string(vari), xlabel="Observation", ylabel=(col == 1 ? "Simulation" : ""),
-            limits=(-1, 1, -1, 1), aspect=DataAspect(), width=230, height=230)
+            limits=(-0.1, 1, -0.1, 1), aspect=DataAspect(), width=230, height=230)
         ablines!(ax, 0, 1, color=:black, linewidth=2)
-        X = dicts_simu[vari]
-        for (p, (station_1, station_2)) in enumerate(station_pairs)
-            df1 = dropmissing(innerjoin(data_stations[station_1], data_stations[station_2], on=:DATE, makeunique=true))
-            @views mean_cor = mean(cor(X[station_1, :, r], X[station_2, :, r]) for r in 1:NSIMU)
-            scatter!(ax, Point2f(cor(df1[:, vari], df1[:, Symbol(string(vari, "_1"))]), mean_cor), color=Cycled(p), markersize=12,
-                label="$(station_dep[station_1]) vs $(station_dep[station_2])")
+        t = DataFrame(compare(d -> amount_correlation(d; var=vari), valid, sims_valid).table)
+        for (p, r) in enumerate(eachrow(t))
+            dep = station_dep[[findfirst(==(r.station1), stations(valid)), findfirst(==(r.station2), stations(valid))]]
+            rangebars!(ax, [r.observed], [r.lower], [r.upper], color=plots_colors[p])
+            scatter!(ax, r.observed, r.median, color=plots_colors[p], markersize=12, label="$(dep[1]) vs $(dep[2])")
         end
     end
     Legend(plt_cor_multisites[2, 3], content(plt_cor_multisites[1, 1]), framevisible=false)
@@ -532,7 +564,9 @@ md"""
 plts_month[:ETPP]
 
 md"""
-## Stochastic Weather Generator + Crop model STICS
+## Impact
+
+### Stochastic Weather Generator + Crop model STICS
 
 In this section, we demonstrate how stochastic weather simulations can serve as inputs for a crop model to study the climate sensitivity of a crop model.
 This is a proof of concept showing how SWG can be useful when combined with other models.
@@ -553,7 +587,7 @@ The download files will have
 """
 
 md"""
-### Description
+#### Description
 
 For this tutorial, we use the default STICS parameters for maize with the following modifications: no irrigation (to highlight the effect of hydric stress), `pgrainmaxi = 0.35`, and `nbgrmin = 0`, `nbgrmax = 4500` (minimum and maximum number of fruits per m$^2$).
 
@@ -561,7 +595,7 @@ Typically, the final yield ranges between 0 and 15 t/ha and is highly dependent 
 """
 
 md"""
-### Running STICS
+#### Running STICS
 
 In the file `file_stics`, we implemented functions to streamline calls to the STICS executable (either `.exe` or `.sh`), which can be obtained from the STICS downloads. For each simulation, the script updates the STICS weather files based on the input data frames. It extracts the final yield (along with some other quantities not used here). If STICS encounters an error, the YIELD value is set to `missing`.
 
@@ -701,7 +735,7 @@ For the selected station and the legacy ensemble, the **most critical period** i
 """
 
 md"""
-## [Yield vs the Weather Time series](@id YieldvsWeather)
+### [Yield vs the Weather Time series](@id YieldvsWeather)
 
 This section shows how the yield is related to the weather time series at a given station.
 Bellow is the code to generate the GIF at the beginning of this tutorial, which shows member 153 of the **legacy** ensemble.
@@ -736,6 +770,31 @@ end
 ```
 """
 
+
+md"""
+## Spread
+
+The members differ by chance alone. For the yields of the legacy ensemble, each member of 50 years gives a mean yield and a 10% quantile, the yield of a bad year. The table gives their median and 90% range over the 300 members.
+"""
+
+yield_spread = DataFrame(map(1:D) do j
+    members_yield = [collect(skipmissing(y)) for y in res_YIELDs[:, j]]
+    m, q = mean.(members_yield), quantile.(members_yield, 0.1)
+    (station=station_ndep[j], mean_yield=round(median(m); digits=2),
+        mean_range=string(round.(quantile(m, [0.05, 0.95]); digits=2)),
+        q10_yield=round(median(q); digits=2), q10_range=string(round.(quantile(q, [0.05, 0.95]); digits=2)))
+end)
+
+md"""
+## Limits
+
+- The generator is checked on the years it is fitted on, and on monthly statistics and pairs of stations: this says nothing about years it has not seen, nor about extremes.
+- The minimal temperature is too variable (see the scores).
+- The simulated years 1986 to 2035 have the climate of the fitted period, without trend.
+- The spread of the members does not include the uncertainty of the generator parameters, nor that of STICS.
+- The yields come from the legacy ensemble, not from the weather simulated above.
+- Some simulated rain amounts at Mons-en-Chaussée are unrealistically large (see the daily distributions).
+"""
 
 md"""
 ## Reproducibility

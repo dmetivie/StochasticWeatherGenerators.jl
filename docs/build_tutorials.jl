@@ -79,7 +79,7 @@ withenv("GIT_INDEX_FILE" => tempname()) do
                   ["tutorial-figures", "origin/tutorial-figures"])
     isempty(base) || run(`git -C $root read-tree $(first(base))`)
     for n in names
-        run(`git -C $root rm --cached --quiet --ignore-unmatch -- "docs/src/examples/$n-*.png"`)
+        run(`git -C $root rm --cached --force --quiet --ignore-unmatch -- "docs/src/examples/$n-*.png"`)
     end
     new = ["docs/src/examples/$f" for n in names for f in readdir(OUT) if startswith(f, "$n-") && endswith(f, ".png")]
     isempty(new) || run(`git -C $root add --force -- $new`)

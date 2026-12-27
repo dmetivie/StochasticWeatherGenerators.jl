@@ -28,15 +28,17 @@ Pkg.add("StochasticWeatherGenerators")
 
 ## The packages
 
-The package is split in four packages and an umbrella that re-exports them, so that a package that adds a model needs only the part it builds on. Two more packages, `StochasticWeatherGeneratorsSpaceTime` and `StochasticWeatherGeneratorsMSTWeatherGen`, are separate because their dependencies are heavier.
+The package is split in six packages and an umbrella that re-exports them, so that a package that adds a model needs only the part it builds on. Two more packages, `StochasticWeatherGeneratorsSpaceTime` and `StochasticWeatherGeneratorsMSTWeatherGen`, are separate because their dependencies are heavier.
 
 | Package | Content |
 |---|---|
-| `StochasticWeatherGenerators` | the umbrella: `using` it gives the four packages below, plus the readers of station data (`read_stations`), `pretrained`, `example_data` and the plots |
+| `StochasticWeatherGenerators` | the umbrella: `using` it gives the six packages below, plus the readers of station data (`read_stations`), `pretrained`, `example_data` and the plots |
 | [`StochasticWeatherGeneratorsCore`](api/core.md) | the interface: `WeatherData`, `fit`, `simulate`, the read-outs, the likelihood terms, persistence, the climate indices, and the protocol to write a new class of models |
 | [`StochasticWeatherGeneratorsBlocks`](api/blocks.md) | the blocks (`Rain`, `Variable`, `Difference`, ...), the regimes, their estimators (`TwoStage`, `BaumWelch`, `MaximumLikelihood`, ...) and the engine that assembles them |
 | [`StochasticWeatherGeneratorsRegimeHMM`](api/regimehmm.md) | the `RegimeHMM` class |
 | [`StochasticWeatherGeneratorsWilks`](api/wilks.md) | the `Wilks1998` class |
+| [`StochasticWeatherGeneratorsValidation`](api/validation.md) | the statistics of observed and simulated data, `compare` and the scores: see [Validating a generator](validation.md) |
+| [`StochasticWeatherGeneratorsNonParametrics`](api/nonparametrics.md) | the `KNNResampler` class, a resampler of observed days |
 | [`StochasticWeatherGeneratorsSpaceTime`](api/spacetime.md) | the conditional rain field, a space-time dependence of the rain amounts, and its estimator `PairwiseCensored`: it is not part of the umbrella, load it with `using StochasticWeatherGeneratorsSpaceTime` |
 | [`StochasticWeatherGeneratorsMSTWeatherGen`](api/mstweathergen.md) | the `MSTWeatherGen` class: it is not part of the umbrella, load it with `using StochasticWeatherGeneratorsMSTWeatherGen` |
 
@@ -91,5 +93,6 @@ Swapping the class is the only change to fit another model on the same data: `fi
 - The tutorial [Multivariate SWG](@ref TutoCrop) fits stations and variables (temperature, solar irradiance, ...) given the regimes.
 - [Penalized fits](additional_loss.md) smooth the seasonal curves.
 - [Comparing models](comparing.md) reads the criteria of several fits, for example to choose the number of regimes.
+- [Validating a generator](validation.md) compares the statistics of simulations with those of the data.
 - [Weather Data](data.md) reads station files.
 - [Migration from version 1](migration.md) maps every function of the previous versions to the new ones.
